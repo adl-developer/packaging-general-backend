@@ -1,0 +1,108 @@
+import { loadEnv, defineConfig } from '@medusajs/framework/utils'
+
+loadEnv(process.env.NODE_ENV || 'development', process.cwd())
+
+/** Fail fast on missing security-critical env vars instead of silently
+ *  defaulting to an insecure value. */
+const requireEnv = (name: string): string => {
+  const value = process.env[name]
+  if (!value) {
+    throw new Error(`${name} environment variable is required`)
+  }
+  return value
+}
+
+module.exports = defineConfig({
+  admin: {
+    backendUrl: process.env.MEDUSA_BACKEND_URL || "http://localhost:9000",
+  },
+  projectConfig: {
+    databaseUrl: process.env.DATABASE_URL,
+    redisUrl: process.env.REDIS_URL,
+    http: {
+      storeCors: process.env.STORE_CORS!,
+      adminCors: process.env.ADMIN_CORS!,
+      authCors: process.env.AUTH_CORS!,
+      jwtSecret: requireEnv("JWT_SECRET"),
+      cookieSecret: requireEnv("COOKIE_SECRET"),
+    },
+  },
+  modules: [
+    // ── Payments: Paystack ───────────────────────────────────────────────
+    // GHS pricing; Mobile Money (MTN/Vodafone/AirtelTigo) + Card handled by
+    // Paystack's Ghana channels. Provider id resolves to `pp_paystack`
+    // (Medusa builds `pp_${identifier}` and the plugin's identifier is
+    // "paystack" — do NOT add an `id` here or it becomes `pp_paystack_<id>`).
+    // Configure the Paystack dashboard webhook → <backend-url>/hooks/payment/paystack
+    {
+      resolve: "@medusajs/medusa/payment",
+      options: {
+        providers: [
+          {
+            resolve: "medusa-payment-paystack",
+            options: {
+              secret_key: process.env.PAYSTACK_SECRET_KEY,
+            },
+          },
+        ],
+      },
+    },
+
+    // ── Event bus: in-memory ─────────────────────────────────────────────
+    // No Redis polling on idle. Events are NOT durable across restarts and do
+    // NOT fan out across instances. Switch back to event-bus-redis only when
+    // horizontally scaling to multiple backend instances.
+    {
+      resolve: "@medusajs/medusa/event-bus-local",
+    },
+
+    // ── Workflow engine: in-memory ───────────────────────────────────────
+    // No BullMQ polling. Workflows are not durable/distributed across
+    // instances. Switch back to workflow-engine-redis when scaling out.
+    {
+      resolve: "@medusajs/medusa/workflow-engine-inmemory",
+    },
+
+    // ── Cache: two-tier stacked (in-process L1 → Redis L2) ───────────────
+    {
+      resolve: "@medusajs/medusa/caching",
+      options: {
+        providers: [
+          {
+            resolve: "./src/modules/caching-stacked",
+            id: "caching-stacked",
+            is_default: true,
+            options: {
+              redisUrl: process.env.REDIS_URL,
+              // Max entries in the in-process Map before oldest are evicted (FIFO)
+              maxInMemoryEntries: 500,
+              // Default TTL (seconds) when callers don't specify one
+              ttl: 30,
+            },
+          },
+        ],
+      },
+    },
+
+    // ── Distributed locking: Redis ───────────────────────────────────────
+    // The only piece still on the Redis hot path (in-memory bus/engine above).
+    {
+      resolve: "@medusajs/medusa/locking",
+      options: {
+        providers: [
+          {
+            resolve: "@medusajs/medusa/locking-redis",
+            id: "locking-redis",
+            is_default: true,
+            options: {
+              redisUrl: process.env.REDIS_URL,
+            },
+          },
+        ],
+      },
+    },
+
+    // ── Transactional email (nodemailer SMTP) ────────────────────────────
+    { resolve: "./src/modules/email" },
+  ],
+})

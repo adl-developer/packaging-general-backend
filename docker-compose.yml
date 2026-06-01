@@ -1,0 +1,45 @@
+# Local-only Postgres + Redis for Packaging General backend development.
+# Usage:
+#   docker compose up -d      # start
+#   docker compose down       # stop (keeps data)
+#   docker compose down -v    # stop + wipe data
+# These are dev conveniences — production uses your managed cloud Postgres/Redis.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: pg-packaging-general
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: medusa
+      POSTGRES_PASSWORD: medusa
+      POSTGRES_DB: packaging_general
+    ports:
+      # Host 5433 (not 5432) to coexist with the Ink2Screen project's Postgres.
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U medusa -d packaging_general"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis-packaging-general
+    restart: unless-stopped
+    ports:
+      # Host 6380 (not 6379) to coexist with the Ink2Screen project's Redis.
+      - "6380:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:
+  redisdata:

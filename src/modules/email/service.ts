@@ -1,0 +1,200 @@
+import { Logger } from "@medusajs/framework/types"
+import nodemailer, { Transporter, TransportOptions } from "nodemailer"
+
+import { accountWelcomeEmail } from "./templates/account-welcome"
+import { orderConfirmationEmail, OrderItemLine, OrderAddress } from "./templates/order-confirmation"
+
+type Deps = { logger?: Logger }
+
+export type SendEmailInput = {
+  to: string | string[]
+  subject: string
+  html: string
+  text: string
+  replyTo?: string
+  cc?: string | string[]
+  bcc?: string | string[]
+  /** Tag for logging/telemetry only. */
+  tag?: string
+}
+
+/**
+ * Shared email service. Wraps a nodemailer SMTP transport so every other
+ * module/route/subscriber can send branded transactional email without
+ * knowing about the underlying provider.
+ *
+ * Config (all from env):
+ *   EMAIL_SMTP_HOST          (default: smtp.maileroo.com)
+ *   EMAIL_SMTP_PORT          (default: 587 — STARTTLS)
+ *   EMAIL_SMTP_SECURE        ("true" forces SSL on 465; otherwise STARTTLS upgrade)
+ *   EMAIL_SMTP_USER          (SMTP username)
+ *   EMAIL_SMTP_PASS          (SMTP password)
+ *   EMAIL_FROM               ("Packaging General <info@packaginggeneral.com>")
+ *   EMAIL_REPLY_TO           (optional default reply-to)
+ *   EMAIL_ADMIN_RECIPIENT    (where internal notifications go)
+ *   EMAIL_ENABLED            ("false" disables sending — logs only, useful for CI)
+ *   FRONTEND_URL             (used for links in emails)
+ */
+class EmailModuleService {
+  protected readonly logger_?: Logger
+  protected transporter_: Transporter | null = null
+  protected transportError_: string | null = null
+  protected verified_ = false
+
+  constructor({ logger }: Deps) {
+    this.logger_ = logger
+    this.initTransport_()
+  }
+
+  private initTransport_() {
+    const host = process.env.EMAIL_SMTP_HOST || "smtp.maileroo.com"
+    const port = Number(process.env.EMAIL_SMTP_PORT || 587)
+    const user = process.env.EMAIL_SMTP_USER
+    const pass = process.env.EMAIL_SMTP_PASS
+
+    // Implicit TLS ("secure") is only valid on the SSL port (465). On 587 the
+    // connection MUST start as plaintext and upgrade via STARTTLS. A `secure`
+    // value that contradicts the port produces OpenSSL
+    // "wrong version number" errors, so the port is the source of truth here —
+    // an explicit EMAIL_SMTP_SECURE that disagrees is ignored (with a warning).
+    const secure = port === 465
+    const secureEnv = process.env.EMAIL_SMTP_SECURE
+    if (secureEnv != null && (secureEnv === "true") !== secure) {
+      this.logger_?.warn?.(
+        `[email] EMAIL_SMTP_SECURE=${secureEnv} contradicts port ${port} — ` +
+          `forcing secure=${secure} (465=implicit TLS, otherwise STARTTLS).`
+      )
+    }
+
+    if (!user || !pass) {
+      this.transportError_ =
+        "EMAIL_SMTP_USER and EMAIL_SMTP_PASS are not set — emails will be skipped."
+      this.logger_?.warn?.(`[email] ${this.transportError_}`)
+      return
+    }
+
+    this.transporter_ = nodemailer.createTransport({
+      host,
+      port,
+      secure,
+      auth: { user, pass },
+      requireTLS: !secure,
+      tls: { minVersion: "TLSv1.2", servername: host },
+      // Render (and many PaaS) have no IPv6 egress. smtp.maileroo.com resolves
+      // to both A and AAAA records; without this, ~half of connections pick
+      // the IPv6 address and die with `connect ENETUNREACH ...:587`.
+      // `family` is a valid nodemailer/net option but missing from the stale
+      // @types/nodemailer, hence the TransportOptions cast.
+      family: 4,
+      pool: true,
+      maxConnections: 3,
+      maxMessages: 50,
+    } as TransportOptions)
+
+    // Verify in background — failures are logged but don't crash boot.
+    this.transporter_
+      .verify()
+      .then(() => {
+        this.verified_ = true
+        this.logger_?.info?.(`[email] SMTP verified (${host}:${port} secure=${secure})`)
+      })
+      .catch((err) => {
+        this.transportError_ = err?.message || String(err)
+        this.logger_?.error?.(`[email] SMTP verify failed: ${this.transportError_}`)
+      })
+  }
+
+  isEnabled(): boolean {
+    return (
+      process.env.EMAIL_ENABLED !== "false" &&
+      this.transporter_ != null
+    )
+  }
+
+  /** Low-level send. Never throws — returns success/skipped + reason. */
+  async send(input: SendEmailInput): Promise<{
+    sent: boolean
+    skipped?: boolean
+    messageId?: string
+    error?: string
+  }> {
+    if (process.env.EMAIL_ENABLED === "false") {
+      this.logger_?.info?.(`[email] EMAIL_ENABLED=false — skipped ${input.tag || input.subject}`)
+      return { sent: false, skipped: true, error: "EMAIL_ENABLED=false" }
+    }
+
+    if (!this.transporter_) {
+      this.logger_?.warn?.(
+        `[email] Transporter not configured — skipped ${input.tag || input.subject}`
+      )
+      return { sent: false, skipped: true, error: this.transportError_ || "no transport" }
+    }
+
+    const from =
+      process.env.EMAIL_FROM || "Packaging General <info@packaginggeneral.com>"
+    const replyTo = input.replyTo || process.env.EMAIL_REPLY_TO
+
+    try {
+      const info = await this.transporter_.sendMail({
+        from,
+        to: input.to,
+        cc: input.cc,
+        bcc: input.bcc,
+        replyTo,
+        subject: input.subject,
+        html: input.html,
+        text: input.text,
+        headers: {
+          "X-Entity-Ref-ID": `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          ...(input.tag ? { "X-Mailer-Tag": input.tag } : {}),
+        },
+      })
+      this.logger_?.info?.(
+        `[email] sent ${input.tag || input.subject} → ${Array.isArray(input.to) ? input.to.join(",") : input.to} (${info.messageId})`
+      )
+      return { sent: true, messageId: info.messageId }
+    } catch (err: any) {
+      const msg = err?.message || String(err)
+      this.logger_?.error?.(`[email] send failed (${input.tag || input.subject}): ${msg}`)
+      return { sent: false, error: msg }
+    }
+  }
+
+  /* ─── High-level helpers ─── */
+
+  async sendAccountWelcome(email: string, firstName?: string | null) {
+    const { subject, html, text } = accountWelcomeEmail({ email, firstName })
+    return this.send({
+      to: email,
+      subject,
+      html,
+      text,
+      tag: "account-welcome",
+    })
+  }
+
+  async sendOrderConfirmation(opts: {
+    customer_email: string
+    customer_name: string
+    display_id: string | number
+    items: OrderItemLine[]
+    subtotal: number
+    shipping_total?: number
+    tax_total?: number
+    discount_total?: number
+    total: number
+    currency_code: string
+    shipping_address?: OrderAddress | null
+  }) {
+    const { subject, html, text } = orderConfirmationEmail(opts)
+    return this.send({
+      to: opts.customer_email,
+      subject,
+      html,
+      text,
+      tag: "order-confirmation",
+    })
+  }
+}
+
+export default EmailModuleService

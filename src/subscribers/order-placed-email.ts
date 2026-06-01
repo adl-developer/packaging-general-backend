@@ -1,0 +1,88 @@
+import type { SubscriberArgs, SubscriberConfig } from "@medusajs/framework"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { EMAIL_MODULE } from "../modules/email"
+import EmailModuleService from "../modules/email/service"
+
+export default async function orderPlacedEmailHandler({
+  event: { data },
+  container,
+}: SubscriberArgs<{ id: string }>) {
+  const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
+  const query = container.resolve(ContainerRegistrationKeys.QUERY)
+  const emailSvc = container.resolve<EmailModuleService>(EMAIL_MODULE)
+
+  if (!emailSvc.isEnabled()) {
+    logger.warn?.("[order-placed-email] email module not configured — skipping")
+    return
+  }
+
+  const { data: orders } = await query.graph({
+    entity: "order",
+    filters: { id: data.id },
+    fields: [
+      "id",
+      "display_id",
+      "email",
+      "currency_code",
+      "subtotal",
+      "shipping_subtotal",
+      "tax_total",
+      "discount_total",
+      "total",
+      "items.id",
+      "items.title",
+      "items.product_title",
+      "items.variant_title",
+      "items.quantity",
+      "items.unit_price",
+      "items.thumbnail",
+      "shipping_address.first_name",
+      "shipping_address.last_name",
+      "shipping_address.address_1",
+      "shipping_address.address_2",
+      "shipping_address.city",
+      "shipping_address.province",
+      "shipping_address.postal_code",
+      "shipping_address.country_code",
+      "customer.first_name",
+      "customer.last_name",
+    ],
+  })
+
+  const order = orders?.[0]
+  if (!order || !order.email) {
+    logger.warn?.(`[order-placed-email] order ${data.id} not found or has no email`)
+    return
+  }
+
+  const items = (order.items || []).map((i: any) => ({
+    title: i.product_title || i.title || "Item",
+    variant: i.variant_title || null,
+    quantity: i.quantity,
+    unit_price: Number(i.unit_price || 0),
+    thumbnail: i.thumbnail || null,
+  }))
+
+  const firstName =
+    order.shipping_address?.first_name || order.customer?.first_name || ""
+  const lastName =
+    order.shipping_address?.last_name || order.customer?.last_name || ""
+
+  await emailSvc.sendOrderConfirmation({
+    customer_email: order.email,
+    customer_name: `${firstName} ${lastName}`.trim(),
+    display_id: order.display_id ?? order.id,
+    items,
+    subtotal: Number(order.subtotal || 0),
+    shipping_total: Number(order.shipping_subtotal || 0),
+    tax_total: Number(order.tax_total || 0),
+    discount_total: Number(order.discount_total || 0),
+    total: Number(order.total || 0),
+    currency_code: order.currency_code || "ghs",
+    shipping_address: order.shipping_address || null,
+  })
+}
+
+export const config: SubscriberConfig = {
+  event: "order.placed",
+}
