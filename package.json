@@ -16,6 +16,7 @@
   "scripts": {
     "build": "medusa build",
     "start": "medusa start",
+    "predeploy": "medusa db:migrate",
     "dev": "medusa develop",
     "postinstall": "node scripts/patch-admin-branding.mjs",
     "test:integration:http": "TEST_TYPE=integration:http NODE_OPTIONS=--experimental-vm-modules jest --silent=false --runInBand --forceExit",
