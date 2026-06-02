@@ -24,11 +24,8 @@ module.exports = defineConfig({
   },
   projectConfig: {
     databaseUrl: process.env.DATABASE_URL,
-    // NOTE: projectConfig.redisUrl intentionally omitted → admin sessions use
-    // the in-memory store instead of Redis. Cuts per-auth Redis calls + one
-    // ioredis client's RSS. Trade-off: admins re-login after a restart/deploy
-    // (fine on a single instance — same class as event-bus-local). Set this
-    // back only when scaling to multiple instances behind a load balancer.
+    // Admin sessions stored in Redis (parity with Ink2Screen). Requires REDIS_URL.
+    redisUrl: process.env.REDIS_URL,
     // Small pg pool — on a 512 MB instance every idle connection is RSS we
     // can't spare; also keeps us well under Neon's free-tier connection cap.
     // min:0 lets the pool drain to zero when idle (first query reconnects).
@@ -107,22 +104,19 @@ module.exports = defineConfig({
       },
     },
 
-    // ── Distributed locking: Postgres advisory locks ────────────────────
-    // Moved OFF Redis to save Upstash free-tier commands (500k/mo). Locking
-    // was the dominant remaining Redis consumer — every cart/order/inventory
-    // workflow acquires a lock (SET NX + DEL per op). Postgres advisory locks
-    // use the DB we already have (NOT Upstash-metered) and are correct on a
-    // single instance. REQUIRES the NON-pooled DATABASE_URL (session-level
-    // locks) — already mandated by the prod checklist. To scale horizontally
-    // later, this still works (advisory locks are cluster-wide).
+    // ── Distributed locking: Redis (parity with Ink2Screen) ─────────────
+    // Requires REDIS_URL (the rediss:// TCP string).
     {
       resolve: "@medusajs/medusa/locking",
       options: {
         providers: [
           {
-            resolve: "@medusajs/medusa/locking-postgres",
-            id: "locking-postgres",
+            resolve: "@medusajs/medusa/locking-redis",
+            id: "locking-redis",
             is_default: true,
+            options: {
+              redisUrl: process.env.REDIS_URL,
+            },
           },
         ],
       },
