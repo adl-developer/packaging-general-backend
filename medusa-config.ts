@@ -12,6 +12,12 @@ const requireEnv = (name: string): string => {
   return value
 }
 
+/** Managed Postgres (Neon/Render) requires TLS; the local Docker PG does not.
+ *  Key off the DB host rather than NODE_ENV so SSL is applied correctly in
+ *  every context (Pre-Deploy migrate, runtime, local dev). */
+const dbUrl = process.env.DATABASE_URL || ""
+const dbIsLocal = dbUrl.includes("localhost") || dbUrl.includes("127.0.0.1")
+
 module.exports = defineConfig({
   admin: {
     backendUrl: process.env.MEDUSA_BACKEND_URL || "http://localhost:9000",
