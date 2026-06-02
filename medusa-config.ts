@@ -27,6 +27,14 @@ module.exports = defineConfig({
     // can't spare; also keeps us well under Neon's free-tier connection cap.
     // min:0 lets the pool drain to zero when idle (first query reconnects).
     databaseDriverOptions: {
+      // Managed Postgres (Neon/Render) requires TLS. Once databaseDriverOptions
+      // is set, MikroORM no longer derives ssl from the URL's sslmode, so we set
+      // it explicitly. Gated to non-dev so the local Docker PG (no TLS) still
+      // connects. rejectUnauthorized:false because managed PG certs aren't in
+      // Node's default CA chain (connection is still encrypted).
+      ...(process.env.NODE_ENV !== "development"
+        ? { connection: { ssl: { rejectUnauthorized: false } } }
+        : {}),
       pool: { min: 0, max: 5 },
     },
     http: {
