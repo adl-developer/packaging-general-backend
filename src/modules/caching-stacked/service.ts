@@ -29,17 +29,23 @@ type Options = {
 /**
  * Two-tier cache provider:
  *   L1 – in-process Map (fast, bounded by maxInMemoryEntries)
- *   L2 – Redis (large, shared across instances / survives restarts)
+ *   L2 – Redis (large, shared across instances / survives restarts) — OPTIONAL
+ *
+ * If no Redis URL is configured the provider runs **L1-only**: every method
+ * degrades to the in-process Map and never touches Redis. This lets a single
+ * instance drop Redis entirely (no Upstash usage, no extra ioredis client in
+ * RSS) while keeping all caching behaviour correct for one process.
  *
  * Read path:  L1 hit → return immediately.
- *             L1 miss → fetch from Redis, warm L1, return value.
- * Write path: write to L1 and Redis in parallel.
- * Invalidate: delete from both tiers.
+ *             L1 miss → (L2 on) fetch from Redis, warm L1, return; (L2 off) null.
+ * Write path: write to L1, and to Redis when L2 is on.
+ * Invalidate: delete from L1, and from Redis when L2 is on.
  */
 export class StackedCacheService {
   static identifier = "caching-stacked"
 
-  private redis: Redis
+  private redis: Redis | null
+  private l2Enabled: boolean
   private store: Map<string, CacheEntry>
   private maxEntries: number
   private defaultTtl: number
@@ -52,13 +58,20 @@ export class StackedCacheService {
     this.defaultTtl = options?.ttl ?? 30
 
     // Medusa may register this via asClass (no second arg). Fall back to env var.
+    // No Redis URL → run L1 (in-memory) ONLY. Safe on a single instance: it just
+    // means the cache isn't shared across instances and doesn't survive restarts
+    // (same trade-off as the in-memory event bus / workflow engine).
     const redisUrl = options?.redisUrl ?? process.env.REDIS_URL
     if (!redisUrl) {
-      throw new Error(
-        "[StackedCacheService] No Redis URL found. Set REDIS_URL environment variable."
+      this.l2Enabled = false
+      this.redis = null
+      this.logger_.info(
+        "[StackedCache] No REDIS_URL — running L1 (in-memory) only; L2 disabled."
       )
+      return
     }
 
+    this.l2Enabled = true
     if (!clientPool.has(redisUrl)) {
       const isTls = redisUrl.startsWith("rediss://")
       const client = new Redis(redisUrl, {
@@ -95,11 +108,11 @@ export class StackedCacheService {
   // ─── helpers ─────────────────────────────────────────────────────────────
 
   /** Non-blocking SCAN-based key search (safe alternative to KEYS). */
-  private async scanKeys(pattern: string): Promise<string[]> {
+  private async scanKeys(redis: Redis, pattern: string): Promise<string[]> {
     const results: string[] = []
     let cursor = "0"
     do {
-      const [nextCursor, keys] = await this.redis.scan(cursor, "MATCH", pattern, "COUNT", 100)
+      const [nextCursor, keys] = await redis.scan(cursor, "MATCH", pattern, "COUNT", 100)
       cursor = nextCursor
       results.push(...keys)
     } while (cursor !== "0")
@@ -118,9 +131,13 @@ export class StackedCacheService {
       this.store.delete(key)
     }
 
+    // L1-only mode → an L1 miss is a hard miss; never touch Redis.
+    if (!this.l2Enabled || !this.redis) return null
+    const redis = this.redis
+
     // L2 — Redis (single GET; expiry is embedded in the payload — no extra TTL call)
     try {
-      const raw = await this.redis.get(key)
+      const raw = await redis.get(key)
       if (!raw) return null
 
       const payload = JSON.parse(raw) as RedisPayload
@@ -153,14 +170,18 @@ export class StackedCacheService {
     // Write L1 immediately
     this.setL1(key, data, effectiveTtl || null)
 
+    // L1-only mode → done.
+    if (!this.l2Enabled || !this.redis) return
+    const redis = this.redis
+
     // Write L2 with expiry embedded — no separate TTL round-trip needed on reads
     try {
       const payload: RedisPayload = { v: data, e: expiresAt }
       const serialized = JSON.stringify(payload)
       if (effectiveTtl) {
-        await this.redis.set(key, serialized, "EX", effectiveTtl)
+        await redis.set(key, serialized, "EX", effectiveTtl)
       } else {
-        await this.redis.set(key, serialized)
+        await redis.set(key, serialized)
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -172,8 +193,10 @@ export class StackedCacheService {
     // Remove from both tiers
     this.store.delete(key)
 
+    if (!this.l2Enabled || !this.redis) return
+    const redis = this.redis
     try {
-      await this.redis.del(key)
+      await redis.del(key)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
       this.logger_.warn(`[StackedCache] invalidate("${key}") L2 error: ${msg}`)
@@ -195,11 +218,13 @@ export class StackedCacheService {
     if (key) {
       // Clear a specific key from both tiers
       this.store.delete(key)
-      try {
-        await this.redis.del(key)
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err)
-        this.logger_.warn(`[StackedCache] clear("${key}") L2 error: ${msg}`)
+      if (this.l2Enabled && this.redis) {
+        try {
+          await this.redis.del(key)
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err)
+          this.logger_.warn(`[StackedCache] clear("${key}") L2 error: ${msg}`)
+        }
       }
       return
     }
@@ -211,12 +236,15 @@ export class StackedCacheService {
           if (k.startsWith(tag)) this.store.delete(k)
         }
         // Redis: delete by pattern using SCAN (non-blocking, safe at any scale)
-        try {
-          const matched = await this.scanKeys(`${tag}*`)
-          if (matched.length) await this.redis.del(...matched)
-        } catch (err: unknown) {
-          const msg = err instanceof Error ? err.message : String(err)
-          this.logger_.warn(`[StackedCache] clear(tag="${tag}") L2 error: ${msg}`)
+        if (this.l2Enabled && this.redis) {
+          const redis = this.redis
+          try {
+            const matched = await this.scanKeys(redis, `${tag}*`)
+            if (matched.length) await redis.del(...matched)
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : String(err)
+            this.logger_.warn(`[StackedCache] clear(tag="${tag}") L2 error: ${msg}`)
+          }
         }
       }
       return
