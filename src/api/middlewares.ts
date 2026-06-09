@@ -1,6 +1,60 @@
 import { defineMiddlewares } from "@medusajs/framework/http";
 import { orderLookupMiddlewares } from "./store/order-lookup/middlewares";
+import { createRateLimiter } from "./utils/rate-limit";
+
+/**
+ * Brute-force protection for customer credential endpoints (Medusa core ships
+ * none). Strict bucket keys on the submitted email — login attempts arrive
+ * from the storefront host's egress IP, so the email is what separates a real
+ * user from a credential-stuffing run against one account. The per-IP ceiling
+ * catches direct attackers rotating emails.
+ */
+const authRateLimit = createRateLimiter({
+  name: "auth",
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  maxPerTrusted: 100,
+  key: (req) => {
+    const email = (req.body as { email?: unknown } | undefined)?.email;
+    return typeof email === "string" ? email.trim().toLowerCase() : "";
+  },
+});
+
+/**
+ * Password-reset request throttle. Keyed per identifier (email) so one account
+ * can't be flooded with reset emails, with a per-IP ceiling for attackers
+ * rotating the identifier. The route itself returns 201 regardless of whether
+ * the email exists (anti-enumeration), so this also caps reset-email spend.
+ */
+const resetRequestRateLimit = createRateLimiter({
+  name: "auth-reset",
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  maxPerTrusted: 50,
+  key: (req) => {
+    const identifier = (req.body as { identifier?: unknown } | undefined)
+      ?.identifier
+    return typeof identifier === "string" ? identifier.trim().toLowerCase() : ""
+  },
+})
 
 export default defineMiddlewares({
-  routes: [...orderLookupMiddlewares],
+  routes: [
+    ...orderLookupMiddlewares,
+    {
+      matcher: "/auth/customer/emailpass",
+      method: "POST",
+      middlewares: [authRateLimit],
+    },
+    {
+      matcher: "/auth/customer/emailpass/register",
+      method: "POST",
+      middlewares: [authRateLimit],
+    },
+    {
+      matcher: "/auth/customer/emailpass/reset-password",
+      method: "POST",
+      middlewares: [resetRequestRateLimit],
+    },
+  ],
 });

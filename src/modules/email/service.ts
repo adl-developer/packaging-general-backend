@@ -3,6 +3,7 @@ import nodemailer, { Transporter, TransportOptions } from "nodemailer"
 
 import { accountWelcomeEmail } from "./templates/account-welcome"
 import { orderConfirmationEmail, OrderItemLine, OrderAddress } from "./templates/order-confirmation"
+import { passwordResetEmail } from "./templates/password-reset"
 
 type Deps = { logger?: Logger }
 
@@ -170,6 +171,21 @@ class EmailModuleService {
       html,
       text,
       tag: "account-welcome",
+    })
+  }
+
+  async sendPasswordReset(opts: {
+    email: string
+    resetUrl: string
+    firstName?: string | null
+  }) {
+    const { subject, html, text } = passwordResetEmail(opts)
+    return this.send({
+      to: opts.email,
+      subject,
+      html,
+      text,
+      tag: "password-reset",
     })
   }
 

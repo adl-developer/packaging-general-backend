@@ -40,11 +40,16 @@ module.exports = defineConfig({
       pool: { min: 0, max: 5 },
     },
     http: {
-      storeCors: process.env.STORE_CORS!,
-      adminCors: process.env.ADMIN_CORS!,
-      authCors: process.env.AUTH_CORS!,
+      // CORS lists are security boundaries — fail fast when unset instead of
+      // silently passing undefined through the `!` assertion.
+      storeCors: requireEnv("STORE_CORS"),
+      adminCors: requireEnv("ADMIN_CORS"),
+      authCors: requireEnv("AUTH_CORS"),
       jwtSecret: requireEnv("JWT_SECRET"),
       cookieSecret: requireEnv("COOKIE_SECRET"),
+      // Match the storefront's 7-day auth cookie — the Medusa default of 1d
+      // silently killed sessions a day in while the cookie lived on.
+      jwtExpiresIn: "7d",
     },
   },
   modules: [
