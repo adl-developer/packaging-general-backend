@@ -15,8 +15,9 @@ services:
       POSTGRES_PASSWORD: medusa
       POSTGRES_DB: packaging_general
     ports:
-      # Host 5433 (not 5432) to coexist with the Ink2Screen project's Postgres.
-      - "5433:5432"
+      # Host 6432 (not 5432) to coexist with Ink2Screen's Postgres AND avoid the
+      # Windows/WinNAT reserved port range 5358-5457 that blocks 5433.
+      - "6432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

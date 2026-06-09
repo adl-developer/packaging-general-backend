@@ -10,6 +10,7 @@ import {
   createInventoryLevelsWorkflow,
   createProductCategoriesWorkflow,
   createProductsWorkflow,
+  createPromotionsWorkflow,
   createRegionsWorkflow,
   createSalesChannelsWorkflow,
   createShippingOptionsWorkflow,
@@ -472,6 +473,150 @@ export default async function seedGhana({
       })
       logger.info("Seeded inventory levels.")
     }
+  }
+
+  // ── Cross-sell accessories (cart "people also order" items) ──────────────
+  // Separate idempotent block: the carton block above is skipped on re-runs
+  // against an already-seeded DB, so accessories get their own existence check.
+  // Prices/copy match the storefront cart cross-sell cards.
+  const ACCESSORIES = [
+    {
+      title: "Packaging Tape - Brown",
+      handle: "packaging-tape-brown",
+      description: "Heavy-duty 48mm × 66m brown packaging tape",
+      price: 12.5,
+    },
+    {
+      title: "Packaging Tape - Clear",
+      handle: "packaging-tape-clear",
+      description: "Heavy-duty 48mm × 66m clear packaging tape",
+      price: 15.0,
+    },
+    {
+      title: "Bubble Wrap",
+      handle: "bubble-wrap",
+      description: "Protective bubble wrap, 50cm × 10m roll",
+      price: 22.0,
+    },
+  ]
+
+  const { data: existingAccessories } = await query.graph({
+    entity: "product",
+    fields: ["id", "handle"],
+    filters: { handle: ACCESSORIES.map((a) => a.handle) },
+  })
+  const missingAccessories = ACCESSORIES.filter(
+    (a) => !existingAccessories.some((p) => p.handle === a.handle)
+  )
+
+  if (!missingAccessories.length) {
+    logger.info("Cross-sell accessories already seeded — skipping.")
+  } else {
+    // Idempotent "Accessories" category.
+    let accessoriesCategoryId: string
+    const { data: existingCategories } = await query.graph({
+      entity: "product_category",
+      fields: ["id", "name"],
+      filters: { name: "Accessories" },
+    })
+    if (existingCategories.length) {
+      accessoriesCategoryId = existingCategories[0].id
+    } else {
+      const { result: cats } = await createProductCategoriesWorkflow(
+        container
+      ).run({
+        input: {
+          product_categories: [{ name: "Accessories", is_active: true }],
+        },
+      })
+      accessoriesCategoryId = cats[0].id
+    }
+
+    await createProductsWorkflow(container).run({
+      input: {
+        products: missingAccessories.map((a) => ({
+          title: a.title,
+          handle: a.handle,
+          description: a.description,
+          status: ProductStatus.PUBLISHED,
+          category_ids: [accessoriesCategoryId],
+          shipping_profile_id: shippingProfile?.id,
+          weight: 200,
+          metadata: {
+            cross_sell: true,
+            unit_label: "per roll",
+            moq: 1,
+            starts_at: a.price,
+            features: ["Sold per roll", "Ships with your order"],
+          },
+          options: [{ title: "Unit", values: ["Roll"] }],
+          variants: [
+            {
+              title: "Roll",
+              sku: a.handle,
+              options: { Unit: "Roll" },
+              prices: [{ currency_code: CURRENCY, amount: a.price }],
+            },
+          ],
+          sales_channels: [{ id: salesChannel.id }],
+        })),
+      },
+    })
+
+    // Inventory levels for just the new accessory items (by SKU).
+    const { data: accessoryItems } = await query.graph({
+      entity: "inventory_item",
+      fields: ["id", "sku"],
+      filters: { sku: missingAccessories.map((a) => a.handle) },
+    })
+    if (accessoryItems.length) {
+      await createInventoryLevelsWorkflow(container).run({
+        input: {
+          inventory_levels: accessoryItems.map((item) => ({
+            location_id: stockLocation.id,
+            inventory_item_id: item.id,
+            stocked_quantity: 1000000,
+          })),
+        },
+      })
+    }
+    logger.info(
+      `Created ${missingAccessories.length} cross-sell accessory product(s) + inventory.`
+    )
+  }
+
+  // ── Promotion: PGEASTER10 (10% off the order) ────────────────────────────
+  // Backs the storefront promo bar, the cart promo box, and the checkout
+  // discount field. Code-triggered (not automatic).
+  const PROMO_CODE = "PGEASTER10"
+  const { data: existingPromos } = await query.graph({
+    entity: "promotion",
+    fields: ["id", "code"],
+    filters: { code: PROMO_CODE },
+  })
+  if (existingPromos.length) {
+    logger.info(`Promotion ${PROMO_CODE} already exists — skipping.`)
+  } else {
+    await createPromotionsWorkflow(container).run({
+      input: {
+        promotionsData: [
+          {
+            code: PROMO_CODE,
+            type: "standard",
+            status: "active",
+            is_automatic: false,
+            application_method: {
+              type: "percentage",
+              target_type: "order",
+              allocation: "across",
+              value: 10,
+              currency_code: CURRENCY,
+            },
+          },
+        ],
+      },
+    })
+    logger.info(`Created promotion ${PROMO_CODE} (10% off order, active).`)
   }
 
   logger.info("✅ Ghana seed complete.")

@@ -1,0 +1,90 @@
+import { MedusaRequest } from "@medusajs/framework/http";
+import { MedusaError } from "@medusajs/framework/utils";
+
+/**
+ * Shared bits for the guest order-lookup routes (GET lookup + POST email).
+ * Both require order_number AND email; any miss returns the SAME generic 404
+ * so order numbers can't be enumerated.
+ */
+
+export const NOT_FOUND_MESSAGE =
+  "We couldn't find an order matching that number and email. Please double-check both and try again.";
+
+export type LookupOrderItem = {
+  title?: string;
+  product_title?: string;
+  variant_title?: string;
+  quantity?: number;
+  unit_price?: number;
+  total?: number;
+  thumbnail?: string;
+};
+
+export type LookupOrderRow = {
+  display_id?: number;
+  email?: string;
+  created_at?: string | Date;
+  status?: string;
+  fulfillment_status?: string;
+  payment_status?: string;
+  currency_code?: string;
+  total?: number;
+  subtotal?: number;
+  shipping_subtotal?: number;
+  item_total?: number;
+  tax_total?: number;
+  shipping_total?: number;
+  discount_total?: number;
+  items?: LookupOrderItem[];
+  shipping_address?: {
+    first_name?: string;
+    last_name?: string;
+    address_1?: string;
+    address_2?: string;
+    city?: string;
+    province?: string;
+    postal_code?: string;
+    country_code?: string;
+    phone?: string;
+    metadata?: Record<string, unknown> | null;
+  } | null;
+};
+
+/**
+ * Find an order by its "PG-…" number, verifying the email matches. Throws the
+ * generic NOT_FOUND MedusaError on any miss (bad number, unknown order, wrong
+ * email).
+ */
+export async function findOrderForLookup(
+  scope: MedusaRequest["scope"],
+  orderNumber: string,
+  email: string,
+  fields: string[]
+): Promise<LookupOrderRow> {
+  const digits = orderNumber.replace(/\D/g, "");
+  if (!digits) {
+    throw new MedusaError(MedusaError.Types.NOT_FOUND, NOT_FOUND_MESSAGE);
+  }
+  const displayId = parseInt(digits, 10);
+
+  const query = scope.resolve("query");
+  const { data } = await query.graph({
+    entity: "order",
+    // display_id is a numeric column; the generated graph type widens it to
+    // string, so bridge the type here while passing the number at runtime.
+    filters: { display_id: displayId as unknown as string },
+    fields,
+  });
+
+  const order = data?.[0] as unknown as LookupOrderRow | undefined;
+
+  if (
+    !order ||
+    !order.email ||
+    order.email.trim().toLowerCase() !== email.trim().toLowerCase()
+  ) {
+    throw new MedusaError(MedusaError.Types.NOT_FOUND, NOT_FOUND_MESSAGE);
+  }
+
+  return order;
+}
