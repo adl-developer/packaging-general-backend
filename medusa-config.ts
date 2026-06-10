@@ -47,9 +47,10 @@ module.exports = defineConfig({
       authCors: requireEnv("AUTH_CORS"),
       jwtSecret: requireEnv("JWT_SECRET"),
       cookieSecret: requireEnv("COOKIE_SECRET"),
-      // Match the storefront's 7-day auth cookie — the Medusa default of 1d
-      // silently killed sessions a day in while the cookie lived on.
-      jwtExpiresIn: "7d",
+      // Must match the storefront's auth-cookie maxAge (auth.ts). 24h bounds
+      // the stolen-token window and the in-memory denylist fallback when
+      // Redis is unavailable (see api/utils/token-denylist.ts).
+      jwtExpiresIn: "24h",
     },
   },
   modules: [

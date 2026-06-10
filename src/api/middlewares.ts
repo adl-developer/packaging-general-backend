@@ -1,6 +1,7 @@
-import { defineMiddlewares } from "@medusajs/framework/http";
+import { authenticate, defineMiddlewares } from "@medusajs/framework/http";
 import { orderLookupMiddlewares } from "./store/order-lookup/middlewares";
 import { createRateLimiter } from "./utils/rate-limit";
+import { rejectRevokedTokens } from "./utils/token-denylist";
 
 /**
  * Brute-force protection for customer credential endpoints (Medusa core ships
@@ -40,6 +41,24 @@ const resetRequestRateLimit = createRateLimiter({
 
 export default defineMiddlewares({
   routes: [
+    // Logout revocation: a denylisted JWT must die everywhere it could be
+    // used — every store route and the auth routes that could mint a fresh
+    // token from it (e.g. /auth/token/refresh). No-op for anonymous traffic.
+    {
+      matcher: "/store/*",
+      middlewares: [rejectRevokedTokens],
+    },
+    {
+      matcher: "/auth/*",
+      middlewares: [rejectRevokedTokens],
+    },
+    // Only a token that still VERIFIES may be revoked (prevents denylist
+    // stuffing with garbage); the handler then denylists the presented JWT.
+    {
+      matcher: "/store/auth/revoke",
+      method: "POST",
+      middlewares: [authenticate("customer", ["bearer"])],
+    },
     ...orderLookupMiddlewares,
     {
       matcher: "/auth/customer/emailpass",

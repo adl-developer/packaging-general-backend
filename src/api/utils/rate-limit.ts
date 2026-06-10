@@ -3,11 +3,16 @@ import {
   MedusaRequest,
   MedusaResponse,
 } from "@medusajs/framework/http";
+import type Redis from "ioredis";
+import { getRedis } from "./redis";
 
 /**
- * Fixed-window in-memory rate limiting for public, unauthenticated routes.
- * In-memory is correct here: the backend runs as a single instance on Render,
- * and a restart simply resets the window (fail-open, never fail-shut).
+ * Fixed-window rate limiting for public, unauthenticated routes.
+ *
+ * Counters live in Redis when REDIS_URL is configured — windows survive
+ * deploys/restarts and are shared across instances if we ever scale out. When
+ * Redis is absent or erroring we degrade to an in-process map (fail-open to
+ * memory, never fail-shut).
  *
  * Two layers per limiter:
  *  - STRICT bucket: `trustedIp + key(req)` (e.g. + email, + order number) —
@@ -47,7 +52,13 @@ export function trustedIp(req: MedusaRequest): string {
   return hops[hops.length - 1] || req.ip || req.socket?.remoteAddress || "unknown";
 }
 
-function hit(key: string, windowMs: number, max: number, now: number): number | null {
+/** In-memory window. Returns the block-expiry timestamp when over the cap. */
+function hitMemory(
+  key: string,
+  windowMs: number,
+  max: number,
+  now: number
+): number | null {
   const bucket = buckets.get(key);
   if (!bucket || bucket.resetAt <= now) {
     buckets.set(key, { count: 1, resetAt: now + windowMs });
@@ -58,29 +69,69 @@ function hit(key: string, windowMs: number, max: number, now: number): number | 
   return null;
 }
 
+/** Redis window: INCR + PEXPIRE-on-first-hit. Throws on Redis failure. */
+async function hitRedis(
+  redis: Redis,
+  key: string,
+  windowMs: number,
+  max: number,
+  now: number
+): Promise<number | null> {
+  const results = await redis.multi().incr(key).pttl(key).exec();
+  if (!results) throw new Error("redis multi aborted");
+  const [incrErr, countRaw] = results[0];
+  const [ttlErr, ttlRaw] = results[1];
+  if (incrErr || ttlErr) throw incrErr ?? ttlErr;
+
+  const count = Number(countRaw);
+  let ttl = Number(ttlRaw);
+  if (ttl < 0) {
+    // First hit of a fresh window (or the expiry was lost) — (re)arm it.
+    await redis.pexpire(key, windowMs);
+    ttl = windowMs;
+  }
+  return count > max ? now + ttl : null;
+}
+
 export function createRateLimiter(opts: RateLimitOptions) {
   const maxPerTrusted = opts.maxPerTrusted ?? opts.max * 10;
 
-  return function rateLimit(
+  return async function rateLimit(
     req: MedusaRequest,
     res: MedusaResponse,
     next: MedusaNextFunction
   ) {
     const now = Date.now();
-
-    // Opportunistic sweep so the shared map can't grow unbounded under churn.
-    if (buckets.size > 10_000) {
-      for (const [k, b] of buckets) {
-        if (b.resetAt <= now) buckets.delete(k);
-      }
-    }
-
     const ip = trustedIp(req);
     const actorKey = opts.key ? opts.key(req) : "";
+    const ceilingKey = `rl:${opts.name}:t:${ip}`;
+    const strictKey = `rl:${opts.name}:${ip}:${actorKey}`;
 
-    const blockedUntil =
-      hit(`${opts.name}:t:${ip}`, opts.windowMs, maxPerTrusted, now) ??
-      hit(`${opts.name}:${ip}:${actorKey}`, opts.windowMs, opts.max, now);
+    let blockedUntil: number | null = null;
+    const redis = getRedis();
+    if (redis) {
+      try {
+        blockedUntil =
+          (await hitRedis(redis, ceilingKey, opts.windowMs, maxPerTrusted, now)) ??
+          (await hitRedis(redis, strictKey, opts.windowMs, opts.max, now));
+      } catch {
+        // Redis hiccup — degrade to the in-process window for this request
+        // rather than failing shut (blocking everyone) or wide open.
+        blockedUntil =
+          hitMemory(ceilingKey, opts.windowMs, maxPerTrusted, now) ??
+          hitMemory(strictKey, opts.windowMs, opts.max, now);
+      }
+    } else {
+      // Opportunistic sweep so the shared map can't grow unbounded under churn.
+      if (buckets.size > 10_000) {
+        for (const [k, b] of buckets) {
+          if (b.resetAt <= now) buckets.delete(k);
+        }
+      }
+      blockedUntil =
+        hitMemory(ceilingKey, opts.windowMs, maxPerTrusted, now) ??
+        hitMemory(strictKey, opts.windowMs, opts.max, now);
+    }
 
     if (blockedUntil != null) {
       res.setHeader("Retry-After", String(Math.ceil((blockedUntil - now) / 1000)));
