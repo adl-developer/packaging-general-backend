@@ -1,0 +1,280 @@
+import { Logger } from "@medusajs/framework/types"
+
+import {
+  orderPlacedSms,
+  orderStatusSms,
+  OrderSmsContext,
+  OrderSmsStatus,
+} from "./templates/order-sms"
+
+type Deps = { logger?: Logger }
+
+export type SendSmsInput = {
+  /** Recipient phone number in any common Ghana form; normalized internally. */
+  to: string
+  /** Message body (plain text). */
+  body: string
+  /** Tag for logging/telemetry only. */
+  tag?: string
+}
+
+export type SendSmsResult = {
+  sent: boolean
+  skipped?: boolean
+  id?: string
+  error?: string
+}
+
+/** Supported SMS gateways. All are plain HTTPS REST — no SDK needed.
+ *  `twilio` is the project default. Arkesel/Hubtel/mNotify are Ghana-local
+ *  alternatives kept behind the same interface. `log` writes the message to
+ *  the logger instead of sending (dev/CI). */
+type SmsProvider = "twilio" | "arkesel" | "hubtel" | "mnotify" | "log"
+
+/**
+ * Shared SMS service. Wraps an SMS gateway so subscribers/routes can send
+ * transactional text messages without knowing the provider. Mirrors the email
+ * module: provider-agnostic, disabled-by-default, and NEVER throws on send.
+ *
+ * Twilio is the project default (set by the client). Config (all from env):
+ *   SMS_ENABLED                 ("false" disables sending — logs only; default off until creds set)
+ *   SMS_PROVIDER                twilio | arkesel | hubtel | mnotify | log   (default: twilio)
+ *   SMS_SENDER_ID               Alphanumeric sender ID for the Ghana-local gateways, <=11 chars (default "PackGen")
+ *
+ *   ── Twilio (default) ──
+ *   TWILIO_ACCOUNT_SID          Account SID (ACxx…)
+ *   TWILIO_AUTH_TOKEN           Auth token (or API key secret)
+ *   TWILIO_FROM                 Sending number in E.164 (+1…) or an approved alphanumeric sender ID
+ *   TWILIO_MESSAGING_SERVICE_SID Optional Messaging Service SID (MGxx…) used instead of TWILIO_FROM
+ *
+ *   ── Ghana-local alternatives ──
+ *   SMS_API_KEY                 Arkesel / mNotify api key
+ *   SMS_CLIENT_ID               Hubtel client id
+ *   SMS_CLIENT_SECRET           Hubtel client secret
+ *
+ *   FRONTEND_URL                Storefront base URL (used for the track-order link)
+ *
+ * For Twilio in Ghana an approved sender (number or alphanumeric ID) is
+ * required; until creds are set keep SMS_ENABLED unset/false so the rest of
+ * the flow runs cleanly.
+ */
+class SmsModuleService {
+  protected readonly logger_?: Logger
+  protected readonly provider_: SmsProvider
+  protected readonly senderId_: string
+  protected configError_: string | null = null
+
+  constructor({ logger }: Deps) {
+    this.logger_ = logger
+    this.provider_ = (process.env.SMS_PROVIDER || "twilio") as SmsProvider
+    this.senderId_ = (process.env.SMS_SENDER_ID || "PackGen").slice(0, 11)
+
+    if (this.provider_ !== "log") {
+      const missing = this.missingCreds_()
+      if (missing) {
+        this.configError_ = `SMS provider "${this.provider_}" is missing ${missing} — messages will be skipped.`
+        this.logger_?.warn?.(`[sms] ${this.configError_}`)
+      }
+    }
+  }
+
+  private missingCreds_(): string | null {
+    switch (this.provider_) {
+      case "twilio": {
+        const missing: string[] = []
+        if (!process.env.TWILIO_ACCOUNT_SID) missing.push("TWILIO_ACCOUNT_SID")
+        if (!process.env.TWILIO_AUTH_TOKEN) missing.push("TWILIO_AUTH_TOKEN")
+        if (!process.env.TWILIO_FROM && !process.env.TWILIO_MESSAGING_SERVICE_SID)
+          missing.push("TWILIO_FROM or TWILIO_MESSAGING_SERVICE_SID")
+        return missing.length ? missing.join(", ") : null
+      }
+      case "arkesel":
+      case "mnotify":
+        return process.env.SMS_API_KEY ? null : "SMS_API_KEY"
+      case "hubtel":
+        return process.env.SMS_CLIENT_ID && process.env.SMS_CLIENT_SECRET
+          ? null
+          : "SMS_CLIENT_ID/SMS_CLIENT_SECRET"
+      default:
+        return null
+    }
+  }
+
+  isEnabled(): boolean {
+    return process.env.SMS_ENABLED !== "false" && this.configError_ == null
+  }
+
+  /**
+   * Normalize a Ghana phone number to MSISDN (`233XXXXXXXXX`, 12 digits) which
+   * every Ghana gateway accepts. Handles `+233…`, `0244…`, `233…`, and bare
+   * 9-digit subscriber numbers. Returns null if it can't form a plausible number.
+   */
+  static normalizeGhanaMsisdn(raw?: string | null): string | null {
+    if (!raw) return null
+    let d = String(raw).replace(/\D/g, "")
+    if (!d) return null
+    if (d.startsWith("233") && d.length === 12) return d
+    if (d.startsWith("00233")) d = d.slice(2)
+    if (d.startsWith("233") && d.length === 12) return d
+    if (d.startsWith("0") && d.length === 10) return "233" + d.slice(1)
+    if (d.length === 9) return "233" + d // subscriber number, missing leading 0
+    if (d.startsWith("233") && d.length > 12) return d.slice(0, 12)
+    return null
+  }
+
+  /** Low-level send. Never throws — returns success/skipped + reason. */
+  async send(input: SendSmsInput): Promise<SendSmsResult> {
+    if (process.env.SMS_ENABLED === "false") {
+      this.logger_?.info?.(`[sms] SMS_ENABLED=false — skipped ${input.tag || "sms"}`)
+      return { sent: false, skipped: true, error: "SMS_ENABLED=false" }
+    }
+    if (this.configError_) {
+      this.logger_?.warn?.(`[sms] not configured — skipped ${input.tag || "sms"}`)
+      return { sent: false, skipped: true, error: this.configError_ }
+    }
+
+    const msisdn = SmsModuleService.normalizeGhanaMsisdn(input.to)
+    if (!msisdn) {
+      const error = `invalid recipient number "${input.to}"`
+      this.logger_?.warn?.(`[sms] ${error} — skipped ${input.tag || "sms"}`)
+      return { sent: false, skipped: true, error }
+    }
+
+    try {
+      const id = await this.dispatch_(msisdn, input.body)
+      this.logger_?.info?.(
+        `[sms] sent ${input.tag || "sms"} → ${msisdn} via ${this.provider_}${id ? ` (${id})` : ""}`
+      )
+      return { sent: true, id }
+    } catch (err: any) {
+      const msg = err?.message || String(err)
+      this.logger_?.error?.(`[sms] send failed (${input.tag || "sms"}): ${msg}`)
+      return { sent: false, error: msg }
+    }
+  }
+
+  /** Provider dispatch. Throws on transport/API failure so `send` can log it. */
+  private async dispatch_(msisdn: string, body: string): Promise<string | undefined> {
+    switch (this.provider_) {
+      case "log":
+        this.logger_?.info?.(`[sms:log] to=${msisdn} from=${this.senderId_} body="${body}"`)
+        return "log"
+
+      case "twilio": {
+        // Twilio wants E.164 with the leading "+"; normalizeGhanaMsisdn drops it.
+        const accountSid = process.env.TWILIO_ACCOUNT_SID as string
+        const params = new URLSearchParams({ To: `+${msisdn}`, Body: body })
+        if (process.env.TWILIO_MESSAGING_SERVICE_SID) {
+          params.set("MessagingServiceSid", process.env.TWILIO_MESSAGING_SERVICE_SID)
+        } else {
+          params.set("From", process.env.TWILIO_FROM as string)
+        }
+        const auth = Buffer.from(
+          `${accountSid}:${process.env.TWILIO_AUTH_TOKEN}`
+        ).toString("base64")
+        const res = await fetch(
+          `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Basic ${auth}`,
+              "Content-Type": "application/x-www-form-urlencoded",
+            },
+            body: params.toString(),
+          }
+        )
+        const json: any = await res.json().catch(() => ({}))
+        // Twilio returns the message resource with `sid`; failures carry
+        // `message`/`code` and a non-2xx status.
+        if (!res.ok || json?.status === "failed" || json?.error_code) {
+          throw new Error(
+            json?.message || json?.error_message || `Twilio HTTP ${res.status}`
+          )
+        }
+        return json?.sid
+      }
+
+      case "arkesel": {
+        const res = await fetch("https://sms.arkesel.com/api/v2/sms/send", {
+          method: "POST",
+          headers: {
+            "api-key": process.env.SMS_API_KEY as string,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            sender: this.senderId_,
+            message: body,
+            recipients: [msisdn],
+          }),
+        })
+        const json: any = await res.json().catch(() => ({}))
+        if (!res.ok || (json?.status && json.status !== "success")) {
+          throw new Error(json?.message || `Arkesel HTTP ${res.status}`)
+        }
+        return json?.data?.[0]?.id || json?.data?.id
+
+      }
+
+      case "mnotify": {
+        const url = `https://api.mnotify.com/api/sms/quick?key=${encodeURIComponent(
+          process.env.SMS_API_KEY as string
+        )}`
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            recipient: [msisdn],
+            sender: this.senderId_,
+            message: body,
+          }),
+        })
+        const json: any = await res.json().catch(() => ({}))
+        if (!res.ok || (json?.code && String(json.code) !== "2000")) {
+          throw new Error(json?.message || `mNotify HTTP ${res.status}`)
+        }
+        return json?.summary?._id || json?.message_id
+      }
+
+      case "hubtel": {
+        const params = new URLSearchParams({
+          clientid: process.env.SMS_CLIENT_ID as string,
+          clientsecret: process.env.SMS_CLIENT_SECRET as string,
+          from: this.senderId_,
+          to: msisdn,
+          content: body,
+        })
+        const res = await fetch(`https://smsc.hubtel.com/v1/messages/send?${params}`)
+        const json: any = await res.json().catch(() => ({}))
+        // Hubtel returns status 0 on success.
+        if (!res.ok || (json?.status != null && Number(json.status) !== 0)) {
+          throw new Error(json?.statusDescription || `Hubtel HTTP ${res.status}`)
+        }
+        return json?.messageId
+      }
+
+      default:
+        throw new Error(`unknown SMS_PROVIDER "${this.provider_}"`)
+    }
+  }
+
+  /* ─── High-level helpers ─── */
+
+  async sendOrderConfirmation(
+    to: string,
+    ctx: OrderSmsContext & { total?: number; currencyCode?: string }
+  ) {
+    return this.send({ to, body: orderPlacedSms(ctx), tag: "order-confirmation" })
+  }
+
+  async sendOrderStatusUpdate(
+    to: string,
+    status: OrderSmsStatus,
+    ctx: OrderSmsContext
+  ) {
+    const body = orderStatusSms(status, ctx)
+    if (!body) return { sent: false, skipped: true, error: `no template for "${status}"` }
+    return this.send({ to, body, tag: `order-${status}` })
+  }
+}
+
+export default SmsModuleService

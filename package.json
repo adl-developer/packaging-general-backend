@@ -33,6 +33,7 @@
     "@medusajs/framework": "2.15.3",
     "@medusajs/medusa": "2.15.3",
     "@medusajs/ui": "4.1.13",
+    "@sentry/node": "^10.57.0",
     "@tanstack/react-query": "5.64.2",
     "ioredis": "^5.4.1",
     "medusa-payment-paystack": "2.1.0",

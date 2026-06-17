@@ -1,7 +1,20 @@
-import { authenticate, defineMiddlewares } from "@medusajs/framework/http";
+import {
+  authenticate,
+  defineMiddlewares,
+  errorHandler,
+  type MedusaNextFunction,
+  type MedusaRequest,
+  type MedusaResponse,
+} from "@medusajs/framework/http";
+import * as Sentry from "@sentry/node";
 import { orderLookupMiddlewares } from "./store/order-lookup/middlewares";
 import { createRateLimiter } from "./utils/rate-limit";
 import { rejectRevokedTokens } from "./utils/token-denylist";
+
+// Wrap Medusa's default error handler so every unhandled API error is reported
+// to Sentry, then handled exactly as before. captureException is a no-op when
+// Sentry isn't initialized (no SENTRY_DSN), so this is safe in dev/CI too.
+const originalErrorHandler = errorHandler();
 
 /**
  * Brute-force protection for customer credential endpoints (Medusa core ships
@@ -76,4 +89,13 @@ export default defineMiddlewares({
       middlewares: [resetRequestRateLimit],
     },
   ],
+  errorHandler: (
+    error: unknown,
+    req: MedusaRequest,
+    res: MedusaResponse,
+    next: MedusaNextFunction
+  ) => {
+    Sentry.captureException(error);
+    return originalErrorHandler(error, req, res, next);
+  },
 });

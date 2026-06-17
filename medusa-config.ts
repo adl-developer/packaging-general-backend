@@ -129,6 +129,12 @@ module.exports = defineConfig({
     },
 
     // ── Transactional email (nodemailer SMTP) ────────────────────────────
+    // For Twilio email, point EMAIL_SMTP_* at Twilio SendGrid
+    // (smtp.sendgrid.net, user "apikey", pass = SendGrid API key).
     { resolve: "./src/modules/email" },
+
+    // ── Transactional SMS (Twilio by default) ────────────────────────────
+    // Disabled until SMS_ENABLED=true + Twilio creds are set. See .env.template.
+    { resolve: "./src/modules/sms" },
   ],
 })
