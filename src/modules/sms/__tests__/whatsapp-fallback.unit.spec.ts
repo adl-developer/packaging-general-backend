@@ -100,3 +100,92 @@ describe("SmsModuleService — WhatsApp templated send", () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
+
+describe("SmsModuleService — order helpers route WhatsApp-first", () => {
+  beforeEach(() => {
+    process.env = { ...ORIGINAL_ENV }
+    process.env.SMS_ENABLED = "true"
+    process.env.SMS_PROVIDER = "twilio"
+    process.env.TWILIO_ACCOUNT_SID = "AC123"
+    process.env.TWILIO_AUTH_TOKEN = "tok"
+    process.env.TWILIO_MESSAGING_SERVICE_SID = "MG123"
+    process.env.WHATSAPP_ENABLED = "true"
+  })
+  afterEach(() => {
+    process.env = ORIGINAL_ENV
+    jest.restoreAllMocks()
+  })
+
+  it("order confirmation uses the template when enabled + SID present", async () => {
+    process.env.TWILIO_CONTENT_SID_ORDER_CONFIRMATION = "HXconf"
+    const fetchMock = okFetch()
+    ;(global as any).fetch = fetchMock
+    const svc = makeService()
+
+    await svc.sendOrderConfirmation("0240000000", {
+      orderNumber: "PG-1",
+      total: 40.78,
+      currencyCode: "ghs",
+      trackUrl: "https://x/track",
+    })
+
+    const body = lastBody(fetchMock)
+    expect(body).toContain("ContentSid=HXconf")
+    expect(body).toContain("ContentVariables=")
+    expect(body).not.toContain("Body=") // not the free-text path
+  })
+
+  it("order confirmation falls back to free-text SMS when no Content SID", async () => {
+    delete process.env.TWILIO_CONTENT_SID_ORDER_CONFIRMATION
+    const fetchMock = okFetch()
+    ;(global as any).fetch = fetchMock
+    const svc = makeService()
+
+    await svc.sendOrderConfirmation("0240000000", { orderNumber: "PG-1" })
+
+    const body = lastBody(fetchMock)
+    expect(body).toContain("Body=") // free-text SMS
+    expect(body).not.toContain("ContentSid")
+  })
+
+  it("WHATSAPP_ENABLED unset → free-text SMS (unchanged behavior)", async () => {
+    delete process.env.WHATSAPP_ENABLED
+    process.env.TWILIO_CONTENT_SID_ORDER_CONFIRMATION = "HXconf"
+    const fetchMock = okFetch()
+    ;(global as any).fetch = fetchMock
+    const svc = makeService()
+
+    await svc.sendOrderConfirmation("0240000000", { orderNumber: "PG-1" })
+
+    const body = lastBody(fetchMock)
+    expect(body).toContain("Body=")
+    expect(body).not.toContain("ContentSid")
+  })
+
+  it("status update maps shipped → its Content SID", async () => {
+    process.env.TWILIO_CONTENT_SID_ORDER_SHIPPED = "HXship"
+    const fetchMock = okFetch()
+    ;(global as any).fetch = fetchMock
+    const svc = makeService()
+
+    await svc.sendOrderStatusUpdate("0240000000", "shipped", {
+      orderNumber: "PG-1",
+      trackUrl: "https://x/track",
+    })
+
+    const body = lastBody(fetchMock)
+    expect(body).toContain("ContentSid=HXship")
+  })
+
+  it("status 'processing' has no template → free-text SMS even when enabled", async () => {
+    const fetchMock = okFetch()
+    ;(global as any).fetch = fetchMock
+    const svc = makeService()
+
+    await svc.sendOrderStatusUpdate("0240000000", "processing", { orderNumber: "PG-1" })
+
+    const body = lastBody(fetchMock)
+    expect(body).toContain("Body=")
+    expect(body).not.toContain("ContentSid")
+  })
+})

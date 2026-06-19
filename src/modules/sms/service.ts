@@ -3,6 +3,7 @@ import { Logger } from "@medusajs/framework/types"
 import {
   orderPlacedSms,
   orderStatusSms,
+  formatAmount,
   OrderSmsContext,
   OrderSmsStatus,
 } from "./templates/order-sms"
@@ -202,6 +203,21 @@ class SmsModuleService {
     }
   }
 
+  /** Map an order status to its WhatsApp Content Template SID env var.
+   *  "processing" has no WhatsApp template (SMS-only), so returns undefined. */
+  private static contentSidForStatus(status: OrderSmsStatus): string | undefined {
+    switch (status) {
+      case "shipped":
+        return process.env.TWILIO_CONTENT_SID_ORDER_SHIPPED
+      case "delivered":
+        return process.env.TWILIO_CONTENT_SID_ORDER_DELIVERED
+      case "canceled":
+        return process.env.TWILIO_CONTENT_SID_ORDER_CANCELED
+      default:
+        return undefined
+    }
+  }
+
   /**
    * Normalize a Ghana phone number to MSISDN (`233XXXXXXXXX`, 12 digits) which
    * every Ghana gateway accepts. Handles `+233…`, `0244…`, `233…`, and bare
@@ -361,6 +377,15 @@ class SmsModuleService {
     to: string,
     ctx: OrderSmsContext & { total?: number; currencyCode?: string }
   ) {
+    const contentSid = process.env.TWILIO_CONTENT_SID_ORDER_CONFIRMATION
+    if (this.isWhatsappEnabled() && contentSid) {
+      const variables: Record<string, string> = { "1": ctx.orderNumber }
+      if (typeof ctx.total === "number") {
+        variables["2"] = formatAmount(ctx.total, ctx.currencyCode)
+      }
+      if (ctx.trackUrl) variables["3"] = ctx.trackUrl
+      return this.sendTemplated({ to, contentSid, variables, tag: "order-confirmation" })
+    }
     return this.send({ to, body: orderPlacedSms(ctx), tag: "order-confirmation" })
   }
 
@@ -369,6 +394,12 @@ class SmsModuleService {
     status: OrderSmsStatus,
     ctx: OrderSmsContext
   ) {
+    const contentSid = SmsModuleService.contentSidForStatus(status)
+    if (this.isWhatsappEnabled() && contentSid) {
+      const variables: Record<string, string> = { "1": ctx.orderNumber }
+      if (ctx.trackUrl) variables["2"] = ctx.trackUrl
+      return this.sendTemplated({ to, contentSid, variables, tag: `order-${status}` })
+    }
     const body = orderStatusSms(status, ctx)
     if (!body) return { sent: false, skipped: true, error: `no template for "${status}"` }
     return this.send({ to, body, tag: `order-${status}` })

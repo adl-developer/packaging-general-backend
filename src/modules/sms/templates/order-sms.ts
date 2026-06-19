@@ -7,7 +7,7 @@
 const BRAND = "Packaging General"
 
 /** Ghana-friendly currency string (GH₵) for the small totals shown in SMS. */
-function formatAmount(amount: number, currencyCode = "ghs"): string {
+export function formatAmount(amount: number, currencyCode = "ghs"): string {
   try {
     return new Intl.NumberFormat("en-GH", {
       style: "currency",
