@@ -51,6 +51,12 @@ export async function GET(
     "shipping_address.city",
     "shipping_address.phone",
     "shipping_address.metadata",
+    "fulfillments.id",
+    "fulfillments.provider_id",
+    "fulfillments.shipped_at",
+    "fulfillments.delivered_at",
+    "fulfillments.canceled_at",
+    "fulfillments.data",
   ]);
 
   const addr = order.shipping_address;
@@ -58,6 +64,12 @@ export async function GET(
     [addr?.first_name, addr?.last_name].filter(Boolean).join(" ") || "";
   const address =
     [addr?.address_1, addr?.city].filter(Boolean).join(", ") || "";
+
+  // Pick the most-recent in-flight fulfillment for the carrier-tracking block.
+  // Cancelled fulfillments aren't useful for tracking; if every fulfillment is
+  // cancelled we fall back to showing nothing.
+  const carrier = pickActiveFulfillment(order.fulfillments ?? []);
+  const carrierData = (carrier?.data ?? {}) as Record<string, unknown>;
 
   return res.json({
     order: {
@@ -90,6 +102,62 @@ export async function GET(
         discount_total: order.discount_total ?? 0,
         total: order.total ?? 0,
       },
+      carrier: carrier
+        ? {
+            provider_id: carrier.provider_id ?? null,
+            // Yango (and any other provider that stores its tracking URL on
+            // fulfillment.data.tracking_url) surfaces here automatically.
+            tracking_url:
+              (carrierData.tracking_url as string | null | undefined) ?? null,
+            status_code:
+              (carrierData.last_status as string | undefined) ?? null,
+            status_label: humanizeStatus(
+              carrierData.last_status as string | undefined
+            ),
+            scheduled_for:
+              (carrierData.scheduled_for as string | null | undefined) ?? null,
+          }
+        : null,
     },
   });
+}
+
+function pickActiveFulfillment(
+  fulfillments: NonNullable<LookupOrderRow["fulfillments"]>
+): NonNullable<LookupOrderRow["fulfillments"]>[number] | null {
+  const live = fulfillments.filter((f) => !f.canceled_at)
+  if (!live.length) return null
+  // Prefer the most recently delivered/shipped, otherwise the first live one.
+  return (
+    live.find((f) => f.delivered_at) ??
+    live.find((f) => f.shipped_at) ??
+    live[0]
+  )
+}
+
+/** Humanize Yango (or any provider's) status codes into a customer-friendly
+ *  label. Unknown codes pass through with hyphens turned to spaces. */
+function humanizeStatus(code: string | undefined): string | null {
+  if (!code) return null;
+  const map: Record<string, string> = {
+    new: "Order received",
+    estimating: "Calculating delivery",
+    ready_for_approval: "Awaiting dispatch",
+    accepted: "Pickup scheduled",
+    performer_lookup: "Finding a courier",
+    performer_draft: "Finding a courier",
+    performer_found: "Courier on the way to pickup",
+    pickup_arrived: "Courier at warehouse",
+    ready_for_pickup_confirmation: "Courier at warehouse",
+    pickuped: "Out for delivery",
+    delivery_arrived: "Arrived at your address",
+    ready_for_delivery_confirmation: "Arrived at your address",
+    delivered: "Delivered",
+    delivered_finish: "Delivered",
+    cancelled: "Cancelled",
+    cancelled_by_taxi: "Cancelled by courier",
+    failed: "Delivery failed",
+    performer_not_found: "No courier available",
+  };
+  return map[code] ?? code.replace(/_/g, " ");
 }

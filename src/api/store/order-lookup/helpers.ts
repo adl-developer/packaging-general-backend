@@ -20,6 +20,15 @@ export type LookupOrderItem = {
   thumbnail?: string;
 };
 
+export type LookupOrderFulfillment = {
+  id?: string;
+  provider_id?: string;
+  shipped_at?: string | Date | null;
+  delivered_at?: string | Date | null;
+  canceled_at?: string | Date | null;
+  data?: Record<string, unknown> | null;
+};
+
 export type LookupOrderRow = {
   display_id?: number;
   email?: string;
@@ -36,6 +45,7 @@ export type LookupOrderRow = {
   shipping_total?: number;
   discount_total?: number;
   items?: LookupOrderItem[];
+  fulfillments?: LookupOrderFulfillment[];
   shipping_address?: {
     first_name?: string;
     last_name?: string;

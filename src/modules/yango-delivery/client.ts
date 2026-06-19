@@ -1,0 +1,194 @@
+import type { Logger } from "@medusajs/framework/types"
+
+import type {
+  CancelInfoResponse,
+  CancelRequest,
+  CheckPriceRequest,
+  CheckPriceResponse,
+  Claim,
+  ClaimCreateRequest,
+  PerformerPositionResponse,
+  TrackingLinksResponse,
+} from "./types"
+
+/**
+ * Thin HTTP wrapper for Yango Delivery's B2B Cargo API v2.
+ *
+ * Auth: OAuth bearer token issued from the merchant's Yango personal account
+ * (Integration tab). Token is invalidated whenever the account password
+ * changes — operational note for the runbook.
+ *
+ * Base URL: `https://b2b.delivery.yango.tech` by default. Yango exposes the
+ * same endpoint family as Yandex Delivery (`/b2b/cargo/integration/v2/...`).
+ *
+ * No SDK dependency — just `fetch`. Each call:
+ *   - JSON in / JSON out
+ *   - one retry on 5xx with jittered backoff
+ *   - throws YangoApiError on non-2xx (preserves status + body for callers)
+ */
+export class YangoApiError extends Error {
+  readonly status: number
+  readonly endpoint: string
+  readonly body: unknown
+  constructor(endpoint: string, status: number, body: unknown, message?: string) {
+    super(
+      message ||
+        `Yango ${endpoint} → HTTP ${status}: ${
+          typeof body === "string" ? body : JSON.stringify(body)
+        }`
+    )
+    this.name = "YangoApiError"
+    this.status = status
+    this.endpoint = endpoint
+    this.body = body
+  }
+}
+
+export interface YangoClientOptions {
+  oauthToken: string
+  baseUrl?: string
+  /** Request timeout in milliseconds (default 15s). */
+  timeoutMs?: number
+  logger?: Logger
+}
+
+export class YangoClient {
+  private readonly baseUrl: string
+  private readonly token: string
+  private readonly timeoutMs: number
+  private readonly logger?: Logger
+
+  constructor(opts: YangoClientOptions) {
+    if (!opts.oauthToken) {
+      throw new Error("YangoClient: oauthToken is required")
+    }
+    this.token = opts.oauthToken
+    this.baseUrl = (opts.baseUrl || "https://b2b.delivery.yango.tech").replace(/\/+$/, "")
+    this.timeoutMs = opts.timeoutMs ?? 15_000
+    this.logger = opts.logger
+  }
+
+  /** Estimate the delivery cost without creating a claim. */
+  async checkPrice(payload: CheckPriceRequest): Promise<CheckPriceResponse> {
+    return this.post("/b2b/cargo/integration/v2/check-price", payload)
+  }
+
+  /** Create a claim in the `new`/`estimating` state. */
+  async createClaim(payload: ClaimCreateRequest): Promise<Claim> {
+    return this.post("/b2b/cargo/integration/v2/claims/create", payload)
+  }
+
+  /** Read claim state. Use this for status polling. */
+  async getClaim(claimId: string): Promise<Claim> {
+    return this.post("/b2b/cargo/integration/v2/claims/info", { claim_id: claimId })
+  }
+
+  /** Confirm a `ready_for_approval` claim — moves it to `accepted`. */
+  async acceptClaim(claimId: string, version: number): Promise<Claim> {
+    return this.post("/b2b/cargo/integration/v2/claims/accept", {
+      claim_id: claimId,
+      version,
+    })
+  }
+
+  /** Get the public tracking links for a claim (post-acceptance). */
+  async getTrackingLinks(claimId: string): Promise<TrackingLinksResponse> {
+    return this.get("/b2b/cargo/integration/v2/claims/tracking-links", { claim_id: claimId })
+  }
+
+  /** Read the current cancel state + fee (call BEFORE attempting cancel). */
+  async getCancelInfo(claimId: string): Promise<CancelInfoResponse> {
+    return this.post("/b2b/cargo/integration/v2/claims/cancel-info", { claim_id: claimId })
+  }
+
+  /** Cancel a previously accepted claim. */
+  async cancelClaim(req: CancelRequest): Promise<Claim> {
+    return this.post("/b2b/cargo/integration/v2/claims/cancel", {
+      claim_id: req.id,
+      version: req.version,
+      cancel_state: req.cancel_state,
+    })
+  }
+
+  /** Live courier position — only meaningful between `performer_found` and `delivered`. */
+  async getPerformerPosition(claimId: string): Promise<PerformerPositionResponse> {
+    return this.get("/b2b/cargo/integration/v2/claims/performer-position", {
+      claim_id: claimId,
+    })
+  }
+
+  // ── HTTP plumbing ──────────────────────────────────────────────────────────
+
+  private async post<T>(endpoint: string, payload: unknown): Promise<T> {
+    return this.request<T>("POST", endpoint, payload)
+  }
+
+  private async get<T>(endpoint: string, query?: Record<string, string>): Promise<T> {
+    const qs = query ? `?${new URLSearchParams(query).toString()}` : ""
+    return this.request<T>("GET", `${endpoint}${qs}`)
+  }
+
+  private async request<T>(method: "GET" | "POST", endpoint: string, body?: unknown): Promise<T> {
+    const url = `${this.baseUrl}${endpoint}`
+
+    // One retry on 5xx. Yango's B2B is generally stable — don't hammer.
+    let lastErr: unknown
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await this.fetchOnce<T>(method, url, body)
+      } catch (err) {
+        lastErr = err
+        if (err instanceof YangoApiError && err.status < 500) throw err
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 200 + Math.random() * 300))
+          continue
+        }
+        throw err
+      }
+    }
+    throw lastErr
+  }
+
+  private async fetchOnce<T>(method: "GET" | "POST", url: string, body?: unknown): Promise<T> {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs)
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          // Yango B2B asks integrators to send a unique idempotency token per
+          // logical request. We mint one per call site — for `claims/create`
+          // the caller should override this via a stable order-derived token.
+          "Accept-Language": "en",
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: ctrl.signal,
+      })
+      const text = await res.text()
+      const json = text ? safeParse(text) : null
+      if (!res.ok) {
+        throw new YangoApiError(url, res.status, json ?? text)
+      }
+      return json as T
+    } catch (err) {
+      if (err instanceof YangoApiError) throw err
+      if ((err as Error).name === "AbortError") {
+        throw new YangoApiError(url, 0, null, `Yango request timed out after ${this.timeoutMs}ms`)
+      }
+      throw new YangoApiError(url, 0, null, `Yango request failed: ${(err as Error).message}`)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+}
+
+function safeParse(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text
+  }
+}

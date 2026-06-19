@@ -284,22 +284,43 @@ export default async function seedGhana({
       [Modules.FULFILLMENT]: { fulfillment_set_id: fulfillmentSet.id },
     })
 
+    // Two shipping options:
+    //   1. Yango Delivery (calculated) — primary; quote comes from
+    //      check-price live + markup, customers see "2–3 business days".
+    //   2. Store Pickup (flat, GH₵0) — fallback / merchant-controlled.
     await createShippingOptionsWorkflow(container).run({
       input: [
         {
-          name: "Standard Delivery",
+          name: "Yango Delivery",
+          price_type: "calculated",
+          provider_id: "yango_yango",
+          service_zone_id: fulfillmentSet.service_zones[0].id,
+          shipping_profile_id: shippingProfile.id,
+          type: {
+            label: "Scheduled",
+            description: "Delivered by Yango within 2–3 business days.",
+            code: "yango-scheduled",
+          },
+          data: { id: "yango-scheduled", service_code: "scheduled" },
+          rules: [
+            { attribute: "enabled_in_store", value: "true", operator: "eq" },
+            { attribute: "is_return", value: "false", operator: "eq" },
+          ],
+        },
+        {
+          name: "Store Pickup",
           price_type: "flat",
           provider_id: "manual_manual",
           service_zone_id: fulfillmentSet.service_zones[0].id,
           shipping_profile_id: shippingProfile.id,
           type: {
-            label: "Standard",
-            description: "Delivery within Ghana, 2–4 business days.",
-            code: "standard",
+            label: "Pickup",
+            description: "Collect from our Accra warehouse.",
+            code: "pickup",
           },
           prices: [
-            { currency_code: CURRENCY, amount: 30 },
-            { region_id: region.id, amount: 30 },
+            { currency_code: CURRENCY, amount: 0 },
+            { region_id: region.id, amount: 0 },
           ],
           rules: [
             { attribute: "enabled_in_store", value: "true", operator: "eq" },
@@ -308,7 +329,7 @@ export default async function seedGhana({
         },
       ],
     })
-    logger.info("Created Ghana delivery + standard shipping option (GH₵30).")
+    logger.info("Created Ghana delivery + Yango (calculated) + Store Pickup (flat).")
   } else {
     logger.info("Fulfillment set already exists (or no shipping profile) — skipped.")
   }
