@@ -21,6 +21,7 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
       "application_method.type",
       "application_method.value",
       "application_method.target_type",
+      "campaign.name",
     ],
     filters: { status: "active" },
   });
@@ -36,6 +37,9 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
           value: Number(promo.application_method?.value ?? 0),
           value_type: promo.application_method?.type ?? "percentage",
           target_type: promo.application_method?.target_type ?? "order",
+          // Campaign name (e.g. "Easter") lets the storefront render
+          // promo-specific copy ("…for all Easter orders") instead of generic.
+          campaign_name: promo.campaign?.name ?? null,
         }
       : null,
   });

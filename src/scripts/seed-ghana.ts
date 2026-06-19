@@ -6,7 +6,9 @@ import {
   ProductStatus,
 } from "@medusajs/framework/utils"
 import {
+  addOrRemoveCampaignPromotionsWorkflow,
   createApiKeysWorkflow,
+  createCampaignsWorkflow,
   createInventoryLevelsWorkflow,
   createProductCategoriesWorkflow,
   createProductsWorkflow,
@@ -779,13 +781,51 @@ export default async function seedGhana({
   // Backs the storefront promo bar, the cart promo box, and the checkout
   // discount field. Code-triggered (not automatic).
   const PROMO_CODE = "PGEASTER10"
+  const CAMPAIGN_NAME = "Easter"
+  const CAMPAIGN_IDENTIFIER = "easter"
+
+  // Ensure the "Easter" campaign exists. It is a PURE LABEL — no budget and no
+  // start/end dates — so it never caps usage or expires the promo. Its name is
+  // surfaced by GET /store/active-promotion so the storefront promo bar can read
+  // "…for all Easter orders" instead of a generic line.
+  const { data: existingCampaigns } = await query.graph({
+    entity: "campaign",
+    fields: ["id", "campaign_identifier"],
+    filters: { campaign_identifier: CAMPAIGN_IDENTIFIER },
+  })
+  let campaignId = existingCampaigns[0]?.id
+  if (!campaignId) {
+    const { result } = await createCampaignsWorkflow(container).run({
+      input: {
+        campaignsData: [
+          {
+            name: CAMPAIGN_NAME,
+            campaign_identifier: CAMPAIGN_IDENTIFIER,
+            description: "Easter season promotion",
+          },
+        ],
+      },
+    })
+    campaignId = result[0].id
+    logger.info(`Created campaign "${CAMPAIGN_NAME}".`)
+  }
+
   const { data: existingPromos } = await query.graph({
     entity: "promotion",
-    fields: ["id", "code"],
+    fields: ["id", "code", "campaign_id"],
     filters: { code: PROMO_CODE },
   })
   if (existingPromos.length) {
-    logger.info(`Promotion ${PROMO_CODE} already exists — skipping.`)
+    // Promo already exists — just make sure it's linked to the Easter campaign.
+    const promo = existingPromos[0]
+    if (promo.campaign_id === campaignId) {
+      logger.info(`Promotion ${PROMO_CODE} already linked to "${CAMPAIGN_NAME}" — skipping.`)
+    } else {
+      await addOrRemoveCampaignPromotionsWorkflow(container).run({
+        input: { id: campaignId, add: [promo.id] },
+      })
+      logger.info(`Linked existing promotion ${PROMO_CODE} to campaign "${CAMPAIGN_NAME}".`)
+    }
   } else {
     await createPromotionsWorkflow(container).run({
       input: {
@@ -795,6 +835,7 @@ export default async function seedGhana({
             type: "standard",
             status: "active",
             is_automatic: false,
+            campaign_id: campaignId,
             application_method: {
               type: "percentage",
               target_type: "order",
@@ -806,7 +847,7 @@ export default async function seedGhana({
         ],
       },
     })
-    logger.info(`Created promotion ${PROMO_CODE} (10% off order, active).`)
+    logger.info(`Created promotion ${PROMO_CODE} (10% off order, active) in campaign "${CAMPAIGN_NAME}".`)
   }
 
   logger.info("✅ Ghana seed complete.")
