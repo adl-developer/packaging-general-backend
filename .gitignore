@@ -3,6 +3,7 @@
 .env.local
 .DS_Store
 /uploads
+.superpowers/
 /node_modules
 yarn-error.log
 
