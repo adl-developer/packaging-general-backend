@@ -25,6 +25,17 @@ export type SendSmsResult = {
   error?: string
 }
 
+export type SendTemplatedInput = {
+  /** Recipient phone number in any common Ghana form; normalized internally. */
+  to: string
+  /** Twilio Content Template SID (HX…) — an approved WhatsApp template. */
+  contentSid: string
+  /** Numbered Content Variables for the template, e.g. { "1": "PG-1042" }. */
+  variables?: Record<string, string>
+  /** Tag for logging/telemetry only. */
+  tag?: string
+}
+
 /** Supported SMS gateways. All are plain HTTPS REST — no SDK needed.
  *  `twilio` is the project default. Arkesel/Hubtel/mNotify are Ghana-local
  *  alternatives kept behind the same interface. `log` writes the message to
@@ -102,6 +113,93 @@ class SmsModuleService {
 
   isEnabled(): boolean {
     return process.env.SMS_ENABLED !== "false" && this.configError_ == null
+  }
+
+  /**
+   * WhatsApp-first is enabled only when explicitly switched on AND the Twilio
+   * account + a Messaging Service SID are present. The Messaging Service must be
+   * configured in the Twilio console with a WhatsApp sender + an SMS sender and
+   * channel fallback enabled — Twilio then performs WhatsApp→SMS fallback.
+   * Independent of SMS_ENABLED (that gate covers our own free-text SMS path).
+   */
+  isWhatsappEnabled(): boolean {
+    return (
+      process.env.WHATSAPP_ENABLED === "true" &&
+      !!process.env.TWILIO_ACCOUNT_SID &&
+      !!process.env.TWILIO_AUTH_TOKEN &&
+      !!process.env.TWILIO_MESSAGING_SERVICE_SID
+    )
+  }
+
+  /**
+   * Send an approved WhatsApp Content Template through the fallback-configured
+   * Messaging Service. Twilio attempts WhatsApp and auto-falls-back to SMS on
+   * undelivered, so there is no status webhook here. Never throws — same
+   * success/skipped/error contract as `send`.
+   */
+  async sendTemplated(input: SendTemplatedInput): Promise<SendSmsResult> {
+    if (!input.contentSid) {
+      return { sent: false, skipped: true, error: "missing contentSid" }
+    }
+    if (!this.isWhatsappEnabled()) {
+      this.logger_?.info?.(
+        `[sms] whatsapp not enabled — skipped ${input.tag || "whatsapp"}`
+      )
+      return { sent: false, skipped: true, error: "whatsapp not enabled" }
+    }
+
+    const msisdn = SmsModuleService.normalizeGhanaMsisdn(input.to)
+    if (!msisdn) {
+      const error = `invalid recipient number "${input.to}"`
+      this.logger_?.warn?.(`[sms] ${error} — skipped ${input.tag || "whatsapp"}`)
+      return { sent: false, skipped: true, error }
+    }
+
+    try {
+      const accountSid = process.env.TWILIO_ACCOUNT_SID as string
+      // Channel fallback: send the plain E.164 number (no `whatsapp:` prefix) and
+      // let the Messaging Service pick the channel. VERIFY this `To` shape and the
+      // ContentSid/ContentVariables params against current Twilio docs before relying
+      // on it in production (Twilio has revised the Content API + fallback params).
+      const params = new URLSearchParams({
+        To: `+${msisdn}`,
+        MessagingServiceSid: process.env.TWILIO_MESSAGING_SERVICE_SID as string,
+        ContentSid: input.contentSid,
+      })
+      if (input.variables && Object.keys(input.variables).length) {
+        params.set("ContentVariables", JSON.stringify(input.variables))
+      }
+      const auth = Buffer.from(
+        `${accountSid}:${process.env.TWILIO_AUTH_TOKEN}`
+      ).toString("base64")
+      const res = await fetch(
+        `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Basic ${auth}`,
+            "Content-Type": "application/x-www-form-urlencoded",
+          },
+          body: params.toString(),
+        }
+      )
+      const json: any = await res.json().catch(() => ({}))
+      if (!res.ok || json?.status === "failed" || json?.error_code) {
+        throw new Error(
+          json?.message || json?.error_message || `Twilio HTTP ${res.status}`
+        )
+      }
+      this.logger_?.info?.(
+        `[sms] sent ${input.tag || "whatsapp"} → ${msisdn} via whatsapp/messaging-service${json?.sid ? ` (${json.sid})` : ""}`
+      )
+      return { sent: true, id: json?.sid }
+    } catch (err: any) {
+      const msg = err?.message || String(err)
+      this.logger_?.error?.(
+        `[sms] templated send failed (${input.tag || "whatsapp"}): ${msg}`
+      )
+      return { sent: false, error: msg }
+    }
   }
 
   /**
