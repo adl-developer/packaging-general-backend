@@ -1,0 +1,238 @@
+### Commits
+f86a920 feat(sms): route order notifications WhatsApp-first with SMS fallback
+
+### Stat
+ .../sms/__tests__/whatsapp-fallback.unit.spec.ts   | 89 ++++++++++++++++++++++
+ src/modules/sms/service.ts                         | 31 ++++++++
+ src/modules/sms/templates/order-sms.ts             |  2 +-
+ 3 files changed, 121 insertions(+), 1 deletion(-)
+
+### Diff
+diff --git a/src/modules/sms/__tests__/whatsapp-fallback.unit.spec.ts b/src/modules/sms/__tests__/whatsapp-fallback.unit.spec.ts
+index 4672a97..6c95877 100644
+--- a/src/modules/sms/__tests__/whatsapp-fallback.unit.spec.ts
++++ b/src/modules/sms/__tests__/whatsapp-fallback.unit.spec.ts
+@@ -93,10 +93,99 @@ describe("SmsModuleService — WhatsApp templated send", () => {
+     const fetchMock = okFetch()
+     ;(global as any).fetch = fetchMock
+     const svc = makeService()
+ 
+     const res = await svc.sendTemplated({ to: "not-a-number", contentSid: "HX123" })
+     expect(res.sent).toBe(false)
+     expect(res.skipped).toBe(true)
+     expect(fetchMock).not.toHaveBeenCalled()
+   })
+ })
++
++describe("SmsModuleService — order helpers route WhatsApp-first", () => {
++  beforeEach(() => {
++    process.env = { ...ORIGINAL_ENV }
++    process.env.SMS_ENABLED = "true"
++    process.env.SMS_PROVIDER = "twilio"
++    process.env.TWILIO_ACCOUNT_SID = "AC123"
++    process.env.TWILIO_AUTH_TOKEN = "tok"
++    process.env.TWILIO_MESSAGING_SERVICE_SID = "MG123"
++    process.env.WHATSAPP_ENABLED = "true"
++  })
++  afterEach(() => {
++    process.env = ORIGINAL_ENV
++    jest.restoreAllMocks()
++  })
++
++  it("order confirmation uses the template when enabled + SID present", async () => {
++    process.env.TWILIO_CONTENT_SID_ORDER_CONFIRMATION = "HXconf"
++    const fetchMock = okFetch()
++    ;(global as any).fetch = fetchMock
++    const svc = makeService()
++
++    await svc.sendOrderConfirmation("0240000000", {
++      orderNumber: "PG-1",
++      total: 40.78,
++      currencyCode: "ghs",
++      trackUrl: "https://x/track",
++    })
++
++    const body = lastBody(fetchMock)
++    expect(body).toContain("ContentSid=HXconf")
++    expect(body).toContain("ContentVariables=")
++    expect(body).not.toContain("Body=") // not the free-text path
++  })
++
++  it("order confirmation falls back to free-text SMS when no Content SID", async () => {
++    delete process.env.TWILIO_CONTENT_SID_ORDER_CONFIRMATION
++    const fetchMock = okFetch()
++    ;(global as any).fetch = fetchMock
++    const svc = makeService()
++
++    await svc.sendOrderConfirmation("0240000000", { orderNumber: "PG-1" })
++
++    const body = lastBody(fetchMock)
++    expect(body).toContain("Body=") // free-text SMS
++    expect(body).not.toContain("ContentSid")
++  })
++
++  it("WHATSAPP_ENABLED unset → free-text SMS (unchanged behavior)", async () => {
++    delete process.env.WHATSAPP_ENABLED
++    process.env.TWILIO_CONTENT_SID_ORDER_CONFIRMATION = "HXconf"
++    const fetchMock = okFetch()
++    ;(global as any).fetch = fetchMock
++    const svc = makeService()
++
++    await svc.sendOrderConfirmation("0240000000", { orderNumber: "PG-1" })
++
++    const body = lastBody(fetchMock)
++    expect(body).toContain("Body=")
++    expect(body).not.toContain("ContentSid")
++  })
++
++  it("status update maps shipped → its Content SID", async () => {
++    process.env.TWILIO_CONTENT_SID_ORDER_SHIPPED = "HXship"
++    const fetchMock = okFetch()
++    ;(global as any).fetch = fetchMock
++    const svc = makeService()
++
++    await svc.sendOrderStatusUpdate("0240000000", "shipped", {
++      orderNumber: "PG-1",
++      trackUrl: "https://x/track",
++    })
++
++    const body = lastBody(fetchMock)
++    expect(body).toContain("ContentSid=HXship")
++  })
++
++  it("status 'processing' has no template → free-text SMS even when enabled", async () => {
++    const fetchMock = okFetch()
++    ;(global as any).fetch = fetchMock
++    const svc = makeService()
++
++    await svc.sendOrderStatusUpdate("0240000000", "processing", { orderNumber: "PG-1" })
++
++    const body = lastBody(fetchMock)
++    expect(body).toContain("Body=")
++    expect(body).not.toContain("ContentSid")
++  })
++})
+diff --git a/src/modules/sms/service.ts b/src/modules/sms/service.ts
+index fad1588..8912b7f 100644
+--- a/src/modules/sms/service.ts
++++ b/src/modules/sms/service.ts
+@@ -1,15 +1,16 @@
+ import { Logger } from "@medusajs/framework/types"
+ 
+ import {
+   orderPlacedSms,
+   orderStatusSms,
++  formatAmount,
+   OrderSmsContext,
+   OrderSmsStatus,
+ } from "./templates/order-sms"
+ 
+ type Deps = { logger?: Logger }
+ 
+ export type SendSmsInput = {
+   /** Recipient phone number in any common Ghana form; normalized internally. */
+   to: string
+   /** Message body (plain text). */
+@@ -195,20 +196,35 @@ class SmsModuleService {
+       return { sent: true, id: json?.sid }
+     } catch (err: any) {
+       const msg = err?.message || String(err)
+       this.logger_?.error?.(
+         `[sms] templated send failed (${input.tag || "whatsapp"}): ${msg}`
+       )
+       return { sent: false, error: msg }
+     }
+   }
+ 
++  /** Map an order status to its WhatsApp Content Template SID env var.
++   *  "processing" has no WhatsApp template (SMS-only), so returns undefined. */
++  private static contentSidForStatus(status: OrderSmsStatus): string | undefined {
++    switch (status) {
++      case "shipped":
++        return process.env.TWILIO_CONTENT_SID_ORDER_SHIPPED
++      case "delivered":
++        return process.env.TWILIO_CONTENT_SID_ORDER_DELIVERED
++      case "canceled":
++        return process.env.TWILIO_CONTENT_SID_ORDER_CANCELED
++      default:
++        return undefined
++    }
++  }
++
+   /**
+    * Normalize a Ghana phone number to MSISDN (`233XXXXXXXXX`, 12 digits) which
+    * every Ghana gateway accepts. Handles `+233…`, `0244…`, `233…`, and bare
+    * 9-digit subscriber numbers. Returns null if it can't form a plausible number.
+    */
+   static normalizeGhanaMsisdn(raw?: string | null): string | null {
+     if (!raw) return null
+     let d = String(raw).replace(/\D/g, "")
+     if (!d) return null
+     if (d.startsWith("233") && d.length === 12) return d
+@@ -354,25 +370,40 @@ class SmsModuleService {
+         throw new Error(`unknown SMS_PROVIDER "${this.provider_}"`)
+     }
+   }
+ 
+   /* ─── High-level helpers ─── */
+ 
+   async sendOrderConfirmation(
+     to: string,
+     ctx: OrderSmsContext & { total?: number; currencyCode?: string }
+   ) {
++    const contentSid = process.env.TWILIO_CONTENT_SID_ORDER_CONFIRMATION
++    if (this.isWhatsappEnabled() && contentSid) {
++      const variables: Record<string, string> = { "1": ctx.orderNumber }
++      if (typeof ctx.total === "number") {
++        variables["2"] = formatAmount(ctx.total, ctx.currencyCode)
++      }
++      if (ctx.trackUrl) variables["3"] = ctx.trackUrl
++      return this.sendTemplated({ to, contentSid, variables, tag: "order-confirmation" })
++    }
+     return this.send({ to, body: orderPlacedSms(ctx), tag: "order-confirmation" })
+   }
+ 
+   async sendOrderStatusUpdate(
+     to: string,
+     status: OrderSmsStatus,
+     ctx: OrderSmsContext
+   ) {
++    const contentSid = SmsModuleService.contentSidForStatus(status)
++    if (this.isWhatsappEnabled() && contentSid) {
++      const variables: Record<string, string> = { "1": ctx.orderNumber }
++      if (ctx.trackUrl) variables["2"] = ctx.trackUrl
++      return this.sendTemplated({ to, contentSid, variables, tag: `order-${status}` })
++    }
+     const body = orderStatusSms(status, ctx)
+     if (!body) return { sent: false, skipped: true, error: `no template for "${status}"` }
+     return this.send({ to, body, tag: `order-${status}` })
+   }
+ }
+ 
+ export default SmsModuleService
+diff --git a/src/modules/sms/templates/order-sms.ts b/src/modules/sms/templates/order-sms.ts
+index a94806e..3ff8205 100644
+--- a/src/modules/sms/templates/order-sms.ts
++++ b/src/modules/sms/templates/order-sms.ts
+@@ -1,20 +1,20 @@
+ /**
+  * SMS copy for transactional order messages. Kept deliberately short — Ghana
+  * SMS is billed per 160-char segment (GSM-7), so each message aims to fit one
+  * or two segments. Plain text only; no links longer than necessary.
+  */
+ 
+ const BRAND = "Packaging General"
+ 
+ /** Ghana-friendly currency string (GH₵) for the small totals shown in SMS. */
+-function formatAmount(amount: number, currencyCode = "ghs"): string {
++export function formatAmount(amount: number, currencyCode = "ghs"): string {
+   try {
+     return new Intl.NumberFormat("en-GH", {
+       style: "currency",
+       currency: (currencyCode || "ghs").toUpperCase(),
+     }).format(amount)
+   } catch {
+     return `${(currencyCode || "GHS").toUpperCase()} ${amount.toFixed(2)}`
+   }
+ }
+ 

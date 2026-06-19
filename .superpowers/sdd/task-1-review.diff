@@ -1,0 +1,273 @@
+### Commits
+51708b7 feat(sms): add WhatsApp templated send path via Twilio Messaging Service
+
+### Stat
+ integration-tests/setup.js                         |   5 +
+ .../sms/__tests__/whatsapp-fallback.unit.spec.ts   | 102 +++++++++++++++++++++
+ src/modules/sms/service.ts                         |  98 ++++++++++++++++++++
+ 3 files changed, 205 insertions(+)
+
+### Diff
+diff --git a/integration-tests/setup.js b/integration-tests/setup.js
+new file mode 100644
+index 0000000..011f490
+--- /dev/null
++++ b/integration-tests/setup.js
+@@ -0,0 +1,5 @@
++// Jest bootstrap. Referenced by jest.config.js `setupFiles`.
++// Unit tests for the pure SMS module need no DB or global fixtures —
++// this file exists so the runner can boot. Test env is loaded by
++// loadEnv("test", ...) in jest.config.js.
++module.exports = {}
+diff --git a/src/modules/sms/__tests__/whatsapp-fallback.unit.spec.ts b/src/modules/sms/__tests__/whatsapp-fallback.unit.spec.ts
+new file mode 100644
+index 0000000..4672a97
+--- /dev/null
++++ b/src/modules/sms/__tests__/whatsapp-fallback.unit.spec.ts
+@@ -0,0 +1,102 @@
++import SmsModuleService, { SendTemplatedInput } from "../service"
++
++const ORIGINAL_ENV = process.env
++
++function makeService() {
++  const logger = { info() {}, warn() {}, error() {} } as any
++  return new SmsModuleService({ logger })
++}
++
++function okFetch(payload: any = { sid: "SM123" }, status = 201) {
++  return jest.fn(async () => ({
++    ok: status >= 200 && status < 300,
++    status,
++    json: async () => payload,
++  }))
++}
++
++function lastBody(fetchMock: jest.Mock): string {
++  const call = fetchMock.mock.calls[fetchMock.mock.calls.length - 1]
++  return call[1].body as string
++}
++
++describe("SmsModuleService — WhatsApp templated send", () => {
++  beforeEach(() => {
++    process.env = { ...ORIGINAL_ENV }
++    process.env.SMS_ENABLED = "true"
++    process.env.SMS_PROVIDER = "twilio"
++    process.env.TWILIO_ACCOUNT_SID = "AC123"
++    process.env.TWILIO_AUTH_TOKEN = "tok"
++    process.env.TWILIO_MESSAGING_SERVICE_SID = "MG123"
++    process.env.WHATSAPP_ENABLED = "true"
++  })
++  afterEach(() => {
++    process.env = ORIGINAL_ENV
++    jest.restoreAllMocks()
++  })
++
++  it("posts MessagingServiceSid + ContentSid + ContentVariables", async () => {
++    const fetchMock = okFetch()
++    ;(global as any).fetch = fetchMock
++    const svc = makeService()
++
++    const input: SendTemplatedInput = {
++      to: "0240000000",
++      contentSid: "HX123",
++      variables: { "1": "PG-1", "2": "GH₵40.78" },
++      tag: "order-confirmation",
++    }
++    const res = await svc.sendTemplated(input)
++
++    expect(res).toEqual({ sent: true, id: "SM123" })
++    const body = lastBody(fetchMock)
++    expect(body).toContain("MessagingServiceSid=MG123")
++    expect(body).toContain("ContentSid=HX123")
++    expect(body).toContain("ContentVariables=")
++    expect(body).toContain("To=%2B233240000000") // +233…
++  })
++
++  it("skips when WhatsApp is not enabled", async () => {
++    process.env.WHATSAPP_ENABLED = "false"
++    const fetchMock = okFetch()
++    ;(global as any).fetch = fetchMock
++    const svc = makeService()
++
++    const res = await svc.sendTemplated({ to: "0240000000", contentSid: "HX123" })
++    expect(res.sent).toBe(false)
++    expect(res.skipped).toBe(true)
++    expect(fetchMock).not.toHaveBeenCalled()
++  })
++
++  it("skips when contentSid is missing", async () => {
++    const fetchMock = okFetch()
++    ;(global as any).fetch = fetchMock
++    const svc = makeService()
++
++    const res = await svc.sendTemplated({ to: "0240000000", contentSid: "" })
++    expect(res.sent).toBe(false)
++    expect(res.skipped).toBe(true)
++    expect(fetchMock).not.toHaveBeenCalled()
++  })
++
++  it("returns {sent:false,error} on Twilio error without throwing", async () => {
++    const fetchMock = okFetch({ message: "bad template" }, 400)
++    ;(global as any).fetch = fetchMock
++    const svc = makeService()
++
++    const res = await svc.sendTemplated({ to: "0240000000", contentSid: "HX123" })
++    expect(res.sent).toBe(false)
++    expect(res.error).toContain("bad template")
++  })
++
++  it("skips an unparseable recipient number", async () => {
++    const fetchMock = okFetch()
++    ;(global as any).fetch = fetchMock
++    const svc = makeService()
++
++    const res = await svc.sendTemplated({ to: "not-a-number", contentSid: "HX123" })
++    expect(res.sent).toBe(false)
++    expect(res.skipped).toBe(true)
++    expect(fetchMock).not.toHaveBeenCalled()
++  })
++})
+diff --git a/src/modules/sms/service.ts b/src/modules/sms/service.ts
+index a72c5f1..fad1588 100644
+--- a/src/modules/sms/service.ts
++++ b/src/modules/sms/service.ts
+@@ -18,20 +18,31 @@ export type SendSmsInput = {
+   tag?: string
+ }
+ 
+ export type SendSmsResult = {
+   sent: boolean
+   skipped?: boolean
+   id?: string
+   error?: string
+ }
+ 
++export type SendTemplatedInput = {
++  /** Recipient phone number in any common Ghana form; normalized internally. */
++  to: string
++  /** Twilio Content Template SID (HX…) — an approved WhatsApp template. */
++  contentSid: string
++  /** Numbered Content Variables for the template, e.g. { "1": "PG-1042" }. */
++  variables?: Record<string, string>
++  /** Tag for logging/telemetry only. */
++  tag?: string
++}
++
+ /** Supported SMS gateways. All are plain HTTPS REST — no SDK needed.
+  *  `twilio` is the project default. Arkesel/Hubtel/mNotify are Ghana-local
+  *  alternatives kept behind the same interface. `log` writes the message to
+  *  the logger instead of sending (dev/CI). */
+ type SmsProvider = "twilio" | "arkesel" | "hubtel" | "mnotify" | "log"
+ 
+ /**
+  * Shared SMS service. Wraps an SMS gateway so subscribers/routes can send
+  * transactional text messages without knowing the provider. Mirrors the email
+  * module: provider-agnostic, disabled-by-default, and NEVER throws on send.
+@@ -97,20 +108,107 @@ class SmsModuleService {
+           : "SMS_CLIENT_ID/SMS_CLIENT_SECRET"
+       default:
+         return null
+     }
+   }
+ 
+   isEnabled(): boolean {
+     return process.env.SMS_ENABLED !== "false" && this.configError_ == null
+   }
+ 
++  /**
++   * WhatsApp-first is enabled only when explicitly switched on AND the Twilio
++   * account + a Messaging Service SID are present. The Messaging Service must be
++   * configured in the Twilio console with a WhatsApp sender + an SMS sender and
++   * channel fallback enabled — Twilio then performs WhatsApp→SMS fallback.
++   * Independent of SMS_ENABLED (that gate covers our own free-text SMS path).
++   */
++  isWhatsappEnabled(): boolean {
++    return (
++      process.env.WHATSAPP_ENABLED === "true" &&
++      !!process.env.TWILIO_ACCOUNT_SID &&
++      !!process.env.TWILIO_AUTH_TOKEN &&
++      !!process.env.TWILIO_MESSAGING_SERVICE_SID
++    )
++  }
++
++  /**
++   * Send an approved WhatsApp Content Template through the fallback-configured
++   * Messaging Service. Twilio attempts WhatsApp and auto-falls-back to SMS on
++   * undelivered, so there is no status webhook here. Never throws — same
++   * success/skipped/error contract as `send`.
++   */
++  async sendTemplated(input: SendTemplatedInput): Promise<SendSmsResult> {
++    if (!input.contentSid) {
++      return { sent: false, skipped: true, error: "missing contentSid" }
++    }
++    if (!this.isWhatsappEnabled()) {
++      this.logger_?.info?.(
++        `[sms] whatsapp not enabled — skipped ${input.tag || "whatsapp"}`
++      )
++      return { sent: false, skipped: true, error: "whatsapp not enabled" }
++    }
++
++    const msisdn = SmsModuleService.normalizeGhanaMsisdn(input.to)
++    if (!msisdn) {
++      const error = `invalid recipient number "${input.to}"`
++      this.logger_?.warn?.(`[sms] ${error} — skipped ${input.tag || "whatsapp"}`)
++      return { sent: false, skipped: true, error }
++    }
++
++    try {
++      const accountSid = process.env.TWILIO_ACCOUNT_SID as string
++      // Channel fallback: send the plain E.164 number (no `whatsapp:` prefix) and
++      // let the Messaging Service pick the channel. VERIFY this `To` shape and the
++      // ContentSid/ContentVariables params against current Twilio docs before relying
++      // on it in production (Twilio has revised the Content API + fallback params).
++      const params = new URLSearchParams({
++        To: `+${msisdn}`,
++        MessagingServiceSid: process.env.TWILIO_MESSAGING_SERVICE_SID as string,
++        ContentSid: input.contentSid,
++      })
++      if (input.variables && Object.keys(input.variables).length) {
++        params.set("ContentVariables", JSON.stringify(input.variables))
++      }
++      const auth = Buffer.from(
++        `${accountSid}:${process.env.TWILIO_AUTH_TOKEN}`
++      ).toString("base64")
++      const res = await fetch(
++        `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`,
++        {
++          method: "POST",
++          headers: {
++            Authorization: `Basic ${auth}`,
++            "Content-Type": "application/x-www-form-urlencoded",
++          },
++          body: params.toString(),
++        }
++      )
++      const json: any = await res.json().catch(() => ({}))
++      if (!res.ok || json?.status === "failed" || json?.error_code) {
++        throw new Error(
++          json?.message || json?.error_message || `Twilio HTTP ${res.status}`
++        )
++      }
++      this.logger_?.info?.(
++        `[sms] sent ${input.tag || "whatsapp"} → ${msisdn} via whatsapp/messaging-service${json?.sid ? ` (${json.sid})` : ""}`
++      )
++      return { sent: true, id: json?.sid }
++    } catch (err: any) {
++      const msg = err?.message || String(err)
++      this.logger_?.error?.(
++        `[sms] templated send failed (${input.tag || "whatsapp"}): ${msg}`
++      )
++      return { sent: false, error: msg }
++    }
++  }
++
+   /**
+    * Normalize a Ghana phone number to MSISDN (`233XXXXXXXXX`, 12 digits) which
+    * every Ghana gateway accepts. Handles `+233…`, `0244…`, `233…`, and bare
+    * 9-digit subscriber numbers. Returns null if it can't form a plausible number.
+    */
+   static normalizeGhanaMsisdn(raw?: string | null): string | null {
+     if (!raw) return null
+     let d = String(raw).replace(/\D/g, "")
+     if (!d) return null
+     if (d.startsWith("233") && d.length === 12) return d
