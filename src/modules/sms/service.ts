@@ -122,10 +122,13 @@ class SmsModuleService {
    * configured in the Twilio console with a WhatsApp sender + an SMS sender and
    * channel fallback enabled — Twilio then performs WhatsApp→SMS fallback.
    * Independent of SMS_ENABLED (that gate covers our own free-text SMS path).
+   * Requires the Twilio provider: the templated path is a direct Twilio call,
+   * so a non-twilio SMS_PROVIDER must not silently route order messages here.
    */
   isWhatsappEnabled(): boolean {
     return (
       process.env.WHATSAPP_ENABLED === "true" &&
+      this.provider_ === "twilio" &&
       !!process.env.TWILIO_ACCOUNT_SID &&
       !!process.env.TWILIO_AUTH_TOKEN &&
       !!process.env.TWILIO_MESSAGING_SERVICE_SID

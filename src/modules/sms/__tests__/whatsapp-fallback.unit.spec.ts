@@ -68,6 +68,20 @@ describe("SmsModuleService — WhatsApp templated send", () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it("skips when SMS_PROVIDER is not twilio (even with WhatsApp creds set)", async () => {
+    process.env.SMS_PROVIDER = "arkesel"
+    process.env.SMS_API_KEY = "ak_test" // so the arkesel config gate is satisfied
+    const fetchMock = okFetch()
+    ;(global as any).fetch = fetchMock
+    const svc = makeService()
+
+    expect(svc.isWhatsappEnabled()).toBe(false)
+    const res = await svc.sendTemplated({ to: "0240000000", contentSid: "HX123" })
+    expect(res.sent).toBe(false)
+    expect(res.skipped).toBe(true)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it("skips when contentSid is missing", async () => {
     const fetchMock = okFetch()
     ;(global as any).fetch = fetchMock
