@@ -56,6 +56,49 @@ describe("SmsModuleService — WhatsApp templated send", () => {
     expect(body).toContain("To=%2B233240000000") // +233…
   })
 
+  it("prefers an API key (SK… SID + secret) over the auth token for Basic auth", async () => {
+    process.env.TWILIO_API_KEY_SID = "SK999"
+    process.env.TWILIO_API_KEY_SECRET = "secret"
+    const fetchMock = okFetch()
+    ;(global as any).fetch = fetchMock
+    const svc = makeService()
+
+    await svc.sendTemplated({ to: "0240000000", contentSid: "HX123" })
+
+    const call = fetchMock.mock.calls[fetchMock.mock.calls.length - 1]
+    const authHeader = call[1].headers.Authorization as string
+    expect(authHeader.startsWith("Basic ")).toBe(true)
+    const decoded = Buffer.from(authHeader.slice(6), "base64").toString()
+    expect(decoded).toBe("SK999:secret") // API key, NOT AC123:tok
+    // Account SID still identifies the account in the URL
+    expect(call[0]).toContain("/Accounts/AC123/Messages.json")
+  })
+
+  it("falls back to AccountSid:AuthToken when no API key is set", async () => {
+    delete process.env.TWILIO_API_KEY_SID
+    delete process.env.TWILIO_API_KEY_SECRET
+    const fetchMock = okFetch()
+    ;(global as any).fetch = fetchMock
+    const svc = makeService()
+
+    await svc.sendTemplated({ to: "0240000000", contentSid: "HX123" })
+
+    const call = fetchMock.mock.calls[fetchMock.mock.calls.length - 1]
+    const decoded = Buffer.from(
+      (call[1].headers.Authorization as string).slice(6),
+      "base64"
+    ).toString()
+    expect(decoded).toBe("AC123:tok")
+  })
+
+  it("WhatsApp is enabled with an API key and no auth token", async () => {
+    delete process.env.TWILIO_AUTH_TOKEN
+    process.env.TWILIO_API_KEY_SID = "SK999"
+    process.env.TWILIO_API_KEY_SECRET = "secret"
+    const svc = makeService()
+    expect(svc.isWhatsappEnabled()).toBe(true)
+  })
+
   it("skips when WhatsApp is not enabled", async () => {
     process.env.WHATSAPP_ENABLED = "false"
     const fetchMock = okFetch()

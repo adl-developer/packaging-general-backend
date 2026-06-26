@@ -54,8 +54,10 @@ type SmsProvider = "twilio" | "arkesel" | "hubtel" | "mnotify" | "log"
  *   SMS_SENDER_ID               Alphanumeric sender ID for the Ghana-local gateways, <=11 chars (default "PackGen")
  *
  *   ── Twilio (default) ──
- *   TWILIO_ACCOUNT_SID          Account SID (ACxx…)
- *   TWILIO_AUTH_TOKEN           Auth token (or API key secret)
+ *   TWILIO_ACCOUNT_SID          Account SID (ACxx…) — always required; identifies the account in the request URL
+ *   TWILIO_API_KEY_SID          API Key SID (SKxx…)   ┐ PREFERRED auth. Scoped + rotatable;
+ *   TWILIO_API_KEY_SECRET       API Key secret         ┘ used as Basic-auth user:pass when both set.
+ *   TWILIO_AUTH_TOKEN           Account auth token — fallback auth, used only if no API key is set
  *   TWILIO_FROM                 Sending number in E.164 (+1…) or an approved alphanumeric sender ID
  *   TWILIO_MESSAGING_SERVICE_SID Optional Messaging Service SID (MGxx…) used instead of TWILIO_FROM
  *
@@ -95,7 +97,8 @@ class SmsModuleService {
       case "twilio": {
         const missing: string[] = []
         if (!process.env.TWILIO_ACCOUNT_SID) missing.push("TWILIO_ACCOUNT_SID")
-        if (!process.env.TWILIO_AUTH_TOKEN) missing.push("TWILIO_AUTH_TOKEN")
+        if (!SmsModuleService.hasTwilioAuth_())
+          missing.push("TWILIO_API_KEY_SID+TWILIO_API_KEY_SECRET or TWILIO_AUTH_TOKEN")
         if (!process.env.TWILIO_FROM && !process.env.TWILIO_MESSAGING_SERVICE_SID)
           missing.push("TWILIO_FROM or TWILIO_MESSAGING_SERVICE_SID")
         return missing.length ? missing.join(", ") : null
@@ -130,9 +133,31 @@ class SmsModuleService {
       process.env.WHATSAPP_ENABLED === "true" &&
       this.provider_ === "twilio" &&
       !!process.env.TWILIO_ACCOUNT_SID &&
-      !!process.env.TWILIO_AUTH_TOKEN &&
+      SmsModuleService.hasTwilioAuth_() &&
       !!process.env.TWILIO_MESSAGING_SERVICE_SID
     )
+  }
+
+  /** True when Twilio Basic-auth credentials are present: either an API key
+   *  (SID + secret) or the account auth token. */
+  private static hasTwilioAuth_(): boolean {
+    return (
+      (!!process.env.TWILIO_API_KEY_SID && !!process.env.TWILIO_API_KEY_SECRET) ||
+      !!process.env.TWILIO_AUTH_TOKEN
+    )
+  }
+
+  /** Base64 Basic-auth header value for Twilio. Prefers an API key (SK… SID +
+   *  secret) over the account auth token — API keys are scoped and can be rotated
+   *  or revoked without touching the account. The Account SID still identifies the
+   *  account in the request URL regardless of which credential authenticates. */
+  private static twilioBasicAuth_(): string {
+    const keySid = process.env.TWILIO_API_KEY_SID
+    const keySecret = process.env.TWILIO_API_KEY_SECRET
+    const useApiKey = !!keySid && !!keySecret
+    const user = useApiKey ? keySid : process.env.TWILIO_ACCOUNT_SID
+    const pass = useApiKey ? keySecret : process.env.TWILIO_AUTH_TOKEN
+    return Buffer.from(`${user}:${pass}`).toString("base64")
   }
 
   /**
@@ -173,9 +198,7 @@ class SmsModuleService {
       if (input.variables && Object.keys(input.variables).length) {
         params.set("ContentVariables", JSON.stringify(input.variables))
       }
-      const auth = Buffer.from(
-        `${accountSid}:${process.env.TWILIO_AUTH_TOKEN}`
-      ).toString("base64")
+      const auth = SmsModuleService.twilioBasicAuth_()
       const res = await fetch(
         `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`,
         {
@@ -286,9 +309,7 @@ class SmsModuleService {
         } else {
           params.set("From", process.env.TWILIO_FROM as string)
         }
-        const auth = Buffer.from(
-          `${accountSid}:${process.env.TWILIO_AUTH_TOKEN}`
-        ).toString("base64")
+        const auth = SmsModuleService.twilioBasicAuth_()
         const res = await fetch(
           `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`,
           {
