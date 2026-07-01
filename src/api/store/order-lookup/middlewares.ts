@@ -26,6 +26,19 @@ export const OrderInvoiceEmailSchema = z.object({
 
 export type OrderInvoiceEmailSchema = z.infer<typeof OrderInvoiceEmailSchema>;
 
+/** Body for POST /store/order-lookup/notification-preferences — same
+ *  shared-secret pair, plus the two channel toggles to persist. */
+export const OrderNotificationPreferencesSchema = z.object({
+  order_number: z.string().min(1),
+  email: z.string().email(),
+  notify_email: z.boolean(),
+  notify_sms: z.boolean(),
+});
+
+export type OrderNotificationPreferencesSchema = z.infer<
+  typeof OrderNotificationPreferencesSchema
+>;
+
 /**
  * Strict bucket keys on the order number (per trusted IP), so different
  * storefront users — who all arrive from the storefront host's egress IP —
@@ -61,6 +74,14 @@ export const orderLookupMiddlewares: MiddlewareRoute[] = [
     middlewares: [
       lookupRateLimit,
       validateAndTransformBody(OrderInvoiceEmailSchema),
+    ],
+  },
+  {
+    matcher: "/store/order-lookup/notification-preferences",
+    method: "POST",
+    middlewares: [
+      lookupRateLimit,
+      validateAndTransformBody(OrderNotificationPreferencesSchema),
     ],
   },
 ];

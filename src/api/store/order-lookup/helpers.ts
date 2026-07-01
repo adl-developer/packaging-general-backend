@@ -30,8 +30,10 @@ export type LookupOrderFulfillment = {
 };
 
 export type LookupOrderRow = {
+  id?: string;
   display_id?: number;
   email?: string;
+  metadata?: Record<string, unknown> | null;
   created_at?: string | Date;
   status?: string;
   fulfillment_status?: string;
