@@ -43,9 +43,14 @@ export async function GET(
     "discount_total",
     "items.title",
     "items.product_title",
+    "items.product_handle",
+    "items.variant_title",
     "items.quantity",
     "items.unit_price",
     "items.total",
+    "items.metadata",
+    "items.variant.options.value",
+    "items.variant.options.option.title",
     "shipping_address.first_name",
     "shipping_address.last_name",
     "shipping_address.address_1",
@@ -90,12 +95,29 @@ export async function GET(
       address,
       delivery_instructions:
         (addr?.metadata?.instructions as string | undefined) ?? "",
-      items: (order.items ?? []).map((i) => ({
-        title: i.product_title ?? i.title ?? "Item",
-        quantity: i.quantity ?? 0,
-        unit_price: i.unit_price ?? 0,
-        total: i.total ?? 0,
-      })),
+      items: (order.items ?? []).map((i) => {
+        // Variant option values (Size / Material / Printing) so the tracking
+        // page can show the real configuration, not placeholders.
+        const options: Record<string, string> = {};
+        for (const o of i.variant?.options ?? []) {
+          if (o?.option?.title && o?.value) {
+            options[o.option.title] = o.value;
+          }
+        }
+        return {
+          title: i.product_title ?? i.title ?? "Item",
+          variant_title: i.variant_title ?? null,
+          quantity: i.quantity ?? 0,
+          unit_price: i.unit_price ?? 0,
+          total: i.total ?? 0,
+          options,
+          notes: (i.metadata?.notes as string | undefined) ?? null,
+          // The one-time printing setup fee lives on a hidden service product
+          // (seed-ghana.ts, handle "print-setup") — flag it so the UI doesn't
+          // present the fee line as the ordered product.
+          is_service: i.product_handle === "print-setup",
+        };
+      }),
       totals: {
         item_total: order.item_total ?? 0,
         tax_total: order.tax_total ?? 0,

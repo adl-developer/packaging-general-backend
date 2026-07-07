@@ -14,11 +14,19 @@ export const NOT_FOUND_MESSAGE =
 export type LookupOrderItem = {
   title?: string;
   product_title?: string;
+  product_handle?: string;
   variant_title?: string;
   quantity?: number;
   unit_price?: number;
   total?: number;
   thumbnail?: string;
+  metadata?: Record<string, unknown> | null;
+  variant?: {
+    options?: {
+      value?: string | null;
+      option?: { title?: string | null } | null;
+    }[];
+  } | null;
 };
 
 export type LookupOrderFulfillment = {
