@@ -3,6 +3,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { SMS_MODULE } from "../modules/sms"
 import SmsModuleService from "../modules/sms/service"
 import type { OrderSmsStatus } from "../modules/sms/templates/order-sms"
+import { formatOrderNumber } from "../utils/order-number"
 
 /**
  * Customer-facing order-status SMS. One handler bound to the status-change
@@ -19,10 +20,6 @@ type StatusEventData = {
   id?: string
   order_id?: string
   no_notification?: boolean
-}
-
-function orderNumber(displayId: unknown, id: string): string {
-  return displayId != null ? `PG-${displayId}` : `PG-${id.slice(-8)}`
 }
 
 /** Map the firing event → status + how to locate the owning order. */
@@ -83,6 +80,7 @@ export default async function orderStatusSmsHandler({
     fields: [
       "id",
       "display_id",
+      "created_at",
       "metadata",
       "shipping_address.phone",
       "shipping_address.first_name",
@@ -109,7 +107,7 @@ export default async function orderStatusSmsHandler({
     return
   }
 
-  const number = orderNumber(order.display_id, order.id)
+  const number = formatOrderNumber(order.display_id, order.created_at, order.id)
   const frontend = process.env.FRONTEND_URL || "http://localhost:3000"
 
   await smsSvc.sendOrderStatusUpdate(phone, mapped.status, {

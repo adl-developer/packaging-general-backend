@@ -186,12 +186,13 @@ class SmsModuleService {
 
     try {
       const accountSid = process.env.TWILIO_ACCOUNT_SID as string
-      // Channel fallback: send the plain E.164 number (no `whatsapp:` prefix) and
-      // let the Messaging Service pick the channel. VERIFY this `To` shape and the
-      // ContentSid/ContentVariables params against current Twilio docs before relying
-      // on it in production (Twilio has revised the Content API + fallback params).
+      // Channel fallback (verified vs Twilio docs 2026-07-07): WhatsApp senders are
+      // selected ONLY when `To` has the `whatsapp:` prefix — a plain E.164 routes
+      // straight to an SMS sender and never attempts WhatsApp. With the Messaging
+      // Service's "WhatsApp fallback to SMS" toggle on, a failed WhatsApp template
+      // message is re-sent as SMS from the pool automatically.
       const params = new URLSearchParams({
-        To: `+${msisdn}`,
+        To: `whatsapp:+${msisdn}`,
         MessagingServiceSid: process.env.TWILIO_MESSAGING_SERVICE_SID as string,
         ContentSid: input.contentSid,
       })

@@ -1,5 +1,6 @@
 import { MedusaRequest } from "@medusajs/framework/http";
 import { MedusaError } from "@medusajs/framework/utils";
+import { parseOrderNumberToDisplayId } from "../../../utils/order-number";
 
 /**
  * Shared bits for the guest order-lookup routes (GET lookup + POST email).
@@ -73,11 +74,12 @@ export async function findOrderForLookup(
   email: string,
   fields: string[]
 ): Promise<LookupOrderRow> {
-  const digits = orderNumber.replace(/\D/g, "");
-  if (!digits) {
+  // "PG-2026-019" → 19 (last digit group; the year group is ignored).
+  // Also accepts legacy "PG-19" and bare "19".
+  const displayId = parseOrderNumberToDisplayId(orderNumber);
+  if (displayId == null) {
     throw new MedusaError(MedusaError.Types.NOT_FOUND, NOT_FOUND_MESSAGE);
   }
-  const displayId = parseInt(digits, 10);
 
   const query = scope.resolve("query");
   const { data } = await query.graph({

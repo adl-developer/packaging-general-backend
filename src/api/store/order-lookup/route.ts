@@ -1,6 +1,7 @@
 import { MedusaRequest, MedusaResponse } from "@medusajs/framework/http";
 import { OrderLookupSchema } from "./middlewares";
 import { findOrderForLookup, LookupOrderRow } from "./helpers";
+import { formatOrderNumber } from "../../../utils/order-number";
 
 /**
  * GET /store/order-lookup?order_number=PG-123&email=foo@bar.com
@@ -73,7 +74,7 @@ export async function GET(
 
   return res.json({
     order: {
-      number: `PG-${order.display_id}`,
+      number: formatOrderNumber(order.display_id, order.created_at, order.id),
       display_id: order.display_id,
       placed_on: order.created_at,
       status: order.status,

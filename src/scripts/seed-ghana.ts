@@ -34,13 +34,15 @@ import {
  * store currency, region, tax region, publishable key, products by handle).
  *
  * Sets up: GHS currency, a sales channel + publishable API key (storefront key),
- * a Ghana region with Paystack enabled, a Ghana tax region (VAT + levies ≈ 21.9%),
+ * a Ghana region with Paystack enabled, a Ghana tax region (VAT + levies = 20%),
  * an Accra stock location + manual fulfillment + a standard delivery option, and
  * 4 sample packaging products (from design-reference/browse.md).
  *
- * NOTE on the tax rate: Ghana levies (VAT 15% + NHIL 2.5% + GETFund 2.5% +
- * COVID 1%) cascade to an effective ~21.9%. We seed a single flat default rate
- * as an approximation — refine with your accountant / split into rates later.
+ * NOTE on the tax rate: per the VAT Act 2025 (Act 1151), effective 1 Jan 2026,
+ * VAT 15% + NHIL 2.5% + GETFund 2.5% are charged on the SAME base (no
+ * cascading; COVID levy abolished) → a flat effective 20%. Seeded as a single
+ * default rate. Registration threshold is GH¢750k — confirm the client is
+ * VAT-registered before launch.
  */
 export default async function seedGhana({
   container,
@@ -202,7 +204,8 @@ export default async function seedGhana({
     logger.info(`Created region "${REGION_NAME}" with ${PAYSTACK_PROVIDER_ID}.`)
   }
 
-  // ── Tax region: Ghana (VAT + levies ≈ 21.9%) ─────────────────────────────
+  // ── Tax region: Ghana (VAT 15% + NHIL 2.5% + GETFund 2.5% = 20% flat) ────
+  // Act 1151, effective 2026-01-01: same-base, no cascading, COVID levy gone.
   const { data: existingTaxRegions } = await query.graph({
     entity: "tax_region",
     fields: ["id", "country_code"],
@@ -219,12 +222,12 @@ export default async function seedGhana({
           default_tax_rate: {
             name: "Ghana VAT + Levies",
             code: "GH-VAT-LEVIES",
-            rate: 21.9,
+            rate: 20,
           },
         },
       ],
     })
-    logger.info("Created Ghana tax region (default rate 21.9%).")
+    logger.info("Created Ghana tax region (default rate 20% — Act 1151).")
   }
 
   // ── Stock location: Accra ────────────────────────────────────────────────

@@ -5,6 +5,7 @@ import EmailModuleService from "../../../../modules/email/service";
 import { orderConfirmationEmail } from "../../../../modules/email/templates/order-confirmation";
 import { OrderInvoiceEmailSchema } from "../middlewares";
 import { findOrderForLookup } from "../helpers";
+import { formatOrderNumber } from "../../../../utils/order-number";
 
 /**
  * POST /store/order-lookup/email  { order_number, email }
@@ -26,7 +27,9 @@ export async function POST(
   const logger = req.scope.resolve(ContainerRegistrationKeys.LOGGER);
 
   const order = await findOrderForLookup(req.scope, order_number, email, [
+    "id",
     "display_id",
+    "created_at",
     "email",
     "currency_code",
     "subtotal",
@@ -65,10 +68,16 @@ export async function POST(
   const customerName =
     [addr?.first_name, addr?.last_name].filter(Boolean).join(" ") || "Customer";
 
+  const formattedNumber = formatOrderNumber(
+    order.display_id,
+    order.created_at,
+    order.id
+  );
+
   const { html, text } = orderConfirmationEmail({
     customer_email: order.email!,
     customer_name: customerName,
-    display_id: order.display_id ?? order_number,
+    order_number: formattedNumber,
     items: (order.items ?? []).map((i) => ({
       title: i.product_title || i.title || "Item",
       variant: i.variant_title || null,
@@ -87,7 +96,7 @@ export async function POST(
 
   const result = await emailSvc.send({
     to: order.email!,
-    subject: `Invoice for order PG-${order.display_id} — Packaging General`,
+    subject: `Invoice for order ${formattedNumber} — Packaging General`,
     html,
     text,
     tag: "invoice-email",

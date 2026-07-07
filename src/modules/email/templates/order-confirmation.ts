@@ -22,7 +22,8 @@ export type OrderAddress = {
 export function orderConfirmationEmail(opts: {
   customer_email: string
   customer_name: string
-  display_id: string | number
+  /** Formatted customer-facing number, e.g. "PG-2026-019". */
+  order_number: string
   items: OrderItemLine[]
   subtotal: number
   shipping_total?: number
@@ -35,7 +36,7 @@ export function orderConfirmationEmail(opts: {
   const siteUrl = process.env.FRONTEND_URL || "https://www.packaginggeneral.com"
   const supportEmail =
     process.env.EMAIL_REPLY_TO || process.env.EMAIL_ADMIN_RECIPIENT || "info@packaginggeneral.com"
-  const subject = `Order #${opts.display_id} confirmed — Packaging General`
+  const subject = `Order ${opts.order_number} confirmed — Packaging General`
 
   // Ghana-friendly currency grouping (GH₵). Falls back gracefully for any code.
   const fmt = (n: number) =>
@@ -111,7 +112,7 @@ export function orderConfirmationEmail(opts: {
       update as soon as it's on its way.
     </p>
 
-    <div style="margin:0 0 8px 0;font-size:11px;font-weight:700;letter-spacing:0.1em;color:${BRAND_COLORS.accent};">ORDER #${escapeHtml(String(opts.display_id))}</div>
+    <div style="margin:0 0 8px 0;font-size:11px;font-weight:700;letter-spacing:0.1em;color:${BRAND_COLORS.accent};">ORDER ${escapeHtml(opts.order_number)}</div>
 
     <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-top:8px;">
       ${rows}
@@ -129,7 +130,7 @@ export function orderConfirmationEmail(opts: {
     ${addressBlock}`
 
   const bodyText =
-    `Order #${opts.display_id} confirmed.\n\n` +
+    `Order ${opts.order_number} confirmed.\n\n` +
     opts.items
       .map(
         (i) =>
@@ -145,7 +146,7 @@ export function orderConfirmationEmail(opts: {
   return {
     subject,
     html: renderBrandedEmail({
-      preheader: `Order #${opts.display_id} confirmed · ${fmt(opts.total)}`,
+      preheader: `Order ${opts.order_number} confirmed · ${fmt(opts.total)}`,
       title: "Order confirmed",
       bodyHtml,
       ctaLabel: "Track your order",

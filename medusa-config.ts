@@ -137,6 +137,11 @@ module.exports = defineConfig({
     // Disabled until SMS_ENABLED=true + Twilio creds are set. See .env.template.
     { resolve: "./src/modules/sms" },
 
+    // ── Order ops: worker claim/assignment + 5-stage flow + activity log ─
+    // Backs the CMS-Admin dashboard/claim/timeline admin extensions.
+    // Advisory layer only — does not drive Medusa's native order state.
+    { resolve: "./src/modules/order-ops" },
+
     // ── Fulfillment: manual + Yango Delivery ─────────────────────────────
     // Provider ids resolve to `${identifier}_${id}`:
     //   manual_manual  (built-in, kept for Store Pickup / admin overrides)

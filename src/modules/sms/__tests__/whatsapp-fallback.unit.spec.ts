@@ -53,7 +53,7 @@ describe("SmsModuleService — WhatsApp templated send", () => {
     expect(body).toContain("MessagingServiceSid=MG123")
     expect(body).toContain("ContentSid=HX123")
     expect(body).toContain("ContentVariables=")
-    expect(body).toContain("To=%2B233240000000") // +233…
+    expect(body).toContain("To=whatsapp%3A%2B233240000000") // whatsapp:+233…
   })
 
   it("prefers an API key (SK… SID + secret) over the auth token for Basic auth", async () => {

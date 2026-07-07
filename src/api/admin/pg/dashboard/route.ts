@@ -1,0 +1,131 @@
+import type {
+  AuthenticatedMedusaRequest,
+  MedusaResponse,
+} from "@medusajs/framework/http"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { ORDER_OPS_MODULE } from "../../../../modules/order-ops"
+import type { OrderStage } from "../../../../modules/order-ops/models/order-assignment"
+import { ORDER_STAGES } from "../../../../modules/order-ops/models/order-assignment"
+import type OrderOpsModuleService from "../../../../modules/order-ops/service"
+import { formatOrderNumber } from "../../../../utils/order-number"
+
+/** Orders scanned for the revenue sum. Fine at launch scale; the `sampled`
+ *  flag in the response goes true when the store outgrows it, which is the
+ *  cue to move this aggregation into SQL. */
+const REVENUE_SCAN_CAP = 1000
+
+/**
+ * Aggregated stats for the custom admin Dashboard page (Figma Overview frame
+ * 2246:1702): stat cards, stage chips, and the recent-orders list.
+ */
+export async function GET(
+  req: AuthenticatedMedusaRequest,
+  res: MedusaResponse
+) {
+  const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
+  const orderOps = req.scope.resolve<OrderOpsModuleService>(ORDER_OPS_MODULE)
+
+  // ── Orders: count + revenue ────────────────────────────────────────────
+  const { data: orders, metadata: orderMeta } = await query.graph({
+    entity: "order",
+    fields: ["id", "total", "currency_code", "status"],
+    pagination: { skip: 0, take: REVENUE_SCAN_CAP },
+  })
+
+  const totalOrders = orderMeta?.count ?? orders.length
+  const nonCanceled = orders.filter((o) => o.status !== "canceled")
+  const totalRevenue = nonCanceled.reduce(
+    (sum, o) => sum + Number(o.total || 0),
+    0
+  )
+  const currencyCode = orders[0]?.currency_code || "ghs"
+
+  // ── Fulfilment stage chips (order-ops assignments) ─────────────────────
+  const assignments = await orderOps.listOrderAssignments(
+    {},
+    { select: ["order_id", "stage"], take: REVENUE_SCAN_CAP * 5 }
+  )
+  const stages = Object.fromEntries(
+    ORDER_STAGES.map((s) => [s, 0])
+  ) as Record<OrderStage, number>
+  for (const a of assignments) {
+    stages[a.stage as OrderStage] += 1
+  }
+  // Orders that predate the order-ops module have no assignment row yet —
+  // they have never been touched by staff, so they count as "new".
+  stages.new += Math.max(0, totalOrders - assignments.length)
+
+  // ── Catalog counts ─────────────────────────────────────────────────────
+  const { metadata: productMeta } = await query.graph({
+    entity: "product",
+    fields: ["id"],
+    filters: { status: "published" },
+    pagination: { skip: 0, take: 1 },
+  })
+  const { metadata: categoryMeta } = await query.graph({
+    entity: "product_category",
+    fields: ["id"],
+    pagination: { skip: 0, take: 1 },
+  })
+
+  // ── Recent orders ──────────────────────────────────────────────────────
+  const { data: recent } = await query.graph({
+    entity: "order",
+    fields: [
+      "id",
+      "display_id",
+      "total",
+      "currency_code",
+      "status",
+      "created_at",
+      "email",
+      "items.title",
+      "items.quantity",
+    ],
+    pagination: {
+      skip: 0,
+      take: 5,
+      order: { created_at: "DESC" },
+    },
+  })
+
+  const recentAssignments = recent.length
+    ? await orderOps.listOrderAssignments({
+        order_id: recent.map((o) => o.id),
+      })
+    : []
+  const stageByOrder = new Map(
+    recentAssignments.map((a) => [a.order_id, a.stage])
+  )
+
+  const recentOrders = recent.map((o) => ({
+    id: o.id,
+    display_id: o.display_id,
+    order_number: formatOrderNumber(o.display_id, o.created_at, o.id),
+    created_at: o.created_at,
+    total: Number(o.total || 0),
+    currency_code: o.currency_code,
+    status: o.status,
+    stage: stageByOrder.get(o.id) ?? "new",
+    first_item_title: o.items?.[0]?.title ?? null,
+    total_quantity: (o.items || []).reduce(
+      (sum, i) => sum + Number(i?.quantity || 0),
+      0
+    ),
+  }))
+
+  res.json({
+    stats: {
+      total_orders: totalOrders,
+      new_orders: stages.new,
+      in_progress: stages.in_progress,
+      active_products: productMeta?.count ?? 0,
+      product_categories: categoryMeta?.count ?? 0,
+      total_revenue: totalRevenue,
+      currency_code: currencyCode,
+      sampled: totalOrders > REVENUE_SCAN_CAP,
+    },
+    stages,
+    recent_orders: recentOrders,
+  })
+}

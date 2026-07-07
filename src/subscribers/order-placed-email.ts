@@ -2,6 +2,7 @@ import type { SubscriberArgs, SubscriberConfig } from "@medusajs/framework"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { EMAIL_MODULE } from "../modules/email"
 import EmailModuleService from "../modules/email/service"
+import { formatOrderNumber } from "../utils/order-number"
 
 export default async function orderPlacedEmailHandler({
   event: { data },
@@ -22,6 +23,7 @@ export default async function orderPlacedEmailHandler({
     fields: [
       "id",
       "display_id",
+      "created_at",
       "email",
       "currency_code",
       "subtotal",
@@ -71,7 +73,7 @@ export default async function orderPlacedEmailHandler({
   await emailSvc.sendOrderConfirmation({
     customer_email: order.email,
     customer_name: `${firstName} ${lastName}`.trim(),
-    display_id: order.display_id ?? order.id,
+    order_number: formatOrderNumber(order.display_id, order.created_at, order.id),
     items,
     subtotal: Number(order.subtotal || 0),
     shipping_total: Number(order.shipping_subtotal || 0),

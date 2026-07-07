@@ -192,7 +192,8 @@ class EmailModuleService {
   async sendOrderConfirmation(opts: {
     customer_email: string
     customer_name: string
-    display_id: string | number
+    /** Formatted customer-facing number, e.g. "PG-2026-019". */
+    order_number: string
     items: OrderItemLine[]
     subtotal: number
     shipping_total?: number
