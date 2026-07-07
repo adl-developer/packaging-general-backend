@@ -42,6 +42,7 @@ export type LookupOrderRow = {
   id?: string;
   display_id?: number;
   email?: string;
+  customer_id?: string | null;
   metadata?: Record<string, unknown> | null;
   created_at?: string | Date;
   status?: string;

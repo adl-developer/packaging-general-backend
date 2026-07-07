@@ -1,4 +1,5 @@
 import {
+  authenticate,
   MiddlewareRoute,
   validateAndTransformBody,
   validateAndTransformQuery,
@@ -38,6 +39,15 @@ export const OrderNotificationPreferencesSchema = z.object({
 export type OrderNotificationPreferencesSchema = z.infer<
   typeof OrderNotificationPreferencesSchema
 >;
+
+/** Body for POST /store/order-lookup/claim — same shared-secret pair; the
+ *  route additionally requires a customer bearer token (see route file). */
+export const OrderClaimSchema = z.object({
+  order_number: z.string().min(1),
+  email: z.string().email(),
+});
+
+export type OrderClaimSchema = z.infer<typeof OrderClaimSchema>;
 
 /**
  * Strict bucket keys on the order number (per trusted IP), so different
@@ -82,6 +92,15 @@ export const orderLookupMiddlewares: MiddlewareRoute[] = [
     middlewares: [
       lookupRateLimit,
       validateAndTransformBody(OrderNotificationPreferencesSchema),
+    ],
+  },
+  {
+    matcher: "/store/order-lookup/claim",
+    method: "POST",
+    middlewares: [
+      lookupRateLimit,
+      authenticate("customer", ["bearer"]),
+      validateAndTransformBody(OrderClaimSchema),
     ],
   },
 ];
