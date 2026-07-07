@@ -3,6 +3,7 @@ import nodemailer, { Transporter, TransportOptions } from "nodemailer"
 
 import { accountWelcomeEmail } from "./templates/account-welcome"
 import { orderConfirmationEmail, OrderItemLine, OrderAddress } from "./templates/order-confirmation"
+import { orderStatusEmail, OrderStatusEmailOptions } from "./templates/order-status"
 import { passwordResetEmail } from "./templates/password-reset"
 
 type Deps = { logger?: Logger }
@@ -210,6 +211,18 @@ class EmailModuleService {
       html,
       text,
       tag: "order-confirmation",
+    })
+  }
+
+  /** Status-change email (processing / shipped / delivered / canceled). */
+  async sendOrderStatusUpdate(opts: OrderStatusEmailOptions & { to: string }) {
+    const { subject, html, text } = orderStatusEmail(opts)
+    return this.send({
+      to: opts.to,
+      subject,
+      html,
+      text,
+      tag: `order-status-${opts.status}`,
     })
   }
 }

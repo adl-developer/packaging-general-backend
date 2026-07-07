@@ -97,6 +97,15 @@ export default async function orderStatusSmsHandler({
     return
   }
 
+  // Channel preference written by /store/order-lookup/notification-preferences.
+  // Absent → send (default opt-in, matching the confirmation-page toggle).
+  if (order.metadata?.notify_sms === false) {
+    logger.info?.(
+      `[order-status-sms] order ${order.id} opted out of SMS updates — skipping`
+    )
+    return
+  }
+
   const phone =
     order.shipping_address?.phone ||
     (order.metadata?.contact_phone as string | undefined) ||

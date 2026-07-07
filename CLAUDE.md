@@ -23,7 +23,7 @@ See the root `../CLAUDE.md` for project-wide rules. **The user runs `medusa deve
 - **SMS**: `SMS_ENABLED=true`, `SMS_PROVIDER=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM` (E.164 / approved alphanumeric) **or** `TWILIO_MESSAGING_SERVICE_SID`.
 - **WhatsApp-first** (optional, `modules/sms`): `WHATSAPP_ENABLED=true` + `TWILIO_MESSAGING_SERVICE_SID` (a Messaging Service with a WhatsApp **and** SMS sender + channel fallback enabled) + `TWILIO_CONTENT_SID_ORDER_{CONFIRMATION,SHIPPED,DELIVERED,CANCELED}` (Meta-approved Content Templates). Helpers send the template via `sendTemplated`; Twilio does WhatsApp→SMS fallback. Disabled-by-default: unset → pure SMS. Missing per-type Content SID → that message falls back to free-text SMS.
 - **Email** (SendGrid via SMTP, no code change): `EMAIL_SMTP_HOST=smtp.sendgrid.net`, `EMAIL_SMTP_PORT=587`, `EMAIL_SMTP_USER=apikey` (literal), `EMAIL_SMTP_PASS=<SG.…>`, `EMAIL_FROM=<verified sender>`.
-- Status-change *email* templates not built (SMS covers those transitions).
+- Status-change *email* built (2026-07-03): `templates/order-status.ts` + `subscribers/order-status-email.ts` — same 4 events as the SMS twin; both status subscribers honor `order.metadata.notify_email/notify_sms` prefs (absent → send).
 
 ## ⚠ Render deploy — NATIVE NODE runtime (Dockerfile is IGNORED)
 
