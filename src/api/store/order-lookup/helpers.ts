@@ -21,6 +21,9 @@ export type LookupOrderItem = {
   total?: number;
   thumbnail?: string;
   metadata?: Record<string, unknown> | null;
+  /** OrderItem detail — where Medusa v2 keeps the per-order quantity and the
+   *  version-specific unit_price. See utils/order-items.ts. */
+  detail?: { quantity?: number | null; unit_price?: number | null } | null;
   variant?: {
     options?: {
       value?: string | null;

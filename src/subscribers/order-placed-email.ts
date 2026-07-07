@@ -3,6 +3,11 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { EMAIL_MODULE } from "../modules/email"
 import EmailModuleService from "../modules/email/service"
 import { formatOrderNumber } from "../utils/order-number"
+import {
+  ORDER_ITEM_DETAIL_FIELDS,
+  orderItemQuantity,
+  orderItemUnitPrice,
+} from "../utils/order-items"
 
 export default async function orderPlacedEmailHandler({
   event: { data },
@@ -35,9 +40,9 @@ export default async function orderPlacedEmailHandler({
       "items.title",
       "items.product_title",
       "items.variant_title",
-      "items.quantity",
       "items.unit_price",
       "items.thumbnail",
+      ...ORDER_ITEM_DETAIL_FIELDS,
       "shipping_address.first_name",
       "shipping_address.last_name",
       "shipping_address.address_1",
@@ -60,8 +65,8 @@ export default async function orderPlacedEmailHandler({
   const items = (order.items || []).map((i: any) => ({
     title: i.product_title || i.title || "Item",
     variant: i.variant_title || null,
-    quantity: i.quantity,
-    unit_price: Number(i.unit_price || 0),
+    quantity: orderItemQuantity(i),
+    unit_price: orderItemUnitPrice(i),
     thumbnail: i.thumbnail || null,
   }))
 

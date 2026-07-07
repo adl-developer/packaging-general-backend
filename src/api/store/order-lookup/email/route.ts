@@ -6,6 +6,11 @@ import { orderConfirmationEmail } from "../../../../modules/email/templates/orde
 import { OrderInvoiceEmailSchema } from "../middlewares";
 import { findOrderForLookup } from "../helpers";
 import { formatOrderNumber } from "../../../../utils/order-number";
+import {
+  ORDER_ITEM_DETAIL_FIELDS,
+  orderItemQuantity,
+  orderItemUnitPrice,
+} from "../../../../utils/order-items";
 
 /**
  * POST /store/order-lookup/email  { order_number, email }
@@ -40,9 +45,9 @@ export async function POST(
     "items.title",
     "items.product_title",
     "items.variant_title",
-    "items.quantity",
     "items.unit_price",
     "items.thumbnail",
+    ...ORDER_ITEM_DETAIL_FIELDS,
     "shipping_address.first_name",
     "shipping_address.last_name",
     "shipping_address.address_1",
@@ -81,8 +86,8 @@ export async function POST(
     items: (order.items ?? []).map((i) => ({
       title: i.product_title || i.title || "Item",
       variant: i.variant_title || null,
-      quantity: i.quantity ?? 0,
-      unit_price: Number(i.unit_price ?? 0),
+      quantity: orderItemQuantity(i),
+      unit_price: orderItemUnitPrice(i),
       thumbnail: i.thumbnail || null,
     })),
     subtotal: Number(order.subtotal ?? 0),

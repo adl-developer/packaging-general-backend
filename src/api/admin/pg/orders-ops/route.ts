@@ -8,6 +8,10 @@ import type { OrderStage } from "../../../../modules/order-ops/models/order-assi
 import { ORDER_STAGES } from "../../../../modules/order-ops/models/order-assignment"
 import type OrderOpsModuleService from "../../../../modules/order-ops/service"
 import { formatOrderNumber } from "../../../../utils/order-number"
+import {
+  ORDER_ITEM_DETAIL_FIELDS,
+  orderItemQuantity,
+} from "../../../../utils/order-items"
 
 /**
  * Orders joined with their ops assignment for the Team Orders admin page
@@ -44,7 +48,7 @@ export async function GET(
       "items.title",
       "items.product_title",
       "items.variant_title",
-      "items.quantity",
+      ...ORDER_ITEM_DETAIL_FIELDS,
     ],
     pagination: { skip: 0, take: SCAN_CAP, order: { created_at: "DESC" } },
   })
@@ -83,7 +87,7 @@ export async function GET(
       first_item_variant: items[0]?.variant_title || null,
       items_count: items.length,
       total_quantity: items.reduce(
-        (sum, i) => sum + Number(i?.quantity || 0),
+        (sum, i) => sum + orderItemQuantity(i),
         0
       ),
       // Searchable haystack assembled server-side so q matching sees the

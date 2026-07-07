@@ -8,6 +8,10 @@ import type { OrderStage } from "../../../../modules/order-ops/models/order-assi
 import { ORDER_STAGES } from "../../../../modules/order-ops/models/order-assignment"
 import type OrderOpsModuleService from "../../../../modules/order-ops/service"
 import { formatOrderNumber } from "../../../../utils/order-number"
+import {
+  ORDER_ITEM_DETAIL_FIELDS,
+  orderItemQuantity,
+} from "../../../../utils/order-items"
 
 /** Orders scanned for the revenue sum. Fine at launch scale; the `sampled`
  *  flag in the response goes true when the store outgrows it, which is the
@@ -80,7 +84,7 @@ export async function GET(
       "created_at",
       "email",
       "items.title",
-      "items.quantity",
+      ...ORDER_ITEM_DETAIL_FIELDS,
     ],
     pagination: {
       skip: 0,
@@ -109,7 +113,7 @@ export async function GET(
     stage: stageByOrder.get(o.id) ?? "new",
     first_item_title: o.items?.[0]?.title ?? null,
     total_quantity: (o.items || []).reduce(
-      (sum, i) => sum + Number(i?.quantity || 0),
+      (sum, i) => sum + orderItemQuantity(i),
       0
     ),
   }))

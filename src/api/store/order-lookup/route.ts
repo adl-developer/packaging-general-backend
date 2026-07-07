@@ -2,6 +2,11 @@ import { MedusaRequest, MedusaResponse } from "@medusajs/framework/http";
 import { OrderLookupSchema } from "./middlewares";
 import { findOrderForLookup, LookupOrderRow } from "./helpers";
 import { formatOrderNumber } from "../../../utils/order-number";
+import {
+  ORDER_ITEM_DETAIL_FIELDS,
+  orderItemQuantity,
+  orderItemUnitPrice,
+} from "../../../utils/order-items";
 
 /**
  * GET /store/order-lookup?order_number=PG-123&email=foo@bar.com
@@ -45,10 +50,10 @@ export async function GET(
     "items.product_title",
     "items.product_handle",
     "items.variant_title",
-    "items.quantity",
     "items.unit_price",
     "items.total",
     "items.metadata",
+    ...ORDER_ITEM_DETAIL_FIELDS,
     "items.variant.options.value",
     "items.variant.options.option.title",
     "shipping_address.first_name",
@@ -104,12 +109,14 @@ export async function GET(
             options[o.option.title] = o.value;
           }
         }
+        const quantity = orderItemQuantity(i);
+        const unitPrice = orderItemUnitPrice(i);
         return {
           title: i.product_title ?? i.title ?? "Item",
           variant_title: i.variant_title ?? null,
-          quantity: i.quantity ?? 0,
-          unit_price: i.unit_price ?? 0,
-          total: i.total ?? 0,
+          quantity,
+          unit_price: unitPrice,
+          total: i.total ?? quantity * unitPrice,
           options,
           notes: (i.metadata?.notes as string | undefined) ?? null,
           // The one-time printing setup fee lives on a hidden service product

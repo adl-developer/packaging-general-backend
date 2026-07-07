@@ -20,6 +20,10 @@ type OrderItem = {
   product_title?: string | null
   title?: string | null
   quantity?: number
+  // Per-order quantity lives on the OrderItem detail in Medusa v2; the native
+  // admin route's transformOrder only flattens it onto `quantity` when
+  // `items.detail` is requested (below). Keep the fallback for safety.
+  detail?: { quantity?: number | null } | null
   metadata?: Record<string, unknown> | null
   variant?: { options?: ItemOption[] | null } | null
 }
@@ -29,6 +33,7 @@ const FIELDS = [
   "items.product_title",
   "items.title",
   "items.quantity",
+  "items.detail.quantity",
   "items.metadata",
   "items.variant.options.value",
   "items.variant.options.option.title",
@@ -62,14 +67,16 @@ const OrderCustomizationWidget = ({
       <div className="px-6 py-4">
         <Heading level="h2">Customization Details</Heading>
       </div>
-      {items.map((item) => (
+      {items.map((item) => {
+        const quantity = item.quantity ?? item.detail?.quantity ?? 0
+        return (
         <div key={item.id} className="flex flex-col gap-y-2 px-6 py-4">
           <Text size="small" weight="plus">
             {item.product_title || item.title || "Item"}
-            {item.quantity ? (
+            {quantity ? (
               <span className="text-ui-fg-subtle font-normal">
                 {" "}
-                × {item.quantity.toLocaleString("en-GH")}
+                × {quantity.toLocaleString("en-GH")}
               </span>
             ) : null}
           </Text>
@@ -97,7 +104,8 @@ const OrderCustomizationWidget = ({
             </div>
           ) : null}
         </div>
-      ))}
+        )
+      })}
     </Container>
   )
 }
