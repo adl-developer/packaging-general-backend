@@ -34,6 +34,11 @@ export function orderConfirmationEmail(opts: {
   shipping_address?: OrderAddress | null
 }) {
   const siteUrl = process.env.FRONTEND_URL || "https://www.packaginggeneral.com"
+  // Deep-link so the track page runs the lookup immediately — same shape the
+  // order-status emails use (order number + email are the lookup credentials).
+  const trackUrl = `${siteUrl}/track-order?order=${encodeURIComponent(
+    opts.order_number
+  )}&email=${encodeURIComponent(opts.customer_email)}`
   const supportEmail =
     process.env.EMAIL_REPLY_TO || process.env.EMAIL_ADMIN_RECIPIENT || "info@packaginggeneral.com"
   const subject = `Order ${opts.order_number} confirmed — Packaging General`
@@ -150,7 +155,7 @@ export function orderConfirmationEmail(opts: {
       title: "Order confirmed",
       bodyHtml,
       ctaLabel: "Track your order",
-      ctaUrl: `${siteUrl}/track`,
+      ctaUrl: trackUrl,
       footerNote:
         'Questions? Reply to this email or write to <a style="color:' +
         BRAND_COLORS.accent +
@@ -160,7 +165,7 @@ export function orderConfirmationEmail(opts: {
       title: subject,
       body: bodyText,
       ctaLabel: "Track your order",
-      ctaUrl: `${siteUrl}/track`,
+      ctaUrl: trackUrl,
     }),
   }
 }
