@@ -19,7 +19,7 @@ import {
  * Scheduled status sync for Yango Delivery claims.
  *
  * Yango doesn't push status webhooks (the docs are pull-only — see the
- * yango-delivery module's docstring), so we poll every 2 minutes for the
+ * yango-delivery module's docstring), so we poll every 5 minutes for the
  * subset of fulfillments that:
  *   • were created by our Yango provider (`fulfillment.data.yango_claim_id`),
  *   • are not yet in a terminal status (`fulfillment.data.last_status`).
@@ -39,6 +39,13 @@ import {
  * locking module isn't available (e.g. local dev without Redis).
  */
 export default async function pollYangoStatuses(container: MedusaContainer) {
+  // Gate on the OAuth token: without Yango creds the provider can never be
+  // enabled, so bail before resolving anything — avoids the container work and
+  // a per-tick "disabled" log line until Yango goes live. The provider's own
+  // isEnabled() check below stays as defense-in-depth for the partially-
+  // configured case (token set but warehouse coords missing).
+  if (!process.env.YANGO_OAUTH_TOKEN) return
+
   const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
   const query = container.resolve(ContainerRegistrationKeys.QUERY)
 
@@ -186,7 +193,10 @@ export default async function pollYangoStatuses(container: MedusaContainer) {
 
 export const config = {
   name: "yango-poll-status",
-  schedule: "*/2 * * * *",
+  // Every 5 min. Delivery ETAs read "2–3 business days", so 5-min status
+  // granularity is ample; this is a 2.5× cut in poll ticks (and, when Yango is
+  // live, in the query.graph + per-claim Yango API calls each tick fires).
+  schedule: "*/5 * * * *",
 }
 
 // ── helpers ────────────────────────────────────────────────────────────────

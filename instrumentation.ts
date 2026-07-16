@@ -12,18 +12,25 @@ if (process.env.SENTRY_DSN) {
     environment: process.env.NODE_ENV || "development",
     // Attach request/user context (IP, headers). Review against PII policy.
     sendDefaultPii: true,
-    // 100% traces in dev, 10% in production.
-    tracesSampleRate: process.env.NODE_ENV === "production" ? 0.1 : 1.0,
-    enableLogs: true,
+    // Error monitoring only. `skipOpenTelemetrySetup` stops @sentry/node from
+    // installing its OpenTelemetry pipeline (the HTTP + Postgres span
+    // instrumentation that wraps every request/query) — the bulk of the SDK's
+    // RSS + per-request CPU cost, which we can't spare on the 512 MB Render box.
+    // Omitting `tracesSampleRate` entirely disables tracing. The default error
+    // integrations (uncaught exception / unhandled rejection / dedupe /
+    // linked-errors) are retained, and error capture is wired manually in
+    // src/api/middlewares.ts — so crash reporting is unaffected.
+    skipOpenTelemetrySetup: true,
   })
 }
 
-// Medusa calls register() during startup. We intentionally do NOT call
-// `registerOtel` here: @sentry/node v8+ installs its own OpenTelemetry
-// pipeline, and Medusa's registerOtel would register a second, conflicting
-// tracer provider. Error capture is wired in src/api/middlewares.ts; HTTP + DB
-// tracing comes from Sentry's own instrumentation.
+// Medusa calls register() during startup. We run error-only (see
+// skipOpenTelemetrySetup above), so Sentry installs no OpenTelemetry pipeline
+// and emits no span/DB tracing — there's nothing for Medusa's registerOtel to
+// conflict with, and we still don't need it, so we leave this empty. Error
+// capture is wired in src/api/middlewares.ts.
 //
-// To instead get Medusa-aware spans (workflows/query), follow Medusa's official
-// Sentry guide, which pins the older Sentry v7 line + @sentry/opentelemetry-node.
+// To re-enable tracing later (Medusa-aware workflow/query spans), drop
+// `skipOpenTelemetrySetup`, restore a `tracesSampleRate`, and follow Medusa's
+// official Sentry guide.
 export function register() {}
