@@ -1,58 +1,60 @@
-import { renderBrandedEmail, renderPlainText, escapeHtml, BRAND_COLORS } from "./base"
+import {
+  contactLine,
+  ctaButtons,
+  divider,
+  eyebrow,
+  heading,
+  paragraph,
+  renderBrandedEmail,
+  renderPlainText,
+  siteUrl,
+} from "./base"
 
-/** Sent when a customer creates an account on the storefront. */
+/**
+ * Sent when a customer account becomes active.
+ * Figma: Account Emails → "Welcome Email" (3385:1678).
+ */
 export function accountWelcomeEmail(opts: {
   email: string
   firstName?: string | null
 }) {
-  const siteUrl = process.env.FRONTEND_URL || "https://www.packaginggeneral.com"
-  const subject = "Your Packaging General account is ready"
+  const site = siteUrl()
+  const subject = "Welcome to Packaging General 🎉"
   const preheader =
-    "Welcome aboard — your account is set. Browse our packaging range and track your orders."
-
-  const greeting = opts.firstName
-    ? `Welcome, <strong style="color:${BRAND_COLORS.textPrimary};">${escapeHtml(opts.firstName)}</strong>.`
-    : "Welcome aboard."
+    "You're all set! Place orders, track production and deliveries, download invoices, and reorder — all from one place."
 
   const bodyHtml = `
-    <p style="margin:0 0 16px 0;">${greeting}</p>
-    <p style="margin:0 0 16px 0;">
-      Your Packaging General account is active. You can now place orders, track
-      deliveries, and check out faster with your saved details.
-    </p>
-    <p style="margin:0 0 16px 0;">
-      From shipping cartons to custom mailer boxes, we supply quality packaging
-      built for West African markets — with instant pricing in GH₵.
-    </p>
-    <p style="margin:0;color:${BRAND_COLORS.textMuted};font-size:14px;">
-      If you didn't create this account, simply ignore this email and no
-      account will remain active.
-    </p>`
+    ${eyebrow(opts.firstName ? `Hello, ${opts.firstName}` : "Hello")}
+    ${heading("Welcome to Packaging General 🎉")}
+    ${divider(20)}
+    ${paragraph(
+      `<strong>You&#39;re all set!</strong> Your account is now active. You can place packaging orders, track production and deliveries, download invoices, save delivery addresses, and reorder previous jobs — all from one place. We&#39;re excited to help your business grow.`
+    )}
+    ${ctaButtons(
+      { label: "Start Your First Order", url: `${site}/products` },
+      { label: "Browse Products", url: `${site}/products` }
+    )}
+    ${contactLine()}`
 
   const bodyText =
-    (opts.firstName ? `Welcome, ${opts.firstName}.\n\n` : "Welcome aboard.\n\n") +
-    "Your Packaging General account is active. You can now place orders, track " +
-    "deliveries, and check out faster with your saved details.\n\n" +
-    "From shipping cartons to custom mailer boxes, we supply quality packaging " +
-    "built for West African markets — with instant pricing in GH₵.\n\n" +
-    "If you didn't create this account, simply ignore this email.\n\n" +
-    `Browse the catalogue: ${siteUrl}/products`
+    (opts.firstName ? `Hello, ${opts.firstName}.\n\n` : "") +
+    "You're all set! Your account is now active. You can place packaging " +
+    "orders, track production and deliveries, download invoices, save " +
+    "delivery addresses, and reorder previous jobs — all from one place. " +
+    "We're excited to help your business grow."
 
   return {
     subject,
     html: renderBrandedEmail({
       preheader,
-      title: "Welcome to Packaging General",
+      title: subject,
       bodyHtml,
-      ctaLabel: "Browse packaging",
-      ctaUrl: `${siteUrl}/products`,
-      footerNote: `This account is registered to <strong style="color:${BRAND_COLORS.textBody};">${escapeHtml(opts.email)}</strong>.`,
     }),
     text: renderPlainText({
       title: subject,
       body: bodyText,
-      ctaLabel: "Browse packaging",
-      ctaUrl: `${siteUrl}/products`,
+      ctaLabel: "Start Your First Order",
+      ctaUrl: `${site}/products`,
     }),
   }
 }

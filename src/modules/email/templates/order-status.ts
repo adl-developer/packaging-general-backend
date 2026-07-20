@@ -1,14 +1,44 @@
-import { escapeHtml, renderBrandedEmail, renderPlainText } from "./base"
+import {
+  BadgeTone,
+  badgeValue,
+  checklist,
+  contactLine,
+  ctaButtons,
+  detailsCard,
+  divider,
+  escapeHtml,
+  eyebrow,
+  heading,
+  paragraph,
+  progressTracker,
+  renderBrandedEmail,
+  renderPlainText,
+  siteUrl,
+  statusBadge,
+  supportEmail,
+  DetailRow,
+} from "./base"
 
 /**
- * Status-change emails. Same transitions the SMS templates cover
- * (templates/order-sms.ts) — keep the copy in the same voice.
+ * Order lifecycle status emails.
+ * Figma: "Order Lifecycle" (3388:5289) — production / ready / delayed /
+ * out-for-delivery / delivered / delivery-failed / cancelled frames.
+ * "pickup" has copy only (no Figma frame) and follows the same layout.
+ *
+ * Statuses wired to Medusa events today (subscribers/order-status-email.ts):
+ *   processing · shipped · delivered · canceled
+ * The rest (ready / delayed / pickup / delivery_failed) are ready to be
+ * triggered from admin order-ops stage changes or Yango delivery webhooks.
  */
 
 export type OrderStatusEmailStatus =
   | "processing"
+  | "ready"
+  | "delayed"
+  | "pickup"
   | "shipped"
   | "delivered"
+  | "delivery_failed"
   | "canceled"
 
 export type OrderStatusEmailOptions = {
@@ -16,46 +46,253 @@ export type OrderStatusEmailOptions = {
   /** Customer-facing number, e.g. "PG-2026-019". */
   order_number: string
   customer_name?: string | null
-  /** Absolute tracking URL; omit to render without a CTA. */
+  /** Absolute tracking URL; falls back to the generic track page. */
   track_url?: string | null
+  /** All order products — multi-product orders get one card row each. */
+  products?: { name: string; quantity?: number | null }[]
+  /** Fallback when `products` isn't provided: first product title. */
+  product_name?: string | null
+  /** e.g. "500 units" (single-product Quantity row). */
+  quantity_label?: string | null
+  /** Order total (delivered → "Total Paid", canceled → "Order Total"). */
+  total?: number | null
+  currency_code?: string | null
+  /** Status-specific date row: Est. Completion / Estimated Arrival / New ETA / Attempt Date. */
+  eta_label?: string | null
+  /** "Fast – 48 Hours" etc. (ready-for-delivery only). */
+  delivery_option?: string | null
+  /** Refund amount (canceled only). */
+  refund_amount?: number | null
 }
 
-const COPY: Record<
-  OrderStatusEmailStatus,
-  {
-    subject: (n: string) => string
-    title: string
-    body: (n: string, hi: string) => string
-    ctaLabel: string | null
-  }
-> = {
+type StatusConfig = {
+  subject: string
+  title: string
+  /** Top pill under the heading (only where the design shows one). */
+  banner?: { label: string; tone: BadgeTone }
+  /** 1-based tracker step; null hides the tracker (cancelled). */
+  step: number | null
+  cardTitle: string
+  /** Label for the eta_label row, when provided. */
+  etaRowLabel?: string
+  statusValue: { label: string; tone: BadgeTone }
+  totalRowLabel?: string
+  bodyHtml: (opts: OrderStatusEmailOptions) => string
+  bodyText: (opts: OrderStatusEmailOptions) => string
+  checklist: { title: string; items: string[] }
+  primary: (urls: CtaUrls) => { label: string; url: string }
+  secondary: (urls: CtaUrls) => { label: string; url: string }
+}
+
+type CtaUrls = { track: string; products: string; support: string }
+
+const CONFIG: Record<OrderStatusEmailStatus, StatusConfig> = {
   processing: {
-    subject: (n) => `Your order ${n} is in production — Packaging General`,
-    title: "Your order is in production",
-    body: (n, hi) =>
-      `${hi}good news! We've started preparing your order <strong>${n}</strong> for delivery. We'll let you know the moment it's on its way.`,
-    ctaLabel: "Track your order",
+    subject: "Your order is now in production",
+    title: "Your order is now in production",
+    step: 2,
+    cardTitle: "Production Details",
+    etaRowLabel: "Est. Completion",
+    statusValue: { label: "In Production", tone: "lavender" },
+    bodyHtml: () =>
+      "Production has officially started on your order. Our team is now manufacturing your packaging according to your approved specifications. We&#39;ll notify you again as soon as your order is ready for delivery.",
+    bodyText: () =>
+      "Production has officially started on your order. Our team is now " +
+      "manufacturing your packaging according to your approved specifications. " +
+      "We'll notify you again as soon as your order is ready for delivery.",
+    checklist: {
+      title: "What's happening now",
+      items: [
+        "Your packaging is being manufactured",
+        "Quality checks are completed before dispatch",
+        "We'll notify you once it's ready for delivery",
+      ],
+    },
+    primary: (u) => ({ label: "Track My Order", url: u.track }),
+    secondary: (u) => ({ label: "View Order Details", url: u.track }),
+  },
+  ready: {
+    subject: "Your order is ready for delivery!",
+    title: "Your order is ready for delivery!",
+    step: 3,
+    cardTitle: "Delivery Details",
+    etaRowLabel: "Estimated Arrival",
+    statusValue: { label: "Ready", tone: "lavender" },
+    bodyHtml: () =>
+      "Great news — your order has been completed, quality checked, and handed over to our delivery partner. You can expect delivery within the delivery option you selected at checkout.",
+    bodyText: () =>
+      "Great news — your order has been completed, quality checked, and handed " +
+      "over to our delivery partner. You can expect delivery within the " +
+      "delivery option you selected at checkout.",
+    checklist: {
+      title: "What to expect",
+      items: [
+        "Our delivery partner will contact you before arriving",
+        "Please ensure someone is available to receive your order",
+        "Inspect your order upon delivery and report any issues",
+      ],
+    },
+    primary: (u) => ({ label: "Track My Order", url: u.track }),
+    secondary: (u) => ({ label: "View Invoice", url: u.track }),
+  },
+  delayed: {
+    subject: "An update on your order",
+    title: "An update on your order",
+    banner: { label: "Delayed", tone: "rust" },
+    step: 2,
+    cardTitle: "Order Details",
+    etaRowLabel: "New ETA",
+    statusValue: { label: "Delayed", tone: "rust" },
+    bodyHtml: (o) =>
+      "We wanted to let you know that production of your order is taking a little longer than expected. We sincerely apologize for the delay and are working to complete it as quickly as possible without compromising quality." +
+      (o.eta_label
+        ? ` Your updated estimated completion date is <strong>${escapeHtml(o.eta_label)}</strong>.`
+        : "") +
+      " Thank you for your patience.",
+    bodyText: (o) =>
+      "We wanted to let you know that production of your order is taking a " +
+      "little longer than expected. We sincerely apologize for the delay and " +
+      "are working to complete it as quickly as possible without compromising " +
+      "quality." +
+      (o.eta_label
+        ? ` Your updated estimated completion date is ${o.eta_label}.`
+        : "") +
+      " Thank you for your patience.",
+    checklist: {
+      title: "What we're doing",
+      items: [
+        "Our production team is working as fast as possible",
+        "Quality checks remain thorough — we won't rush your order",
+        "We'll notify you the moment your order is back on track",
+      ],
+    },
+    primary: (u) => ({ label: "Track My Order", url: u.track }),
+    secondary: (u) => ({ label: "Contact Support", url: u.support }),
+  },
+  pickup: {
+    subject: "Your order is ready for pickup!",
+    title: "Your order is ready for pickup!",
+    step: 3,
+    cardTitle: "Pickup Details",
+    statusValue: { label: "Ready for Pickup", tone: "lavender" },
+    bodyHtml: () =>
+      "Your order has been completed and is ready for collection. Please bring your order number when visiting our location during business hours. We look forward to seeing you soon.",
+    bodyText: () =>
+      "Your order has been completed and is ready for collection. Please bring " +
+      "your order number when visiting our location during business hours. We " +
+      "look forward to seeing you soon.",
+    checklist: {
+      title: "What to bring",
+      items: [
+        "Your order number (shown above)",
+        "Visit during business hours — see the footer below",
+        "Contact us if you need directions or assistance",
+      ],
+    },
+    primary: (u) => ({ label: "View Pickup Details", url: u.track }),
+    secondary: (u) => ({ label: "View Invoice", url: u.track }),
   },
   shipped: {
-    subject: (n) => `Your order ${n} is on its way — Packaging General`,
+    subject: "Your order is on its way",
     title: "Your order is on its way",
-    body: (n, hi) =>
-      `${hi}your order <strong>${n}</strong> has left our warehouse and is out for delivery.`,
-    ctaLabel: "Track your order",
+    step: 4,
+    cardTitle: "Delivery Details",
+    etaRowLabel: "Estimated Arrival",
+    statusValue: { label: "Out for Delivery", tone: "lavender" },
+    bodyHtml: () =>
+      "Your packaging is out for delivery and will arrive soon. Please ensure someone is available to receive the order at the delivery address provided during checkout.",
+    bodyText: () =>
+      "Your packaging is out for delivery and will arrive soon. Please ensure " +
+      "someone is available to receive the order at the delivery address " +
+      "provided during checkout.",
+    checklist: {
+      title: "What to expect",
+      items: [
+        "Our driver will call you before arriving",
+        "Please have someone available to receive the package",
+        "Inspect your order upon delivery and note any issues",
+      ],
+    },
+    primary: (u) => ({ label: "Track Delivery", url: u.track }),
+    secondary: (u) => ({ label: "Contact Support", url: u.support }),
   },
   delivered: {
-    subject: (n) => `Your order ${n} has been delivered — Packaging General`,
-    title: "Delivered!",
-    body: (n, hi) =>
-      `${hi}your order <strong>${n}</strong> has been delivered. Thank you for choosing Packaging General — we'd love to serve you again.`,
-    ctaLabel: "View your order",
+    subject: "Your order has been delivered",
+    title: "Your order has been delivered",
+    step: 5,
+    cardTitle: "Order Summary",
+    statusValue: { label: "Delivered", tone: "lavender" },
+    totalRowLabel: "Total Paid",
+    bodyHtml: () =>
+      "Your order has been successfully delivered. Thank you for choosing Packaging General. We hope your packaging helps your business make a great impression. If you have any questions or concerns about your order, please let us know within <strong>48 hours</strong>.",
+    bodyText: () =>
+      "Your order has been successfully delivered. Thank you for choosing " +
+      "Packaging General. We hope your packaging helps your business make a " +
+      "great impression. If you have any questions or concerns about your " +
+      "order, please let us know within 48 hours.",
+    checklist: {
+      title: "Need anything else?",
+      items: [
+        "Download your invoice anytime",
+        "Reorder with one click",
+        "Contact us if you need support",
+      ],
+    },
+    primary: (u) => ({ label: "View Order", url: u.track }),
+    secondary: (u) => ({ label: "Reorder", url: u.products }),
+  },
+  delivery_failed: {
+    subject: "We couldn't deliver your order",
+    title: "We couldn't deliver your order",
+    banner: { label: "Delivery Attempted", tone: "rust" },
+    step: 4,
+    cardTitle: "Delivery Details",
+    etaRowLabel: "Attempt Date",
+    statusValue: { label: "Attempted", tone: "rust" },
+    bodyHtml: () =>
+      "We attempted to deliver your order but were unable to complete the delivery. This may have been because no one was available to receive the package or we couldn&#39;t access the delivery location. Please contact us or reschedule your delivery at your convenience.",
+    bodyText: () =>
+      "We attempted to deliver your order but were unable to complete the " +
+      "delivery. This may have been because no one was available to receive " +
+      "the package or we couldn't access the delivery location. Please contact " +
+      "us or reschedule your delivery at your convenience.",
+    checklist: {
+      title: "What happens next",
+      items: [
+        "Our team will attempt redelivery within 24 hours",
+        "You can also reschedule to a date that works better",
+        "Contact us if you'd prefer to collect from our office",
+      ],
+    },
+    primary: (u) => ({ label: "Reschedule Delivery", url: u.support }),
+    secondary: (u) => ({ label: "Contact Support", url: u.support }),
   },
   canceled: {
-    subject: (n) => `Your order ${n} has been cancelled — Packaging General`,
+    subject: "Your order has been cancelled",
     title: "Your order has been cancelled",
-    body: (n, hi) =>
-      `${hi}your order <strong>${n}</strong> has been cancelled. If this wasn't expected, just reply to this email and we'll sort it out.`,
-    ctaLabel: null,
+    banner: { label: "Cancelled", tone: "rust" },
+    step: null,
+    cardTitle: "Cancelled Order",
+    statusValue: { label: "Cancelled", tone: "rust" },
+    totalRowLabel: "Order Total",
+    bodyHtml: () =>
+      "We&#39;re sorry to let you know that your order has been cancelled. If you requested this cancellation, no further action is required. If this was unexpected, please contact our support team and we&#39;ll be happy to assist. Any applicable refunds will be processed according to your original payment method.",
+    bodyText: () =>
+      "We're sorry to let you know that your order has been cancelled. If you " +
+      "requested this cancellation, no further action is required. If this was " +
+      "unexpected, please contact our support team and we'll be happy to " +
+      "assist. Any applicable refunds will be processed according to your " +
+      "original payment method.",
+    checklist: {
+      title: "What happens next",
+      items: [
+        "Any payment made is refunded to your original payment method",
+        "Refunds arrive within 5–7 business days",
+        "Contact us if you have any questions about this cancellation",
+      ],
+    },
+    primary: (u) => ({ label: "Place New Order", url: u.products }),
+    secondary: (u) => ({ label: "Contact Support", url: u.support }),
   },
 }
 
@@ -64,34 +301,118 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
   html: string
   text: string
 } {
-  const copy = COPY[opts.status]
-  const number = escapeHtml(opts.order_number)
-  const hi = opts.customer_name ? `Hi ${escapeHtml(opts.customer_name)}, ` : ""
+  const cfg = CONFIG[opts.status]
+  const site = siteUrl()
+  const urls: CtaUrls = {
+    track: opts.track_url || `${site}/track-order`,
+    products: `${site}/products`,
+    support: `mailto:${supportEmail()}`,
+  }
 
-  const subject = copy.subject(opts.order_number)
-  const bodyHtml = `<p style="margin:0 0 16px 0;">${copy.body(number, hi)}</p>`
+  const fmt = (n: number) =>
+    new Intl.NumberFormat("en-GH", {
+      style: "currency",
+      currency: (opts.currency_code || "ghs").toUpperCase(),
+    }).format(n)
 
-  const cta =
-    copy.ctaLabel && opts.track_url
-      ? { ctaLabel: copy.ctaLabel, ctaUrl: opts.track_url }
-      : {}
-
-  const html = renderBrandedEmail({
-    preheader: subject,
-    title: copy.title,
-    bodyHtml,
-    ...cta,
+  const rows: DetailRow[] = [
+    { label: "Order Number", valueHtml: escapeHtml(opts.order_number) },
+  ]
+  const products =
+    opts.products?.length
+      ? opts.products
+      : opts.product_name
+        ? [{ name: opts.product_name, quantity: null }]
+        : []
+  if (products.length === 1) {
+    // Single product — exact Figma shape: Product + Quantity rows.
+    rows.push({ label: "Product", valueHtml: escapeHtml(products[0].name) })
+    if (opts.quantity_label) {
+      rows.push({ label: "Quantity", valueHtml: escapeHtml(opts.quantity_label) })
+    }
+  } else {
+    // Multiple products — one row each, quantity as a muted subline.
+    products.forEach((p, idx) => {
+      rows.push({
+        label: `Product ${idx + 1}`,
+        valueHtml:
+          escapeHtml(p.name) +
+          (p.quantity != null
+            ? `<br><span style="font-size:12px;line-height:18px;color:#7a7575;">${p.quantity} units</span>`
+            : ""),
+      })
+    })
+  }
+  rows.push({
+    label: "Status",
+    valueHtml: badgeValue(cfg.statusValue.label, cfg.statusValue.tone),
   })
+  if (opts.delivery_option) {
+    rows.push({ label: "Delivery Option", valueHtml: escapeHtml(opts.delivery_option) })
+  }
+  if (opts.eta_label && cfg.etaRowLabel) {
+    rows.push({ label: cfg.etaRowLabel, valueHtml: escapeHtml(opts.eta_label) })
+  }
+  if (cfg.totalRowLabel && opts.total != null) {
+    rows.push({ label: cfg.totalRowLabel, valueHtml: escapeHtml(fmt(opts.total)), big: true })
+  }
+  if (opts.status === "canceled" && opts.refund_amount != null) {
+    rows.push({
+      label: "Refund Amount",
+      valueHtml: escapeHtml(fmt(opts.refund_amount)),
+      big: true,
+    })
+  }
+
+  const refundNote =
+    opts.status === "canceled" && opts.refund_amount != null
+      ? `<p style="margin:8px 0 0 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:18px;color:#7a7575;">Refunded to your original payment method within 5–7 business days.</p>`
+      : ""
+
+  const bodyHtml = `
+    ${cfg.step ? progressTracker(cfg.step) : ""}
+    ${eyebrow(opts.customer_name ? `Hello, ${opts.customer_name}` : "Hello")}
+    ${heading(cfg.title)}
+    ${cfg.banner ? statusBadge(cfg.banner.label, cfg.banner.tone) : ""}
+    ${divider(20)}
+    ${paragraph(cfg.bodyHtml(opts))}
+    ${detailsCard(cfg.cardTitle, rows)}
+    ${refundNote}
+    ${checklist(cfg.checklist.title, cfg.checklist.items)}
+    ${ctaButtons(cfg.primary(urls), cfg.secondary(urls))}
+    ${contactLine()}`
 
   const text = renderPlainText({
-    title: copy.title,
-    body: copy
-      .body(opts.order_number, opts.customer_name ? `Hi ${opts.customer_name}, ` : "")
-      .replace(/<[^>]+>/g, ""),
-    ...(copy.ctaLabel && opts.track_url
-      ? { ctaLabel: copy.ctaLabel, ctaUrl: opts.track_url }
-      : {}),
+    title: cfg.subject,
+    body:
+      (opts.customer_name ? `Hello, ${opts.customer_name}.\n\n` : "") +
+      cfg.bodyText(opts) +
+      `\n\nOrder Number: ${opts.order_number}` +
+      products
+        .map(
+          (p) =>
+            `\nProduct: ${p.name}${p.quantity != null ? ` — ${p.quantity} units` : ""}`
+        )
+        .join("") +
+      (products.length === 1 && opts.quantity_label && products[0].quantity == null
+        ? `\nQuantity: ${opts.quantity_label}`
+        : "") +
+      (cfg.totalRowLabel && opts.total != null
+        ? `\n${cfg.totalRowLabel}: ${fmt(opts.total)}`
+        : ""),
+    ctaLabel: cfg.primary(urls).label,
+    ctaUrl: cfg.primary(urls).url,
+    secondaryCtaLabel: cfg.secondary(urls).label,
+    secondaryCtaUrl: cfg.secondary(urls).url,
   })
 
-  return { subject, html, text }
+  return {
+    subject: cfg.subject,
+    html: renderBrandedEmail({
+      preheader: `${cfg.subject} · ${opts.order_number}`,
+      title: cfg.subject,
+      bodyHtml,
+    }),
+    text,
+  }
 }

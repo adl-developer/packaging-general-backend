@@ -1,64 +1,286 @@
 /**
  * Branded responsive email layout for Packaging General.
  *
+ * Visual spec: Figma "Account Emails" (3385:2595) + "Order Lifecycle"
+ * (3388:5289) frames — dark header with lavender "P" mark, 4px lavender
+ * accent bar, white body, dark footer (tagline / community pill / business
+ * hours / legal links).
+ *
  * Uses table-based markup + inline styles — required for broad email client
  * support (Outlook/Gmail/Apple Mail). Brand tokens kept in sync with the
- * storefront Tailwind theme: brand #3d3428, surface #fefdfb, bg #e8e5de,
- * line #c4bcb0, muted #7a7575, rust accent #964022.
+ * storefront Tailwind theme.
  */
 
 export type BrandedEmailOptions = {
   preheader?: string
+  /** Used for the <title> tag only — the visual heading lives in bodyHtml. */
   title: string
+  /** Full white-panel content, composed from the block helpers below. */
   bodyHtml: string
-  ctaLabel?: string
-  ctaUrl?: string
-  footerNote?: string
   unsubscribeUrl?: string
 }
 
 const COLORS = {
   bg: "#e8e5de",
   panel: "#fefdfb",
-  border: "#d8d0c4",
+  dark: "#3d3428",
+  onDark: "#fefdfb",
+  lavender: "#b8a8d9",
+  line: "#c4bcb0",
+  muted: "#7a7575",
+  divider: "#e8e5de",
+  box: "#f7f5f2",
+  boxAlt: "#f5f2ea",
+  iconCircle: "#f0edf7",
+  rust: "#964022",
   textPrimary: "#3d3428",
-  textBody: "#4a4031",
+  textBody: "#3d3428",
   textMuted: "#7a7575",
-  textFaint: "#9b948c",
   accent: "#964022",
-  brand: "#3d3428",
-  onBrand: "#fefdfb",
+  border: "#c4bcb0",
 }
 
-export function renderBrandedEmail(opts: BrandedEmailOptions): string {
-  const siteUrl = process.env.FRONTEND_URL || "https://www.packaginggeneral.com"
-  const logoUrl = process.env.EMAIL_LOGO_URL || `${siteUrl}/logo.png`
-  const preheader = opts.preheader || ""
+const FONT = "Arial, Helvetica, sans-serif"
 
-  const cta =
-    opts.ctaLabel && opts.ctaUrl
-      ? `
-        <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:32px 0 8px 0;">
-          <tr>
-            <td align="center" bgcolor="${COLORS.brand}" style="border-radius:14px;">
-              <a href="${escapeAttr(opts.ctaUrl)}"
-                 style="display:inline-block;padding:15px 34px;font-family:'Inter','Helvetica Neue',Arial,sans-serif;font-size:14px;font-weight:600;letter-spacing:0.02em;color:${COLORS.onBrand};text-decoration:none;">
-                ${escapeHtml(opts.ctaLabel)}
-              </a>
-            </td>
-          </tr>
-        </table>`
-      : ""
+export function siteUrl(): string {
+  return process.env.FRONTEND_URL || "https://www.packaginggeneral.com"
+}
 
-  const unsubscribe = opts.unsubscribeUrl
-    ? `<p style="margin:14px 0 0 0;font-size:11px;line-height:1.6;color:${COLORS.textFaint};">
-         Don't want these emails?
-         <a href="${escapeAttr(opts.unsubscribeUrl)}" style="color:${COLORS.accent};text-decoration:underline;">Unsubscribe</a>.
-       </p>`
+export function supportEmail(): string {
+  return (
+    process.env.EMAIL_SUPPORT_ADDRESS ||
+    process.env.EMAIL_REPLY_TO ||
+    "hello@packaginggeneral.com"
+  )
+}
+
+/* ─────────────────────────── block helpers ─────────────────────────── */
+
+/** Small uppercase eyebrow line, e.g. "HELLO, AMARA" / "WELCOME ABOARD". */
+export function eyebrow(text: string, center = false): string {
+  return `<p style="margin:0;font-family:${FONT};font-size:12px;line-height:18px;letter-spacing:0.72px;text-transform:uppercase;color:${COLORS.muted};${center ? "text-align:center;" : ""}">${escapeHtml(text)}</p>`
+}
+
+/** Main heading — 26px bold. */
+export function heading(text: string, center = false): string {
+  return `<h1 style="margin:6px 0 0 0;font-family:${FONT};font-size:26px;line-height:35px;font-weight:bold;color:${COLORS.dark};${center ? "text-align:center;" : ""}">${escapeHtml(text)}</h1>`
+}
+
+/** Body paragraph — 15px/26. Pass pre-escaped HTML (may contain <strong>). */
+export function paragraph(
+  html: string,
+  opts: { center?: boolean; muted?: boolean; marginTop?: number } = {}
+): string {
+  const mt = opts.marginTop ?? 28
+  return `<p style="margin:${mt}px 0 0 0;font-family:${FONT};font-size:15px;line-height:26px;color:${opts.muted ? COLORS.muted : COLORS.dark};${opts.center ? "text-align:center;" : ""}">${html}</p>`
+}
+
+/** 1px divider in the body area. */
+export function divider(marginTop = 20): string {
+  return `<div style="margin-top:${marginTop}px;height:1px;line-height:1px;font-size:0;background:${COLORS.divider};">&nbsp;</div>`
+}
+
+export type BadgeTone = "lavender" | "rust"
+
+/** Small uppercase pill badge, e.g. "CONFIRMED" / "DELAYED". */
+export function statusBadge(label: string, tone: BadgeTone = "lavender"): string {
+  const bg = tone === "rust" ? COLORS.rust : COLORS.lavender
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:20px;">
+      <tr>
+        <td bgcolor="${bg}" style="border-radius:999px;padding:5px 14px;">
+          <span style="font-family:${FONT};font-size:10px;line-height:15px;font-weight:bold;letter-spacing:1px;text-transform:uppercase;color:${COLORS.onDark};">${escapeHtml(label)}</span>
+        </td>
+      </tr>
+    </table>`
+}
+
+/** 72px round icon circle with a centered emoji (account emails). */
+export function iconCircle(emoji: string): string {
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:0 auto;">
+      <tr>
+        <td align="center" bgcolor="${COLORS.iconCircle}" width="72" height="72" style="width:72px;height:72px;border-radius:36px;font-family:${FONT};font-size:32px;line-height:72px;text-align:center;">${emoji}</td>
+      </tr>
+    </table>`
+}
+
+/** Light framed note box (link-expiry warnings etc.). Pass HTML. */
+export function infoBox(html: string): string {
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-top:32px;">
+      <tr>
+        <td bgcolor="${COLORS.box}" style="border:1px solid ${COLORS.line};border-radius:10px;padding:17px 25px;font-family:${FONT};font-size:13px;line-height:21px;color:${COLORS.muted};text-align:center;">${html}</td>
+      </tr>
+    </table>`
+}
+
+export type DetailRow = {
+  label: string
+  /** Pre-escaped HTML for the right-hand value. */
+  valueHtml: string
+  /** Bold 17px value (totals). */
+  big?: boolean
+}
+
+/** "Order Details" style card: uppercase title + label/value rows. */
+export function detailsCard(title: string, rows: DetailRow[]): string {
+  const rowsHtml = rows
+    .map(
+      (r, i) => `
+      ${i > 0 ? `<tr><td colspan="2" style="height:1px;line-height:1px;font-size:0;background:${COLORS.line};opacity:0.5;">&nbsp;</td></tr>` : ""}
+      <tr>
+        <td style="padding:12px 0;font-family:${FONT};font-size:12px;line-height:18px;letter-spacing:0.96px;text-transform:uppercase;color:${COLORS.muted};vertical-align:middle;">${escapeHtml(r.label)}</td>
+        <td align="right" style="padding:12px 0 12px 12px;font-family:${FONT};font-size:${r.big ? 17 : 14}px;line-height:${r.big ? 25 : 21}px;${r.big ? "font-weight:bold;" : ""}color:${COLORS.dark};text-align:right;vertical-align:middle;">${r.valueHtml}</td>
+      </tr>`
+    )
+    .join("")
+
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-top:24px;">
+      <tr>
+        <td bgcolor="${COLORS.box}" style="border:1px solid ${COLORS.line};border-radius:10px;padding:21px 25px;">
+          <p style="margin:0 0 12px 0;font-family:${FONT};font-size:11px;line-height:16px;font-weight:bold;letter-spacing:1.32px;text-transform:uppercase;color:${COLORS.muted};">${escapeHtml(title)}</p>
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">${rowsHtml}</table>
+        </td>
+      </tr>
+    </table>`
+}
+
+/** Right-hand pill value for a detailsCard row (e.g. Status → CONFIRMED). */
+export function badgeValue(label: string, tone: BadgeTone = "lavender"): string {
+  const bg = tone === "rust" ? COLORS.rust : COLORS.lavender
+  return `<span style="display:inline-block;background:${bg};border-radius:999px;padding:3px 12px;font-family:${FONT};font-size:11px;line-height:16px;font-weight:bold;color:${COLORS.onDark};">${escapeHtml(label)}</span>`
+}
+
+/** "What happens next" checklist box (✓ bullet list). */
+export function checklist(title: string, items: string[]): string {
+  const itemsHtml = items
+    .map(
+      (item, i) => `
+      <tr>
+        <td width="20" style="padding-top:${i === 0 ? 14 : 10}px;font-family:${FONT};font-size:13px;line-height:20px;font-weight:bold;color:${COLORS.dark};vertical-align:top;">✓</td>
+        <td style="padding-top:${i === 0 ? 14 : 10}px;font-family:${FONT};font-size:13px;line-height:20px;color:${COLORS.dark};vertical-align:top;">${escapeHtml(item)}</td>
+      </tr>`
+    )
+    .join("")
+
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-top:16px;">
+      <tr>
+        <td bgcolor="${COLORS.boxAlt}" style="border:1px solid ${COLORS.line};border-radius:10px;padding:21px 25px;">
+          <p style="margin:0;font-family:${FONT};font-size:12px;line-height:18px;font-weight:bold;letter-spacing:1.2px;text-transform:uppercase;color:${COLORS.muted};">${escapeHtml(title)}</p>
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">${itemsHtml}</table>
+        </td>
+      </tr>
+    </table>`
+}
+
+export type CtaSpec = { label: string; url: string }
+
+/** Primary (+ optional outline secondary) CTA button row. */
+export function ctaButtons(
+  primary: CtaSpec,
+  secondary?: CtaSpec | null,
+  center = false
+): string {
+  const primaryBtn = `
+    <td bgcolor="${COLORS.dark}" style="border-radius:8px;">
+      <a href="${escapeAttr(primary.url)}" style="display:inline-block;padding:13px 32px;font-family:${FONT};font-size:14px;line-height:21px;letter-spacing:0.28px;color:${COLORS.onDark};text-decoration:none;">${escapeHtml(primary.label)}</a>
+    </td>`
+
+  const secondaryBtn = secondary
+    ? `
+    <td width="12" style="width:12px;font-size:0;line-height:0;">&nbsp;</td>
+    <td style="border:1px solid ${COLORS.line};border-radius:8px;">
+      <a href="${escapeAttr(secondary.url)}" style="display:inline-block;padding:13px 32px;font-family:${FONT};font-size:14px;line-height:21px;letter-spacing:0.28px;color:${COLORS.dark};text-decoration:none;">${escapeHtml(secondary.label)}</a>
+    </td>`
     : ""
 
-  const footerNote = opts.footerNote
-    ? `<p style="margin:0 0 12px 0;font-size:12px;line-height:1.7;color:${COLORS.textMuted};">${opts.footerNote}</p>`
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" ${center ? 'align="center" style="margin:32px auto 0 auto;"' : 'style="margin-top:32px;"'}>
+      <tr>${primaryBtn}${secondaryBtn}</tr>
+    </table>`
+}
+
+/** "Have a question? Reply to this email…" closing line. */
+export function contactLine(center = false): string {
+  const support = supportEmail()
+  return `
+    <p style="margin:32px 0 0 0;font-family:${FONT};font-size:13px;line-height:21px;color:${COLORS.muted};${center ? "text-align:center;" : ""}">
+      ${center ? "Need help? Contact us at" : "Have a question? Reply to this email or reach us at"}
+      <a href="mailto:${escapeAttr(support)}" style="color:${COLORS.lavender};text-decoration:none;">${escapeHtml(support)}</a>
+    </p>`
+}
+
+export const ORDER_STAGES = [
+  "Order Confirmed",
+  "In Production",
+  "Ready for Delivery",
+  "Out for Delivery",
+  "Delivered",
+] as const
+
+/**
+ * 5-step order progress tracker. `activeStep` is 1-based. A connector line
+ * runs through the circles: done = dark circle with ✓, active = dark circle
+ * with a white dot, upcoming = grey outlined circle. Omitted entirely for
+ * cancelled orders (matches Figma).
+ */
+export function progressTracker(activeStep: number): string {
+  const last = ORDER_STAGES.length
+
+  const connector = (color: string) =>
+    `<td style="vertical-align:middle;"><div style="height:2px;line-height:2px;font-size:0;background:${color};">&nbsp;</div></td>`
+
+  const cells = ORDER_STAGES.map((label, i) => {
+    const step = i + 1
+    const done = step < activeStep
+    const active = step === activeStep
+    // Connector segments: reached steps are joined by a dark line.
+    const leftColor = i === 0 ? "transparent" : step <= activeStep ? COLORS.dark : COLORS.line
+    const rightColor = step === last ? "transparent" : step < activeStep ? COLORS.dark : COLORS.line
+
+    let circle: string
+    if (done) {
+      circle = `<td align="center" bgcolor="${COLORS.dark}" width="26" height="26" style="width:26px;height:26px;border-radius:13px;font-family:${FONT};font-size:12px;line-height:26px;font-weight:bold;color:${COLORS.onDark};text-align:center;">✓</td>`
+    } else if (active) {
+      // Inner white dot centered via margins: (26 − 8) / 2 = 9px.
+      circle = `<td align="center" bgcolor="${COLORS.dark}" width="26" height="26" style="width:26px;height:26px;border-radius:13px;"><div style="width:8px;height:8px;border-radius:4px;background:${COLORS.onDark};margin:9px auto;font-size:0;line-height:0;"></div></td>`
+    } else {
+      // 22px box + 2px border = 26px outer, same size as the filled circles.
+      circle = `<td align="center" width="22" height="22" style="width:22px;height:22px;border:2px solid ${COLORS.line};border-radius:13px;font-size:0;line-height:22px;">&nbsp;</td>`
+    }
+
+    const labelColor = done || active ? COLORS.dark : COLORS.line
+    const labelWeight = active ? "bold" : "normal"
+
+    return `
+      <td width="20%" align="center" style="vertical-align:top;">
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+          <tr>${connector(leftColor)}${circle}${connector(rightColor)}</tr>
+        </table>
+        <p style="margin:10px 0 0 0;font-family:${FONT};font-size:12px;line-height:16px;font-weight:${labelWeight};color:${labelColor};text-align:center;">${escapeHtml(label)}</p>
+      </td>`
+  }).join("")
+
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-bottom:28px;">
+      <tr>${cells}</tr>
+    </table>`
+}
+
+/* ───────────────────────────── layout shell ───────────────────────────── */
+
+export function renderBrandedEmail(opts: BrandedEmailOptions): string {
+  const site = siteUrl()
+  const logoUrl = process.env.EMAIL_LOGO_URL || `${site}/logo.png`
+  const communityUrl = process.env.EMAIL_COMMUNITY_URL || `${site}/community`
+  const preheader = opts.preheader || ""
+  const year = new Date().getFullYear()
+
+  const unsubscribeLink = opts.unsubscribeUrl
+    ? `<span style="color:rgba(122,117,117,0.4);">&nbsp;·&nbsp;</span><a href="${escapeAttr(opts.unsubscribeUrl)}" style="color:${COLORS.muted};text-decoration:none;">Unsubscribe</a>`
     : ""
 
   return `<!doctype html>
@@ -75,67 +297,67 @@ export function renderBrandedEmail(opts: BrandedEmailOptions): string {
       .container { width: 100% !important; }
       .px { padding-left: 20px !important; padding-right: 20px !important; }
       .py { padding-top: 28px !important; padding-bottom: 28px !important; }
-      .h1 { font-size: 24px !important; line-height: 1.25 !important; }
-      .h2 { font-size: 18px !important; }
-      .stack { display:block !important; width:100% !important; }
+      .stack { display: block !important; width: 100% !important; }
     }
-    a { color: ${COLORS.accent}; }
     body { margin:0; padding:0; background:${COLORS.bg}; }
   </style>
 </head>
-<body style="margin:0;padding:0;background:${COLORS.bg};font-family:'Inter','Helvetica Neue',Arial,sans-serif;color:${COLORS.textBody};">
+<body style="margin:0;padding:0;background:${COLORS.bg};font-family:${FONT};color:${COLORS.dark};">
   <div style="display:none;max-height:0;overflow:hidden;font-size:1px;line-height:1px;color:${COLORS.bg};opacity:0;">
     ${escapeHtml(preheader)}
   </div>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${COLORS.bg}" style="background:${COLORS.bg};">
     <tr>
-      <td align="center" style="padding:40px 16px;">
-        <table role="presentation" class="container" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;background:${COLORS.panel};border:1px solid ${COLORS.border};border-radius:20px;overflow:hidden;">
+      <td align="center" style="padding:32px 16px 40px 16px;">
+        <table role="presentation" class="container" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;">
           <!-- Header -->
           <tr>
-            <td align="center" class="px py" style="padding:32px 40px 24px 40px;border-bottom:1px solid ${COLORS.border};">
-              <a href="${escapeAttr(siteUrl)}" style="text-decoration:none;">
-                <img src="${escapeAttr(logoUrl)}" alt="Packaging General" width="140" style="display:block;max-width:140px;height:auto;border:0;outline:none;">
-              </a>
+            <td class="px" bgcolor="${COLORS.dark}" style="padding:28px 40px;border-radius:12px 12px 0 0;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td align="center" bgcolor="${COLORS.panel}" width="44" height="44" style="width:44px;height:44px;border-radius:10px;text-align:center;vertical-align:middle;">
+                    <img src="${escapeAttr(logoUrl)}" alt="Packaging General" height="36" style="display:inline-block;height:36px;width:auto;border:0;outline:none;vertical-align:middle;">
+                  </td>
+                  <td width="14" style="width:14px;font-size:0;line-height:0;">&nbsp;</td>
+                  <td style="vertical-align:middle;">
+                    <p style="margin:0;font-family:${FONT};font-size:17px;line-height:20px;font-weight:bold;color:${COLORS.onDark};">Packaging General</p>
+                    <p style="margin:3px 0 0 0;font-family:${FONT};font-size:11px;line-height:16px;letter-spacing:0.55px;color:${COLORS.line};">Digital-First Packaging</p>
+                  </td>
+                </tr>
+              </table>
             </td>
+          </tr>
+          <!-- Accent bar -->
+          <tr>
+            <td bgcolor="${COLORS.lavender}" height="4" style="height:4px;line-height:4px;font-size:0;">&nbsp;</td>
           </tr>
           <!-- Body -->
           <tr>
-            <td class="px py" style="padding:40px 40px 32px 40px;">
-              <h1 class="h1" style="margin:0 0 20px 0;font-family:'Inter','Helvetica Neue',Arial,sans-serif;font-size:28px;line-height:1.2;font-weight:600;color:${COLORS.textPrimary};letter-spacing:-0.01em;">
-                ${escapeHtml(opts.title)}
-              </h1>
-              <div style="font-family:'Inter','Helvetica Neue',Arial,sans-serif;font-size:15px;line-height:1.7;color:${COLORS.textBody};">
-                ${opts.bodyHtml}
-              </div>
-              ${cta}
-            </td>
-          </tr>
-          <!-- Accent divider -->
-          <tr>
-            <td style="padding:0 40px;">
-              <div style="height:2px;background:linear-gradient(90deg, transparent 0%, ${COLORS.accent} 50%, transparent 100%);opacity:0.5;"></div>
+            <td class="px py" bgcolor="${COLORS.panel}" style="padding:48px 40px;background:${COLORS.panel};">
+              ${opts.bodyHtml}
             </td>
           </tr>
           <!-- Footer -->
           <tr>
-            <td class="px" style="padding:24px 40px 32px 40px;text-align:center;">
-              ${footerNote}
-              <p style="margin:0 0 8px 0;font-size:12px;line-height:1.7;color:${COLORS.textMuted};">
-                <strong style="color:${COLORS.textPrimary};letter-spacing:0.04em;">PACKAGING GENERAL</strong><br>
-                Accra, Ghana
+            <td class="px" bgcolor="${COLORS.dark}" align="center" style="padding:36px 40px;border-radius:0 0 12px 12px;text-align:center;">
+              <p style="margin:0;font-family:${FONT};font-size:12px;line-height:19px;letter-spacing:0.6px;color:${COLORS.line};">
+                West Africa's Digital-First Packaging Platform<br>for SMEs &amp; Growing Brands
               </p>
-              <p style="margin:0;font-size:11px;line-height:1.6;color:${COLORS.textFaint};">
-                <a href="${escapeAttr(siteUrl)}" style="color:${COLORS.textMuted};text-decoration:none;">packaginggeneral.com</a>
-                &nbsp;·&nbsp;
-                <a href="${escapeAttr(siteUrl)}/terms" style="color:${COLORS.textMuted};text-decoration:none;">Terms</a>
-                &nbsp;·&nbsp;
-                <a href="${escapeAttr(siteUrl)}/privacy" style="color:${COLORS.textMuted};text-decoration:none;">Privacy</a>
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:24px auto 0 auto;">
+                <tr>
+                  <td style="border:1px solid ${COLORS.lavender};border-radius:99px;">
+                    <a href="${escapeAttr(communityUrl)}" style="display:inline-block;padding:10px 28px;font-family:${FONT};font-size:13px;line-height:20px;color:${COLORS.lavender};text-decoration:none;">💬 Join Our Community</a>
+                  </td>
+                </tr>
+              </table>
+              <div style="margin-top:28px;height:1px;line-height:1px;font-size:0;background:rgba(196,188,176,0.2);">&nbsp;</div>
+              <p style="margin:24px 0 0 0;font-family:${FONT};font-size:11px;line-height:16px;letter-spacing:0.88px;text-transform:uppercase;color:${COLORS.line};">Business Hours</p>
+              <p style="margin:4px 0 0 0;font-family:${FONT};font-size:12px;line-height:20px;color:${COLORS.muted};">Mon – Fri: 8:00 AM – 6:00 PM (GMT) · Sat: 9:00 AM – 2:00 PM (GMT)</p>
+              <div style="margin-top:24px;height:1px;line-height:1px;font-size:0;background:rgba(196,188,176,0.2);">&nbsp;</div>
+              <p style="margin:20px 0 0 0;font-family:${FONT};font-size:11px;line-height:16px;color:${COLORS.muted};">
+                <a href="${escapeAttr(site)}/terms" style="color:${COLORS.muted};text-decoration:none;">Terms &amp; Conditions</a><span style="color:rgba(122,117,117,0.4);">&nbsp;·&nbsp;</span><a href="${escapeAttr(site)}/privacy" style="color:${COLORS.muted};text-decoration:none;">Privacy Policy</a>${unsubscribeLink}
               </p>
-              ${unsubscribe}
-              <p style="margin:14px 0 0 0;font-size:11px;line-height:1.6;color:${COLORS.textFaint};">
-                © ${new Date().getFullYear()} Packaging General. All rights reserved.
-              </p>
+              <p style="margin:20px 0 0 0;font-family:${FONT};font-size:11px;line-height:16px;color:${COLORS.muted};">© ${year} Packaging General. Built for Africa.</p>
             </td>
           </tr>
         </table>
@@ -146,11 +368,15 @@ export function renderBrandedEmail(opts: BrandedEmailOptions): string {
 </html>`
 }
 
+/* ───────────────────────────── plain text ───────────────────────────── */
+
 export function renderPlainText(parts: {
   title: string
   body: string
   ctaLabel?: string
   ctaUrl?: string
+  secondaryCtaLabel?: string
+  secondaryCtaUrl?: string
   unsubscribeUrl?: string
 }): string {
   const lines = [
@@ -162,11 +388,15 @@ export function renderPlainText(parts: {
   if (parts.ctaLabel && parts.ctaUrl) {
     lines.push("", `${parts.ctaLabel}: ${parts.ctaUrl}`)
   }
+  if (parts.secondaryCtaLabel && parts.secondaryCtaUrl) {
+    lines.push(`${parts.secondaryCtaLabel}: ${parts.secondaryCtaUrl}`)
+  }
   lines.push(
     "",
     "—",
     "Packaging General · Accra, Ghana",
-    process.env.FRONTEND_URL || "https://www.packaginggeneral.com",
+    "West Africa's Digital-First Packaging Platform for SMEs & Growing Brands",
+    siteUrl(),
   )
   if (parts.unsubscribeUrl) {
     lines.push("", `Unsubscribe: ${parts.unsubscribeUrl}`)

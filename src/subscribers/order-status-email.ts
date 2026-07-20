@@ -85,8 +85,14 @@ export default async function orderStatusEmailHandler({
       "created_at",
       "email",
       "metadata",
+      "total",
+      "currency_code",
       "shipping_address.first_name",
       "customer.first_name",
+      // ⚠ quantity lives on items.detail, NOT items.quantity (returns undefined)
+      "items.title",
+      "items.product_handle",
+      "items.detail.quantity",
     ],
   })
 
@@ -108,6 +114,16 @@ export default async function orderStatusEmailHandler({
   const number = formatOrderNumber(order.display_id, order.created_at, order.id)
   const frontend = process.env.FRONTEND_URL || "http://localhost:3000"
 
+  // Exclude service lines (printing setup fee) from the product summary —
+  // same is_service rule as the order-lookup route.
+  const goods = (order.items || []).filter(
+    (i: any) => i && i.product_handle !== "print-setup"
+  )
+  const totalUnits = goods.reduce(
+    (sum: number, i: any) => sum + (Number(i.detail?.quantity) || 0),
+    0
+  )
+
   await emailSvc.sendOrderStatusUpdate({
     to: order.email,
     status: mapped.status,
@@ -115,6 +131,15 @@ export default async function orderStatusEmailHandler({
     customer_name:
       order.shipping_address?.first_name || order.customer?.first_name || null,
     track_url: `${frontend}/track-order?order=${encodeURIComponent(number)}&email=${encodeURIComponent(order.email)}`,
+    products: goods
+      .filter((i: any) => i.title)
+      .map((i: any) => ({
+        name: String(i.title),
+        quantity: Number(i.detail?.quantity) || null,
+      })),
+    quantity_label: totalUnits > 0 ? `${totalUnits} units` : null,
+    total: order.total != null ? Number(order.total) : null,
+    currency_code: order.currency_code || null,
   })
 }
 

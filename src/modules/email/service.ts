@@ -1,10 +1,12 @@
 import { Logger } from "@medusajs/framework/types"
 import nodemailer, { Transporter, TransportOptions } from "nodemailer"
 
+import { accountNoticeEmail } from "./templates/account-notice"
 import { accountWelcomeEmail } from "./templates/account-welcome"
 import { orderConfirmationEmail, OrderItemLine, OrderAddress } from "./templates/order-confirmation"
 import { orderStatusEmail, OrderStatusEmailOptions } from "./templates/order-status"
 import { passwordResetEmail } from "./templates/password-reset"
+import { verifyEmailEmail } from "./templates/verify-email"
 
 type Deps = { logger?: Logger }
 
@@ -173,6 +175,52 @@ class EmailModuleService {
       text,
       tag: "account-welcome",
     })
+  }
+
+  /** Account-activation email. No auth flow emits this yet — call it from
+   *  the email-verification flow once that lands. */
+  async sendEmailVerification(opts: {
+    email: string
+    verifyUrl: string
+    firstName?: string | null
+  }) {
+    const { subject, html, text } = verifyEmailEmail(opts)
+    return this.send({
+      to: opts.email,
+      subject,
+      html,
+      text,
+      tag: "verify-email",
+    })
+  }
+
+  async sendPasswordChanged(opts: { email: string; firstName?: string | null }) {
+    const { subject, html, text } = accountNoticeEmail({
+      type: "password_changed",
+      ...opts,
+    })
+    return this.send({ to: opts.email, subject, html, text, tag: "password-changed" })
+  }
+
+  /** Sent to the NEW address after an email change. */
+  async sendEmailChanged(opts: {
+    email: string
+    newEmail: string
+    firstName?: string | null
+  }) {
+    const { subject, html, text } = accountNoticeEmail({
+      type: "email_changed",
+      ...opts,
+    })
+    return this.send({ to: opts.email, subject, html, text, tag: "email-changed" })
+  }
+
+  async sendAccountDeleted(opts: { email: string; firstName?: string | null }) {
+    const { subject, html, text } = accountNoticeEmail({
+      type: "account_deleted",
+      ...opts,
+    })
+    return this.send({ to: opts.email, subject, html, text, tag: "account-deleted" })
   }
 
   async sendPasswordReset(opts: {
