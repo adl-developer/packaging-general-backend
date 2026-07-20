@@ -33,14 +33,14 @@ Repo `github.com/adl-developer/packaging-general-backend`, branch `main`, checke
 - **Pin Node 22** (`.nvmrc=22`, `engines.node:">=20 <23"`; ideally `NODE_VERSION=22` in dashboard) — Node 26 has no prebuilt native binaries → 39-min source compiles.
 - **Build:** `npm ci --include=dev --no-audit --no-fund && NODE_OPTIONS=--max-old-space-size=1536 npm run build && cd .medusa/server && npm install --omit=dev --no-audit --no-fund` — then append the paystack-rounding patch (above). `--include=dev` is required: Render sets `NODE_ENV=production`, which drops `ts-node` (a devDep) → `medusa build` can't load `medusa-config.ts`.
 - **Pre-Deploy:** `cd .medusa/server && npx medusa db:migrate`.
-- **Start:** `cd .medusa/server && NODE_OPTIONS=--max-old-space-size=380 npm run start` (380 cap belongs at runtime only).
+- **Start:** `cd .medusa/server && NODE_OPTIONS=--max-old-space-size=1536 npm run start` (heap raised for the Standard 2 GB plan, 2026-07-20; the old 380 was for the retired 512 MB Starter and now only causes GC thrash).
 - Keep `package-lock.json` in sync (`npm install --package-lock-only`) to preserve Render's build cache.
 - `postinstall` (`scripts/postinstall.mjs`) must stay **existence-guarded** — `medusa build` copies the postinstall hook into `.medusa/server/package.json` but NOT `scripts/`, so an unguarded hook → `MODULE_NOT_FOUND` during the runtime install.
 
-## ⚠ Memory / Redis on Render
+## Memory / Redis on Render — **Standard 2 GB since 2026-07-20**
 
-- **512 MB Starter does NOT fit Medusa v2 + admin** (boots, then RSS OOM-crashloops). Real fix: **Standard 2 GB** (heap ~1536), or `DISABLE_MEDUSA_ADMIN=true` + host admin elsewhere.
-- Redis cuts applied to fit small boxes: `locking` → `@medusajs/medusa/locking-postgres` (advisory locks, needs non-pooled `DATABASE_URL`); admin sessions in-memory (removed `redisUrl`); `caching-stacked` Redis-optional. Removing `REDIS_URL` = fully Redis-free.
+- Plan upgraded from the 512 MB Starter (which did NOT fit Medusa v2 + admin — RSS OOM-crashloops). At 2 GB: runtime heap 1536, admin stays on Render, and `medusa exec`/`medusa user` in the Render web shell fit again (seeding local-against-prod also still works).
+- **Config is Redis-FULL** (`locking-redis`, admin sessions in Redis, caching L2) — the old 512 MB-era "Redis cuts" (locking-postgres, in-memory sessions) were reverted; **don't re-apply them**: `locking-postgres` advisory locks hold session-level DB connections that block Neon scale-to-zero (see the `neon-cost-scale-to-zero` memory). `caching-stacked` remains Redis-optional by code (no `REDIS_URL` → L1-only) for local dev.
 - If using Upstash, `REDIS_URL` must be the **TCP `rediss://`** string (ioredis), NOT the REST URL/token — REST creds give `connect ENOENT`.
 - `databaseDriverOptions` (pool min/max) makes MikroORM **stop deriving SSL from the URL** → add `connection:{ ssl:{ rejectUnauthorized:false } }` gated by DB host (not local) or migrations fail "connection is insecure".
-- **`medusa exec`/`medusa user` in the Render web shell OOMs on 512 MB** (boots a 2nd Medusa process). Seed/admin-create **from local against the prod DB** instead (`$env:DATABASE_URL=<prod>; npx medusa exec ./src/scripts/seed.ts`).
+- pg pool is `{ min: 0, max: 10 }` — ⚠ **keep `min: 0`**: it lets connections drain so Neon can scale-to-zero (free-tier CU-hour budget), not a leftover memory cut.

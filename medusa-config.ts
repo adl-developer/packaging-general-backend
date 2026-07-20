@@ -19,6 +19,15 @@ const dbUrl = process.env.DATABASE_URL || ""
 const dbIsLocal = dbUrl.includes("localhost") || dbUrl.includes("127.0.0.1")
 
 module.exports = defineConfig({
+  // Experimental admin "view configurations" — allows customizing the Orders
+  // table columns so the custom_display_id ("PG-YYYY-XXX", stamped by
+  // src/subscribers/order-placed-custom-display-id.ts) can be shown instead of
+  // the serial #N. Requires a db:migrate after enabling. The column must then
+  // be added once by hand in the admin Orders list (adjust columns → Custom
+  // Display ID).
+  featureFlags: {
+    view_configurations: true,
+  },
   admin: {
     backendUrl: process.env.MEDUSA_BACKEND_URL || "http://localhost:9000",
   },
@@ -26,9 +35,11 @@ module.exports = defineConfig({
     databaseUrl: process.env.DATABASE_URL,
     // Admin sessions stored in Redis (parity with Ink2Screen). Requires REDIS_URL.
     redisUrl: process.env.REDIS_URL,
-    // Small pg pool — on a 512 MB instance every idle connection is RSS we
-    // can't spare; also keeps us well under Neon's free-tier connection cap.
-    // min:0 lets the pool drain to zero when idle (first query reconnects).
+    // pg pool sized for the Standard 2 GB Render instance (upgraded from the
+    // 512 MB Starter 2026-07-20). max:10 allows real-traffic concurrency while
+    // staying under Neon's connection cap. ⚠ KEEP min:0 — it lets the pool
+    // drain to zero when idle so Neon can scale-to-zero (free-tier CU-hour
+    // budget — see the neon-cost-scale-to-zero memory). Do NOT raise min.
     databaseDriverOptions: {
       // Once databaseDriverOptions is set, MikroORM no longer derives ssl from
       // the URL's sslmode, so set it explicitly for managed PG. Skipped for the
@@ -37,7 +48,7 @@ module.exports = defineConfig({
       ...(dbIsLocal
         ? {}
         : { connection: { ssl: { rejectUnauthorized: false } } }),
-      pool: { min: 0, max: 5 },
+      pool: { min: 0, max: 10 },
     },
     http: {
       // CORS lists are security boundaries — fail fast when unset instead of
@@ -100,8 +111,10 @@ module.exports = defineConfig({
             is_default: true,
             options: {
               redisUrl: process.env.REDIS_URL,
-              // Max entries in the in-process Map before oldest are evicted (FIFO)
-              maxInMemoryEntries: 500,
+              // Max entries in the in-process Map before oldest are evicted
+              // (FIFO). Raised from the 512 MB-era 500 after the 2026-07-20
+              // upgrade to Standard 2 GB; the module's own default is 5000.
+              maxInMemoryEntries: 2000,
               // Default TTL (seconds) when callers don't specify one
               ttl: 30,
             },
