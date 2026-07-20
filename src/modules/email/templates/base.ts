@@ -17,7 +17,6 @@ export type BrandedEmailOptions = {
   title: string
   /** Full white-panel content, composed from the block helpers below. */
   bodyHtml: string
-  unsubscribeUrl?: string
 }
 
 const COLORS = {
@@ -480,13 +479,9 @@ export function progressTracker(activeStep: number): string {
 export function renderBrandedEmail(opts: BrandedEmailOptions): string {
   const site = siteUrl()
   const logoUrl = process.env.EMAIL_LOGO_URL || `${site}/logo.png`
-  const communityUrl = process.env.EMAIL_COMMUNITY_URL || `${site}/community`
+  const supportEmail = process.env.EMAIL_SUPPORT_ADDRESS || "support@packaginggeneral.com"
   const preheader = opts.preheader || ""
   const year = new Date().getFullYear()
-
-  const unsubscribeLink = opts.unsubscribeUrl
-    ? `<span style="color:rgba(122,117,117,0.4);">&nbsp;·&nbsp;</span><a href="${escapeAttr(opts.unsubscribeUrl)}" style="color:${COLORS.muted};text-decoration:none;">Unsubscribe</a>`
-    : ""
 
   return `<!doctype html>
 <html lang="en">
@@ -553,7 +548,7 @@ export function renderBrandedEmail(opts: BrandedEmailOptions): string {
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:24px auto 0 auto;">
                 <tr>
                   <td style="border:1px solid ${COLORS.lavender};border-radius:99px;">
-                    <a href="${escapeAttr(communityUrl)}" style="display:inline-block;padding:10px 28px;font-family:${FONT};font-size:13px;line-height:20px;color:${COLORS.lavender};text-decoration:none;">💬 Join Our Community</a>
+                    <a href="mailto:${escapeAttr(supportEmail)}" style="display:inline-block;padding:10px 28px;font-family:${FONT};font-size:13px;line-height:20px;color:${COLORS.lavender};text-decoration:none;">💬 Contact Support</a>
                   </td>
                 </tr>
               </table>
@@ -562,7 +557,7 @@ export function renderBrandedEmail(opts: BrandedEmailOptions): string {
               <p style="margin:4px 0 0 0;font-family:${FONT};font-size:12px;line-height:20px;color:${COLORS.muted};">Mon – Fri: 8:00 AM – 6:00 PM (GMT) · Sat: 9:00 AM – 2:00 PM (GMT)</p>
               <div style="margin-top:24px;height:1px;line-height:1px;font-size:0;background:rgba(196,188,176,0.2);">&nbsp;</div>
               <p style="margin:20px 0 0 0;font-family:${FONT};font-size:11px;line-height:16px;color:${COLORS.muted};">
-                <a href="${escapeAttr(site)}/terms" style="color:${COLORS.muted};text-decoration:none;">Terms &amp; Conditions</a><span style="color:rgba(122,117,117,0.4);">&nbsp;·&nbsp;</span><a href="${escapeAttr(site)}/privacy" style="color:${COLORS.muted};text-decoration:none;">Privacy Policy</a>${unsubscribeLink}
+                <a href="${escapeAttr(site)}/terms" style="color:${COLORS.muted};text-decoration:none;">Terms &amp; Conditions</a><span style="color:rgba(122,117,117,0.4);">&nbsp;·&nbsp;</span><a href="${escapeAttr(site)}/privacy" style="color:${COLORS.muted};text-decoration:none;">Privacy Policy</a>
               </p>
               <p style="margin:20px 0 0 0;font-family:${FONT};font-size:11px;line-height:16px;color:${COLORS.muted};">© ${year} Packaging General. Built for Africa.</p>
             </td>
@@ -584,7 +579,6 @@ export function renderPlainText(parts: {
   ctaUrl?: string
   secondaryCtaLabel?: string
   secondaryCtaUrl?: string
-  unsubscribeUrl?: string
 }): string {
   const lines = [
     parts.title.toUpperCase(),
@@ -605,9 +599,6 @@ export function renderPlainText(parts: {
     "West Africa's Digital-First Packaging Platform for SMEs & Growing Brands",
     siteUrl(),
   )
-  if (parts.unsubscribeUrl) {
-    lines.push("", `Unsubscribe: ${parts.unsubscribeUrl}`)
-  }
   return lines.join("\n")
 }
 
