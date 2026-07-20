@@ -243,6 +243,9 @@ class EmailModuleService {
     customer_name: string
     /** Formatted customer-facing number, e.g. "PG-2026-019". */
     order_number: string
+    order_date?: string | Date | null
+    /** Shipping method name, e.g. "Standard · 5–7 days". */
+    delivery_method?: string | null
     items: OrderItemLine[]
     subtotal: number
     shipping_total?: number

@@ -7,6 +7,7 @@ import {
   type MedusaResponse,
 } from "@medusajs/framework/http";
 import * as Sentry from "@sentry/node";
+import { accountMiddlewares } from "./store/account/middlewares";
 import { orderLookupMiddlewares } from "./store/order-lookup/middlewares";
 import { createRateLimiter } from "./utils/rate-limit";
 import { rejectRevokedTokens } from "./utils/token-denylist";
@@ -73,6 +74,7 @@ export default defineMiddlewares({
       middlewares: [authenticate("customer", ["bearer"])],
     },
     ...orderLookupMiddlewares,
+    ...accountMiddlewares,
     {
       matcher: "/auth/customer/emailpass",
       method: "POST",

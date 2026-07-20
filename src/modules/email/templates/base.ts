@@ -54,6 +54,16 @@ export function supportEmail(): string {
   )
 }
 
+/** "GH₵ 1,050.00" — Intl currency with a space after the symbol (per Figma). */
+export function formatMoney(n: number, currencyCode?: string | null): string {
+  return new Intl.NumberFormat("en-GH", {
+    style: "currency",
+    currency: (currencyCode || "ghs").toUpperCase(),
+  })
+    .format(n)
+    .replace(/^([^\d\s-]+)/, "$1 ")
+}
+
 /* ─────────────────────────── block helpers ─────────────────────────── */
 
 /** Small uppercase eyebrow line, e.g. "HELLO, AMARA" / "WELCOME ABOARD". */
@@ -151,6 +161,201 @@ export function detailsCard(title: string, rows: DetailRow[]): string {
 export function badgeValue(label: string, tone: BadgeTone = "lavender"): string {
   const bg = tone === "rust" ? COLORS.rust : COLORS.lavender
   return `<span style="display:inline-block;background:${bg};border-radius:999px;padding:3px 12px;font-family:${FONT};font-size:11px;line-height:16px;font-weight:bold;color:${COLORS.onDark};">${escapeHtml(label)}</span>`
+}
+
+/**
+ * Bordered card with N equal columns separated by vertical rules —
+ * "ORDER NUMBER · ORDER DATE · DELIVERY" strip on the confirmation email.
+ */
+export function infoColumnsCard(cols: { label: string; value: string }[]): string {
+  const cells = cols
+    .map(
+      (c, i) => `
+      <td width="${Math.round(100 / cols.length)}%" style="padding:14px 16px;${i > 0 ? `border-left:1px solid ${COLORS.divider};` : ""}vertical-align:top;">
+        <p style="margin:0;font-family:${FONT};font-size:10px;line-height:15px;font-weight:bold;letter-spacing:1px;text-transform:uppercase;color:${COLORS.muted};">${escapeHtml(c.label)}</p>
+        <p style="margin:6px 0 0 0;font-family:${FONT};font-size:13px;line-height:19px;font-weight:bold;color:${COLORS.dark};">${escapeHtml(c.value)}</p>
+      </td>`
+    )
+    .join("")
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-top:24px;">
+      <tr>
+        <td bgcolor="${COLORS.box}" style="border:1px solid ${COLORS.line};border-radius:10px;padding:0;">
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr>${cells}</tr></table>
+        </td>
+      </tr>
+    </table>`
+}
+
+/** Light card with a leading icon — "📍 SHIPPING TO / Amara Mensah · …". */
+export function iconInfoCard(icon: string, label: string, text: string): string {
+  return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-top:16px;">
+      <tr>
+        <td bgcolor="${COLORS.box}" style="border:1px solid ${COLORS.line};border-radius:10px;padding:16px 20px;">
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+            <tr>
+              <td width="24" style="font-family:${FONT};font-size:14px;line-height:20px;vertical-align:top;">${icon}</td>
+              <td style="vertical-align:top;">
+                <p style="margin:0;font-family:${FONT};font-size:10px;line-height:15px;font-weight:bold;letter-spacing:1px;text-transform:uppercase;color:${COLORS.muted};">${escapeHtml(label)}</p>
+                <p style="margin:5px 0 0 0;font-family:${FONT};font-size:13px;line-height:20px;color:${COLORS.dark};">${escapeHtml(text)}</p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>`
+}
+
+export type ItemsTableRow = {
+  title: string
+  /** Muted spec subline under the title, e.g. variant / customization. */
+  subtitle?: string | null
+  quantity: number
+  /** When any row has a unit price (and `fmt` is given), UNIT + AMOUNT columns render. */
+  unit_price?: number | null
+  thumbnail?: string | null
+}
+
+export type TotalsLine = { label: string; value: string }
+
+/**
+ * Itemized product table — order confirmation / any email with multiple
+ * products. Bordered card: uppercase header strip (ITEM · QTY · UNIT ·
+ * AMOUNT), one row per product with a 40px thumbnail + bold title + muted
+ * spec subline, then optional totals lines and a bold "TOTAL PAID" row.
+ *
+ * With price columns, TWO complete tables are emitted and swapped by the
+ * ≤600px media query (`hide-sm` / `show-sm`): a 5-column desktop table and
+ * a 3-column mobile table where QTY × UNIT become a subline in the item
+ * cell. Hiding individual columns instead breaks the grid — `display:none`
+ * cells shift later cells left while colspan rows keep the phantom columns
+ * alive, and zero-width columns still soak up slack at wider widths.
+ * Clients without media-query support (Outlook) see the desktop table.
+ */
+export function itemsTable(opts: {
+  rows: ItemsTableRow[]
+  /** Currency formatter; required for the price columns / totals. */
+  fmt?: (n: number) => string
+  totals?: { lines: TotalsLine[]; total: TotalsLine } | null
+}): string {
+  const fmt = opts.fmt
+  const showPrices = !!fmt && opts.rows.some((r) => r.unit_price != null)
+
+  const th = (
+    text: string,
+    opts2: { first?: boolean; last?: boolean; right?: boolean; span?: number } = {}
+  ) =>
+    `<td${opts2.span ? ` colspan="${opts2.span}"` : ""} align="${opts2.right ? "right" : "left"}" bgcolor="${COLORS.box}" style="padding:10px ${opts2.last ? 16 : 8}px 10px ${opts2.first ? 16 : 8}px;font-family:${FONT};font-size:10px;line-height:15px;font-weight:bold;letter-spacing:1px;text-transform:uppercase;color:${COLORS.muted};${opts2.right ? "text-align:right;" : ""}${opts2.first ? "border-radius:9px 0 0 0;" : ""}${opts2.last ? "border-radius:0 9px 0 0;" : ""}">${escapeHtml(text)}</td>`
+
+  const thumbCell = (r: ItemsTableRow) => {
+    const thumb = r.thumbnail
+      ? `<img src="${escapeAttr(r.thumbnail)}" alt="" width="40" height="40" style="display:block;width:40px;height:40px;border-radius:8px;border:0;outline:none;object-fit:cover;">`
+      : `<div style="width:40px;height:40px;border-radius:8px;background:${COLORS.iconCircle};font-size:18px;line-height:40px;text-align:center;">📦</div>`
+    return `<td width="40" style="padding:14px 0 14px 16px;vertical-align:middle;">${thumb}</td>`
+  }
+
+  const qtyLabel = (r: ItemsTableRow) =>
+    r.quantity > 0 ? new Intl.NumberFormat("en-GH").format(r.quantity) : "—"
+
+  const itemCell = (r: ItemsTableRow, withQtyLine: boolean) => {
+    const subtitle = r.subtitle
+      ? `<p style="margin:2px 0 0 0;font-family:${FONT};font-size:12px;line-height:17px;color:${COLORS.muted};">${escapeHtml(r.subtitle)}</p>`
+      : ""
+    // Mobile "500 × GH₵ 2.10" line standing in for the QTY / UNIT columns.
+    const qtyLine =
+      withQtyLine && fmt
+        ? `<p style="margin:3px 0 0 0;font-family:${FONT};font-size:12px;line-height:17px;color:${COLORS.dark};white-space:nowrap;">${qtyLabel(r)}${r.unit_price != null ? ` × ${escapeHtml(fmt(r.unit_price))}` : ""}</p>`
+        : ""
+    return `<td style="padding:14px 8px 14px 12px;vertical-align:middle;">
+          <p style="margin:0;font-family:${FONT};font-size:13px;line-height:19px;font-weight:bold;color:${COLORS.dark};">${escapeHtml(r.title)}</p>
+          ${subtitle}
+          ${qtyLine}
+        </td>`
+  }
+
+  // One full table per mode so every variant keeps a clean column grid.
+  const buildTable = (mode: "desktop" | "mobile" | "plain") => {
+    const cols = mode === "desktop" ? 5 : 3
+
+    let header: string
+    if (mode === "desktop") {
+      header = `<tr>${th("Item", { first: true, span: 2 })}${th("Qty", { right: true })}${th("Unit", { right: true })}${th("Amount", { right: true, last: true })}</tr>`
+    } else if (mode === "mobile") {
+      header = `<tr>${th("Item", { first: true, span: 2 })}${th("Amount", { right: true, last: true })}</tr>`
+    } else {
+      header = `<tr>${th("Item", { first: true, span: 2 })}${th("Qty", { right: true, last: true })}</tr>`
+    }
+
+    const sep = `<tr><td colspan="${cols}" style="height:1px;line-height:1px;font-size:0;background:${COLORS.divider};">&nbsp;</td></tr>`
+
+    const rowsHtml = opts.rows
+      .map((r, i) => {
+        let endCells: string
+        if (mode === "desktop" && fmt) {
+          endCells = `<td align="right" style="padding:14px 0 14px 8px;font-family:${FONT};font-size:13px;line-height:19px;color:${COLORS.dark};text-align:right;vertical-align:middle;">${qtyLabel(r)}</td>
+          <td align="right" style="padding:14px 0 14px 8px;font-family:${FONT};font-size:13px;line-height:19px;color:${COLORS.muted};text-align:right;vertical-align:middle;white-space:nowrap;">${r.unit_price != null ? escapeHtml(fmt(r.unit_price)) : "—"}</td>
+          <td align="right" style="padding:14px 16px 14px 8px;font-family:${FONT};font-size:13px;line-height:19px;font-weight:bold;color:${COLORS.dark};text-align:right;vertical-align:middle;white-space:nowrap;">${r.unit_price != null ? escapeHtml(fmt(r.unit_price * r.quantity)) : "—"}</td>`
+        } else if (mode === "mobile" && fmt) {
+          endCells = `<td align="right" style="padding:14px 16px 14px 8px;font-family:${FONT};font-size:13px;line-height:19px;font-weight:bold;color:${COLORS.dark};text-align:right;vertical-align:middle;white-space:nowrap;">${r.unit_price != null ? escapeHtml(fmt(r.unit_price * r.quantity)) : "—"}</td>`
+        } else {
+          endCells = `<td align="right" style="padding:14px 16px 14px 8px;font-family:${FONT};font-size:13px;line-height:19px;color:${COLORS.dark};text-align:right;vertical-align:middle;">${qtyLabel(r)}</td>`
+        }
+        return `
+      ${i > 0 ? sep : ""}
+      <tr>
+        ${thumbCell(r)}
+        ${itemCell(r, mode === "mobile")}
+        ${endCells}
+      </tr>`
+      })
+      .join("")
+
+    let totalsHtml = ""
+    if (opts.totals) {
+      const lines = opts.totals.lines
+        .map(
+          (l, i) => `
+      <tr>
+        <td colspan="${cols - 1}" style="padding:${i === 0 ? 16 : 6}px 8px 0 16px;font-family:${FONT};font-size:13px;line-height:19px;color:${COLORS.muted};">${escapeHtml(l.label)}</td>
+        <td align="right" style="padding:${i === 0 ? 16 : 6}px 16px 0 8px;font-family:${FONT};font-size:13px;line-height:19px;color:${COLORS.dark};text-align:right;white-space:nowrap;">${escapeHtml(l.value)}</td>
+      </tr>`
+        )
+        .join("")
+      totalsHtml = `
+      <tr><td colspan="${cols}" style="padding-top:14px;"><div style="height:1px;line-height:1px;font-size:0;background:${COLORS.divider};">&nbsp;</div></td></tr>
+      ${lines}
+      <tr><td colspan="${cols}" style="padding-top:14px;"><div style="height:1px;line-height:1px;font-size:0;background:${COLORS.line};">&nbsp;</div></td></tr>
+      <tr>
+        <td colspan="${cols - 1}" style="padding:14px 8px 18px 16px;font-family:${FONT};font-size:12px;line-height:18px;font-weight:bold;letter-spacing:1.2px;text-transform:uppercase;color:${COLORS.muted};vertical-align:middle;">${escapeHtml(opts.totals.total.label)}</td>
+        <td align="right" style="padding:14px 16px 18px 8px;font-family:${FONT};font-size:18px;line-height:26px;font-weight:bold;color:${COLORS.dark};text-align:right;vertical-align:middle;white-space:nowrap;">${escapeHtml(opts.totals.total.value)}</td>
+      </tr>`
+    } else {
+      // No totals — give the last product row breathing room to the card edge.
+      totalsHtml = `<tr><td colspan="${cols}" style="height:4px;line-height:4px;font-size:0;">&nbsp;</td></tr>`
+    }
+
+    return `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin-top:16px;">
+      <tr>
+        <td bgcolor="${COLORS.panel}" style="border:1px solid ${COLORS.line};border-radius:10px;padding:0;">
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+            ${header}
+            ${rowsHtml}
+            ${totalsHtml}
+          </table>
+        </td>
+      </tr>
+    </table>`
+  }
+
+  if (!showPrices) {
+    // 3-column ITEM/QTY table — flexes fine at every width, no swap needed.
+    return buildTable("plain")
+  }
+  return `
+    <div class="hide-sm">${buildTable("desktop")}</div>
+    <div class="show-sm" style="display:none;">${buildTable("mobile")}</div>`
 }
 
 /** "What happens next" checklist box (✓ bullet list). */
@@ -298,6 +503,8 @@ export function renderBrandedEmail(opts: BrandedEmailOptions): string {
       .px { padding-left: 20px !important; padding-right: 20px !important; }
       .py { padding-top: 28px !important; padding-bottom: 28px !important; }
       .stack { display: block !important; width: 100% !important; }
+      .hide-sm { display: none !important; }
+      .show-sm { display: block !important; }
     }
     body { margin:0; padding:0; background:${COLORS.bg}; }
   </style>

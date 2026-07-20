@@ -1,20 +1,21 @@
 import {
-  badgeValue,
   checklist,
   contactLine,
   ctaButtons,
-  detailsCard,
   divider,
-  escapeHtml,
   eyebrow,
+  formatMoney,
   heading,
+  iconInfoCard,
+  infoColumnsCard,
+  itemsTable,
   paragraph,
   progressTracker,
   renderBrandedEmail,
   renderPlainText,
   statusBadge,
   siteUrl,
-  DetailRow,
+  TotalsLine,
 } from "./base"
 
 export type OrderItemLine = {
@@ -38,13 +39,18 @@ export type OrderAddress = {
 
 /**
  * Sent immediately after a successful order.
- * Figma: Order Lifecycle → "Order Confirmed Email" (3385:2596).
+ * Figma: Order Lifecycle → "Order Confirmed Email" (3427:407) — receipt
+ * layout: ORDER NUMBER / ORDER DATE / DELIVERY strip, itemized product
+ * table with Ghana levy breakdown, SHIPPING TO strip, checklist.
  */
 export function orderConfirmationEmail(opts: {
   customer_email: string
   customer_name: string
   /** Formatted customer-facing number, e.g. "PG-2026-019". */
   order_number: string
+  order_date?: string | Date | null
+  /** Shipping method name, e.g. "Standard · 5–7 days". */
+  delivery_method?: string | null
   items: OrderItemLine[]
   subtotal: number
   shipping_total?: number
@@ -62,35 +68,78 @@ export function orderConfirmationEmail(opts: {
   )}&email=${encodeURIComponent(opts.customer_email)}`
   const subject = "Your order has been confirmed!"
 
-  const fmt = (n: number) =>
-    new Intl.NumberFormat("en-GH", {
-      style: "currency",
-      currency: (opts.currency_code || "ghs").toUpperCase(),
-    }).format(n)
+  const fmt = (n: number) => formatMoney(n, opts.currency_code)
 
-  const firstItem = opts.items[0]
-  const totalUnits = opts.items.reduce((sum, i) => sum + (i.quantity || 0), 0)
+  const orderDate = opts.order_date ? new Date(opts.order_date) : new Date()
+  const orderDateLabel = new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(orderDate)
 
-  const rows: DetailRow[] = [
-    { label: "Order Number", valueHtml: escapeHtml(opts.order_number) },
-  ]
-  if (opts.items.length === 1 && firstItem) {
-    // Single product — exact Figma shape: Product + Quantity rows.
-    rows.push({ label: "Product", valueHtml: escapeHtml(firstItem.title) })
-    rows.push({ label: "Quantity", valueHtml: `${totalUnits} units` })
-  } else {
-    // Multiple products — one row each, quantity as a muted subline.
-    opts.items.forEach((item, idx) => {
-      rows.push({
-        label: `Product ${idx + 1}`,
-        valueHtml:
-          escapeHtml(item.title) +
-          `<br><span style="font-size:12px;line-height:18px;color:#7a7575;">${item.quantity} units</span>`,
-      })
+  const infoCard = infoColumnsCard([
+    { label: "Order Number", value: opts.order_number },
+    { label: "Order Date", value: orderDateLabel },
+    { label: "Delivery", value: opts.delivery_method || "—" },
+  ])
+
+  // One tax line, exactly as the backend charges it — the flat
+  // "Ghana VAT + Levies" 20% rate (Act 1151), no decorative split.
+  const taxLines: TotalsLine[] = []
+  if (opts.tax_total != null && opts.tax_total > 0) {
+    taxLines.push({ label: "VAT & Levies", value: fmt(opts.tax_total) })
+  }
+
+  const totalsLines: TotalsLine[] = [{ label: "Subtotal", value: fmt(opts.subtotal) }]
+  if (opts.discount_total != null && opts.discount_total > 0) {
+    totalsLines.push({ label: "Discount", value: `−${fmt(opts.discount_total)}` })
+  }
+  totalsLines.push(...taxLines)
+  if (opts.shipping_total != null) {
+    totalsLines.push({
+      label: "Delivery",
+      value: opts.shipping_total > 0 ? fmt(opts.shipping_total) : "Free",
     })
   }
-  rows.push({ label: "Status", valueHtml: badgeValue("Confirmed") })
-  rows.push({ label: "Total Amount", valueHtml: escapeHtml(fmt(opts.total)), big: true })
+
+  // Receipt-style itemized table: one row per product (thumbnail + title +
+  // variant subline · QTY · UNIT · AMOUNT) followed by the totals breakdown.
+  const productsTable = itemsTable({
+    rows: opts.items.map((i) => ({
+      title: i.title,
+      subtitle: i.variant,
+      quantity: i.quantity,
+      unit_price: i.unit_price,
+      thumbnail: i.thumbnail,
+    })),
+    fmt,
+    totals: { lines: totalsLines, total: { label: "Total Paid", value: fmt(opts.total) } },
+  })
+
+  // "Amara Mensah · 14 Independence Ave, Accra, Ghana"
+  const addr = opts.shipping_address
+  let shippingCard = ""
+  if (addr) {
+    const name = [addr.first_name, addr.last_name].filter(Boolean).join(" ")
+    let country = ""
+    if (addr.country_code) {
+      try {
+        country =
+          new Intl.DisplayNames(["en"], { type: "region" }).of(
+            addr.country_code.toUpperCase()
+          ) || addr.country_code.toUpperCase()
+      } catch {
+        country = addr.country_code.toUpperCase()
+      }
+    }
+    const place = [addr.address_1, addr.address_2, addr.city, country]
+      .filter(Boolean)
+      .join(", ")
+    const line = [name, place].filter(Boolean).join(" · ")
+    if (line) {
+      shippingCard = iconInfoCard("📍", "Shipping To", line)
+    }
+  }
 
   const bodyHtml = `
     ${progressTracker(1)}
@@ -99,18 +148,16 @@ export function orderConfirmationEmail(opts: {
     ${statusBadge("Confirmed")}
     ${divider(20)}
     ${paragraph(
-      `Great news — we&#39;ve received your order and our team is preparing it for production. We&#39;ll review your specifications and notify you if we need any clarification. Estimated production begins within <strong>24 hours</strong>.`
+      `Great news — we&#39;ve received your order and our team is already getting things ready. Production begins within <strong>24 hours</strong>. We&#39;ll keep you updated at every step.`
     )}
-    ${detailsCard("Order Details", rows)}
+    ${infoCard}
+    ${productsTable}
+    ${shippingCard}
     ${checklist("What happens next", [
       "Our team reviews your specifications",
       "Production begins within 24 hours",
       "We'll notify you when your order is ready",
     ])}
-    ${paragraph(
-      "Our team will review your specifications within 24 hours and reach out if we need anything.",
-      { marginTop: 32 }
-    )}
     ${ctaButtons(
       { label: "Track My Order", url: trackUrl },
       { label: "View Invoice", url: trackUrl }
@@ -119,17 +166,25 @@ export function orderConfirmationEmail(opts: {
 
   const bodyText =
     (opts.customer_name ? `Hello, ${opts.customer_name}.\n\n` : "") +
-    "Great news — we've received your order and our team is preparing it for " +
-    "production. We'll review your specifications and notify you if we need " +
-    "any clarification. Estimated production begins within 24 hours.\n\n" +
+    "Great news — we've received your order and our team is already getting " +
+    "things ready. Production begins within 24 hours. We'll keep you updated " +
+    "at every step.\n\n" +
     `Order Number: ${opts.order_number}\n` +
+    `Order Date: ${orderDateLabel}\n` +
+    (opts.delivery_method ? `Delivery: ${opts.delivery_method}\n` : "") +
     opts.items
       .map(
         (i) =>
           `  • ${i.title}${i.variant ? ` (${i.variant})` : ""} — Qty ${i.quantity} — ${fmt(i.unit_price * i.quantity)}`
       )
       .join("\n") +
-    `\nTotal: ${fmt(opts.total)}`
+    `\nSubtotal: ${fmt(opts.subtotal)}` +
+    (opts.discount_total ? `\nDiscount: −${fmt(opts.discount_total)}` : "") +
+    taxLines.map((l) => `\n${l.label}: ${l.value}`).join("") +
+    (opts.shipping_total != null
+      ? `\nDelivery: ${opts.shipping_total > 0 ? fmt(opts.shipping_total) : "Free"}`
+      : "") +
+    `\nTotal Paid: ${fmt(opts.total)}`
 
   return {
     subject,

@@ -92,6 +92,8 @@ export default async function orderStatusEmailHandler({
       // ⚠ quantity lives on items.detail, NOT items.quantity (returns undefined)
       "items.title",
       "items.product_handle",
+      "items.variant_title",
+      "items.thumbnail",
       "items.detail.quantity",
     ],
   })
@@ -136,6 +138,8 @@ export default async function orderStatusEmailHandler({
       .map((i: any) => ({
         name: String(i.title),
         quantity: Number(i.detail?.quantity) || null,
+        variant: i.variant_title || null,
+        thumbnail: i.thumbnail || null,
       })),
     quantity_label: totalUnits > 0 ? `${totalUnits} units` : null,
     total: order.total != null ? Number(order.total) : null,

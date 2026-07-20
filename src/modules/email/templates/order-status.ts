@@ -8,7 +8,9 @@ import {
   divider,
   escapeHtml,
   eyebrow,
+  formatMoney,
   heading,
+  itemsTable,
   paragraph,
   progressTracker,
   renderBrandedEmail,
@@ -48,8 +50,13 @@ export type OrderStatusEmailOptions = {
   customer_name?: string | null
   /** Absolute tracking URL; falls back to the generic track page. */
   track_url?: string | null
-  /** All order products — multi-product orders get one card row each. */
-  products?: { name: string; quantity?: number | null }[]
+  /** All order products — multi-product orders get an itemized table. */
+  products?: {
+    name: string
+    quantity?: number | null
+    variant?: string | null
+    thumbnail?: string | null
+  }[]
   /** Fallback when `products` isn't provided: first product title. */
   product_name?: string | null
   /** e.g. "500 units" (single-product Quantity row). */
@@ -309,11 +316,7 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
     support: `mailto:${supportEmail()}`,
   }
 
-  const fmt = (n: number) =>
-    new Intl.NumberFormat("en-GH", {
-      style: "currency",
-      currency: (opts.currency_code || "ghs").toUpperCase(),
-    }).format(n)
+  const fmt = (n: number) => formatMoney(n, opts.currency_code)
 
   const rows: DetailRow[] = [
     { label: "Order Number", valueHtml: escapeHtml(opts.order_number) },
@@ -324,25 +327,15 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
       : opts.product_name
         ? [{ name: opts.product_name, quantity: null }]
         : []
+  const multiProduct = products.length > 1
   if (products.length === 1) {
     // Single product — exact Figma shape: Product + Quantity rows.
     rows.push({ label: "Product", valueHtml: escapeHtml(products[0].name) })
     if (opts.quantity_label) {
       rows.push({ label: "Quantity", valueHtml: escapeHtml(opts.quantity_label) })
     }
-  } else {
-    // Multiple products — one row each, quantity as a muted subline.
-    products.forEach((p, idx) => {
-      rows.push({
-        label: `Product ${idx + 1}`,
-        valueHtml:
-          escapeHtml(p.name) +
-          (p.quantity != null
-            ? `<br><span style="font-size:12px;line-height:18px;color:#7a7575;">${p.quantity} units</span>`
-            : ""),
-      })
-    })
   }
+  // Multiple products — itemized table (thumbnail + title + qty) below the card.
   rows.push({
     label: "Status",
     valueHtml: badgeValue(cfg.statusValue.label, cfg.statusValue.tone),
@@ -377,6 +370,18 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
     ${divider(20)}
     ${paragraph(cfg.bodyHtml(opts))}
     ${detailsCard(cfg.cardTitle, rows)}
+    ${
+      multiProduct
+        ? itemsTable({
+            rows: products.map((p) => ({
+              title: p.name,
+              subtitle: p.variant,
+              quantity: Number(p.quantity) || 0,
+              thumbnail: p.thumbnail,
+            })),
+          })
+        : ""
+    }
     ${refundNote}
     ${checklist(cfg.checklist.title, cfg.checklist.items)}
     ${ctaButtons(cfg.primary(urls), cfg.secondary(urls))}
