@@ -3,6 +3,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { SMS_MODULE } from "../modules/sms"
 import SmsModuleService from "../modules/sms/service"
 import { formatOrderNumber } from "../utils/order-number"
+import { buildTrackUrl } from "../utils/order-tracking-token"
 
 export default async function orderPlacedSmsHandler({
   event: { data },
@@ -52,7 +53,6 @@ export default async function orderPlacedSmsHandler({
   }
 
   const number = formatOrderNumber(order.display_id, order.created_at, order.id)
-  const frontend = process.env.FRONTEND_URL || "http://localhost:3000"
   const name =
     order.shipping_address?.first_name || order.customer?.first_name || null
 
@@ -61,7 +61,8 @@ export default async function orderPlacedSmsHandler({
     name,
     total: Number(order.total || 0),
     currencyCode: order.currency_code || "ghs",
-    trackUrl: `${frontend}/track-order?order=${encodeURIComponent(number)}`,
+    // Opaque token link — no order number/email in the URL.
+    trackUrl: buildTrackUrl(order.id),
   })
 }
 

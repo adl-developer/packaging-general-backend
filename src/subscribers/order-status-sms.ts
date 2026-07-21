@@ -4,6 +4,7 @@ import { SMS_MODULE } from "../modules/sms"
 import SmsModuleService from "../modules/sms/service"
 import type { OrderSmsStatus } from "../modules/sms/templates/order-sms"
 import { formatOrderNumber } from "../utils/order-number"
+import { buildTrackUrl } from "../utils/order-tracking-token"
 
 /**
  * Customer-facing order-status SMS. One handler bound to the status-change
@@ -117,12 +118,12 @@ export default async function orderStatusSmsHandler({
   }
 
   const number = formatOrderNumber(order.display_id, order.created_at, order.id)
-  const frontend = process.env.FRONTEND_URL || "http://localhost:3000"
 
   await smsSvc.sendOrderStatusUpdate(phone, mapped.status, {
     orderNumber: number,
     name: order.shipping_address?.first_name || order.customer?.first_name || null,
-    trackUrl: `${frontend}/track-order?order=${encodeURIComponent(number)}`,
+    // Opaque token link — no order number/email in the URL.
+    trackUrl: buildTrackUrl(order.id),
   })
 }
 

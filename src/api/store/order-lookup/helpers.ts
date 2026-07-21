@@ -76,6 +76,29 @@ export type LookupOrderRow = {
 };
 
 /**
+ * Find an order via a verified opaque tracking token (the token's HMAC was
+ * already checked — the id it carries IS the proof). Throws the same generic
+ * NOT_FOUND as the number+email path so the two shapes are indistinguishable.
+ */
+export async function findOrderByIdForLookup(
+  scope: MedusaRequest["scope"],
+  orderId: string,
+  fields: string[]
+): Promise<LookupOrderRow> {
+  const query = scope.resolve("query");
+  const { data } = await query.graph({
+    entity: "order",
+    filters: { id: orderId },
+    fields,
+  });
+  const order = data?.[0] as unknown as LookupOrderRow | undefined;
+  if (!order || !order.email) {
+    throw new MedusaError(MedusaError.Types.NOT_FOUND, NOT_FOUND_MESSAGE);
+  }
+  return order;
+}
+
+/**
  * Find an order by its "PG-…" number, verifying the email matches. Throws the
  * generic NOT_FOUND MedusaError on any miss (bad number, unknown order, wrong
  * email).

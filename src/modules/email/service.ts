@@ -254,6 +254,8 @@ class EmailModuleService {
     total: number
     currency_code: string
     shipping_address?: OrderAddress | null
+    /** Opaque tracking link — no email/order number in the URL. */
+    track_url?: string | null
   }) {
     const { subject, html, text } = orderConfirmationEmail(opts)
     return this.send({

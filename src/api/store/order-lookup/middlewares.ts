@@ -8,13 +8,17 @@ import { z } from "zod";
 import { createRateLimiter } from "../../utils/rate-limit";
 
 /**
- * Guest order tracking lookup. Requires BOTH the order number and the email it
- * was placed with — the email acts as a shared secret so order numbers can't be
- * enumerated. A mismatch returns the same 404 as a missing order.
+ * Guest order tracking lookup. Two credential shapes:
+ *   • t — the opaque HMAC tracking token from emailed/SMS links (no PII in
+ *     the URL; see utils/order-tracking-token.ts), or
+ *   • order_number + email — the manual form; the email acts as a shared
+ *     secret so order numbers can't be enumerated.
+ * A miss on either shape returns the same generic 404.
  */
 export const OrderLookupSchema = z.object({
-  order_number: z.string().min(1),
-  email: z.string().email(),
+  t: z.string().min(1).optional(),
+  order_number: z.string().min(1).optional(),
+  email: z.string().email().optional(),
 });
 
 export type OrderLookupSchema = z.infer<typeof OrderLookupSchema>;
@@ -61,7 +65,7 @@ const lookupRateLimit = createRateLimiter({
   max: 20,
   maxPerTrusted: 200,
   key: (req) => {
-    const fromQuery = req.query?.order_number;
+    const fromQuery = req.query?.order_number ?? req.query?.t;
     const fromBody = (req.body as { order_number?: unknown } | undefined)
       ?.order_number;
     const value = fromQuery ?? fromBody;

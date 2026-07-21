@@ -3,6 +3,7 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { EMAIL_MODULE } from "../modules/email"
 import EmailModuleService from "../modules/email/service"
 import { formatOrderNumber } from "../utils/order-number"
+import { buildTrackUrl } from "../utils/order-tracking-token"
 import {
   ORDER_ITEM_DETAIL_FIELDS,
   orderItemQuantity,
@@ -90,6 +91,7 @@ export default async function orderPlacedEmailHandler({
     total: Number(order.total || 0),
     currency_code: order.currency_code || "ghs",
     shipping_address: order.shipping_address || null,
+    track_url: buildTrackUrl(order.id),
   })
 }
 

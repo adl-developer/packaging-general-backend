@@ -1,6 +1,13 @@
 import { MedusaRequest, MedusaResponse } from "@medusajs/framework/http";
+import { MedusaError } from "@medusajs/framework/utils";
 import { OrderLookupSchema } from "./middlewares";
-import { findOrderForLookup, LookupOrderRow } from "./helpers";
+import {
+  findOrderByIdForLookup,
+  findOrderForLookup,
+  LookupOrderRow,
+  NOT_FOUND_MESSAGE,
+} from "./helpers";
+import { verifyOrderTrackingToken } from "../../../utils/order-tracking-token";
 import { formatOrderNumber } from "../../../utils/order-number";
 import {
   ORDER_ITEM_DETAIL_FIELDS,
@@ -9,13 +16,14 @@ import {
 } from "../../../utils/order-items";
 
 /**
+ * GET /store/order-lookup?t=<token>
  * GET /store/order-lookup?order_number=PG-123&email=foo@bar.com
  *
- * Public guest order tracking. Looks an order up by its display id (the digits
- * in the "PG-…" number) and only returns it if the supplied email matches the
- * order's email. Any miss — bad number, unknown order, or wrong email — returns
- * the SAME 404 so order numbers can't be enumerated. Rate-limited per IP (see
- * middlewares.ts).
+ * Public guest order tracking. Either an opaque HMAC tracking token (emailed/
+ * SMS links — no PII in the URL) or the manual order-number + matching-email
+ * pair. Any miss — bad token, bad number, unknown order, or wrong email —
+ * returns the SAME 404 so orders can't be enumerated. Rate-limited per IP
+ * (see middlewares.ts).
  */
 
 /** 0=Received, 1=In Production, 2=Ready for Delivery, 3=Delivered. */
@@ -31,9 +39,9 @@ export async function GET(
   req: MedusaRequest<OrderLookupSchema>,
   res: MedusaResponse
 ) {
-  const { order_number, email } = req.validatedQuery as OrderLookupSchema;
+  const { t, order_number, email } = req.validatedQuery as OrderLookupSchema;
 
-  const order = await findOrderForLookup(req.scope, order_number, email, [
+  const fields = [
     "display_id",
     "email",
     "created_at",
@@ -68,7 +76,22 @@ export async function GET(
     "fulfillments.delivered_at",
     "fulfillments.canceled_at",
     "fulfillments.data",
-  ]);
+  ];
+
+  let order: LookupOrderRow;
+  if (t) {
+    // Token path — the HMAC check is the credential; a forged/garbled token
+    // gets the same 404 as a wrong email so the shapes are indistinguishable.
+    const orderId = verifyOrderTrackingToken(t);
+    if (!orderId) {
+      throw new MedusaError(MedusaError.Types.NOT_FOUND, NOT_FOUND_MESSAGE);
+    }
+    order = await findOrderByIdForLookup(req.scope, orderId, fields);
+  } else if (order_number && email) {
+    order = await findOrderForLookup(req.scope, order_number, email, fields);
+  } else {
+    throw new MedusaError(MedusaError.Types.NOT_FOUND, NOT_FOUND_MESSAGE);
+  }
 
   const addr = order.shipping_address;
   const fullName =

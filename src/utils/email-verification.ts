@@ -1,10 +1,16 @@
 import { createHash, randomBytes } from "crypto"
 import type { MedusaContainer } from "@medusajs/framework/types"
 import type {
+  ConfigModule,
+  IAuthModuleService,
   ICustomerModuleService,
   IOrderModuleService,
 } from "@medusajs/framework/types"
-import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
+import {
+  ContainerRegistrationKeys,
+  generateJwtToken,
+  Modules,
+} from "@medusajs/framework/utils"
 import { EMAIL_MODULE } from "../modules/email"
 import type EmailModuleService from "../modules/email/service"
 
@@ -147,6 +153,71 @@ export async function markEmailVerified(
   await customerModule.updateCustomers(customer.id, { metadata })
 
   return { linkedOrders: await linkGuestOrders(container, customer) }
+}
+
+/**
+ * Mint a real customer login JWT for the just-verified account — the same
+ * token shape and signer `POST /auth/customer/emailpass` produces, so the
+ * storefront can drop it straight into its auth cookie (auto-login after
+ * clicking the verification link).
+ *
+ * Safe to expose ONLY on the fresh-verification path: the emailed token is
+ * single-use (deleted by markEmailVerified), so a re-clicked link verifies
+ * idempotently but never yields another session. Best-effort — any miss
+ * returns null and the customer simply signs in manually.
+ */
+export async function mintCustomerLoginToken(
+  container: MedusaContainer,
+  customer: VerifiableCustomer
+): Promise<string | null> {
+  try {
+    const authModule = container.resolve<IAuthModuleService>(Modules.AUTH)
+    const [providerIdentity] = await authModule.listProviderIdentities(
+      {
+        entity_id: customer.email.trim().toLowerCase(),
+        provider: "emailpass",
+      },
+      { relations: ["auth_identity"] }
+    )
+    const authIdentity = providerIdentity?.auth_identity
+    const appMetadata = (authIdentity?.app_metadata ?? {}) as Record<
+      string,
+      unknown
+    >
+    // The identity must already belong to THIS customer — never mint a token
+    // for a half-linked or foreign identity.
+    if (!authIdentity?.id || appMetadata.customer_id !== customer.id) {
+      return null
+    }
+
+    const { projectConfig } = container.resolve<ConfigModule>(
+      ContainerRegistrationKeys.CONFIG_MODULE
+    )
+    const { http } = projectConfig
+    return generateJwtToken(
+      {
+        actor_id: customer.id,
+        actor_type: "customer",
+        auth_identity_id: authIdentity.id,
+        auth_provider: "emailpass",
+        app_metadata: { ...appMetadata, customer_id: customer.id },
+        user_metadata: providerIdentity?.user_metadata ?? {},
+      },
+      {
+        secret: http.jwtSecret,
+        expiresIn: http.jwtExpiresIn,
+        jwtOptions: http.jwtOptions,
+      }
+    )
+  } catch (err) {
+    const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
+    logger.warn?.(
+      `[email-verification] auto-login token mint failed for ${customer.id}: ${
+        (err as Error)?.message ?? err
+      }`
+    )
+    return null
+  }
 }
 
 /** Best-effort guest-order adoption — a failure never fails verification. */

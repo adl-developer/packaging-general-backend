@@ -4,6 +4,7 @@ import { EMAIL_MODULE } from "../modules/email"
 import EmailModuleService from "../modules/email/service"
 import type { OrderStatusEmailStatus } from "../modules/email/templates/order-status"
 import { formatOrderNumber } from "../utils/order-number"
+import { buildTrackUrl } from "../utils/order-tracking-token"
 
 /**
  * Customer-facing order-status EMAIL — the email twin of order-status-sms.
@@ -114,7 +115,6 @@ export default async function orderStatusEmailHandler({
   }
 
   const number = formatOrderNumber(order.display_id, order.created_at, order.id)
-  const frontend = process.env.FRONTEND_URL || "http://localhost:3000"
 
   // Exclude service lines (printing setup fee) from the product summary —
   // same is_service rule as the order-lookup route.
@@ -132,7 +132,7 @@ export default async function orderStatusEmailHandler({
     order_number: number,
     customer_name:
       order.shipping_address?.first_name || order.customer?.first_name || null,
-    track_url: `${frontend}/track-order?order=${encodeURIComponent(number)}&email=${encodeURIComponent(order.email)}`,
+    track_url: buildTrackUrl(order.id),
     products: goods
       .filter((i: any) => i.title)
       .map((i: any) => ({

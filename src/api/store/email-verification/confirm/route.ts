@@ -5,6 +5,7 @@ import type EmailModuleService from "../../../../modules/email/service";
 import {
   findRegisteredCustomer,
   markEmailVerified,
+  mintCustomerLoginToken,
   verificationTokenMatches,
 } from "../../../../utils/email-verification";
 import { ConfirmVerificationSchema } from "../middlewares";
@@ -19,8 +20,13 @@ const INVALID_LINK =
  * metadata.email_verified, attaches guest orders placed with this email
  * (ownership just proven by the link), and sends the welcome email — which
  * moved here from signup, where the verification email is sent instead.
- * Idempotent: confirming an already-verified account succeeds quietly (links
- * get clicked twice). Every failure mode returns the same generic message.
+ *
+ * The FIRST successful confirm also returns a real customer login JWT
+ * (`token`) so the storefront signs the customer in immediately — the emailed
+ * link doubles as a one-time sign-in. Idempotent repeats (links get clicked
+ * twice) still succeed quietly but WITHOUT a token: the verification secret
+ * is single-use, so a shared/forwarded link can't mint further sessions.
+ * Every failure mode returns the same generic message.
  */
 export async function POST(
   req: MedusaRequest<ConfirmVerificationSchema>,
@@ -39,9 +45,14 @@ export async function POST(
 
   await markEmailVerified(req.scope, customer);
 
+  // Auto-login: email ownership was just proven by the single-use token, so
+  // this is at least as strong as a password login. Best-effort — a null
+  // token just means the customer signs in manually.
+  const loginToken = await mintCustomerLoginToken(req.scope, customer);
+
   // Welcome the now-active account — best-effort, never blocks verification.
   const emailSvc = req.scope.resolve<EmailModuleService>(EMAIL_MODULE);
   await emailSvc.sendAccountWelcome(customer.email, customer.first_name);
 
-  res.json({ verified: true });
+  res.json({ verified: true, ...(loginToken ? { token: loginToken } : {}) });
 }

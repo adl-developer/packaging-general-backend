@@ -59,13 +59,15 @@ export function orderConfirmationEmail(opts: {
   total: number
   currency_code: string
   shipping_address?: OrderAddress | null
+  /** Opaque tracking link (see utils/order-tracking-token.ts) — carries no
+   *  customer email or order number in the URL. */
+  track_url?: string | null
 }) {
   const site = siteUrl()
-  // Deep-link so the track page runs the lookup immediately (order number +
-  // email are the lookup credentials); the View Invoice dialog lives there too.
-  const trackUrl = `${site}/track-order?order=${encodeURIComponent(
-    opts.order_number
-  )}&email=${encodeURIComponent(opts.customer_email)}`
+  // Deep-link so the track page runs the lookup immediately; the View Invoice
+  // dialog lives there too. Falls back to the bare page (manual form) rather
+  // than ever putting email/order params back in the URL.
+  const trackUrl = opts.track_url || `${site}/track-order`
   const subject = "Your order has been confirmed!"
 
   const fmt = (n: number) => formatMoney(n, opts.currency_code)
