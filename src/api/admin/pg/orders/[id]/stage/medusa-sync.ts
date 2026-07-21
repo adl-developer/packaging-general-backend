@@ -1,0 +1,189 @@
+import type { MedusaContainer } from "@medusajs/framework/types"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import {
+  cancelOrderFulfillmentWorkflow,
+  cancelOrderWorkflow,
+  createOrderFulfillmentWorkflow,
+  createOrderShipmentWorkflow,
+  markOrderFulfillmentAsDeliveredWorkflow,
+} from "@medusajs/medusa/core-flows"
+import type { OrderStage } from "../../../../../../modules/order-ops/models/order-assignment"
+
+/**
+ * Drive Medusa's NATIVE order/fulfillment state from an order-ops stage move,
+ * so a single click in the ops dashboard keeps everything downstream in sync:
+ *
+ *   in_progress        → create fulfillment      (order.fulfillment_created → "processing" email/SMS)
+ *   ready_for_delivery → mark shipped            (shipment.created          → "shipped" email/SMS)
+ *   delivered          → mark delivered          (delivery.created          → "delivered" email/SMS)
+ *   cancelled          → cancel order            (order.canceled            → "canceled" email/SMS)
+ *   new                → no-op (advisory undo of a mis-click; Medusa actions
+ *                        are one-way and are simply skipped if already done)
+ *
+ * Each action is a catch-up: skipping stages still lands the order in the
+ * right Medusa state (e.g. jumping new → delivered creates the fulfillment
+ * silently — no_notification, which both status subscribers honor — then
+ * marks it delivered, so the customer only gets ONE email: the stage the
+ * operator actually chose).
+ *
+ * Idempotent by inspection: every action checks current Medusa state first,
+ * so re-running a stage move (or racing the Yango poll job, which drives the
+ * same shipped/delivered workflows) never double-fires an event.
+ *
+ * ⚠ When the Yango fulfillment provider goes live, createOrderFulfillmentWorkflow
+ * will call the provider and BOOK A COURIER — revisit whether `in_progress`
+ * (production started) is still the right moment to create the fulfillment.
+ *
+ * Throws MedusaError on impossible transitions (e.g. cancelling a shipped
+ * order) — the route surfaces that as a 400 and leaves the stage unchanged.
+ */
+export async function syncMedusaToStage(
+  container: MedusaContainer,
+  orderId: string,
+  stage: OrderStage,
+  actorId: string | null
+): Promise<void> {
+  if (stage === "new") {
+    return
+  }
+
+  const query = container.resolve(ContainerRegistrationKeys.QUERY)
+  const {
+    data: [order],
+  } = await query.graph({
+    entity: "order",
+    filters: { id: orderId },
+    fields: [
+      "id",
+      "status",
+      "items.id",
+      // ⚠ quantity lives on items.detail, not items (see the
+      // medusa-order-item-quantity-gotcha memory / order-status-email.ts)
+      "items.detail.quantity",
+      "items.detail.fulfilled_quantity",
+      "fulfillments.id",
+      "fulfillments.canceled_at",
+      "fulfillments.shipped_at",
+      "fulfillments.delivered_at",
+    ],
+  })
+  if (!order) {
+    return
+  }
+
+  type FulfillmentState = {
+    id: string
+    shipped_at?: Date | string | null
+    delivered_at?: Date | string | null
+    canceled_at?: Date | string | null
+  }
+  const active: FulfillmentState[] = (order.fulfillments ?? []).flatMap(
+    (f): FulfillmentState[] =>
+      f && !f.canceled_at
+        ? [
+            {
+              id: f.id,
+              shipped_at: f.shipped_at,
+              delivered_at: f.delivered_at,
+              canceled_at: f.canceled_at,
+            },
+          ]
+        : []
+  )
+
+  /**
+   * Existing active fulfillments, or create one covering every unfulfilled
+   * item. `silent` suppresses the "processing" email/SMS — used when the
+   * creation is only a catch-up on the way to a later stage, so the customer
+   * hears about the state they're actually in, not the skipped one.
+   */
+  const ensureFulfillment = async (
+    silent = false
+  ): Promise<FulfillmentState[]> => {
+    if (active.length) {
+      return active
+    }
+    const items = (order.items ?? [])
+      .map((i: any) => ({
+        id: i.id as string,
+        quantity: Math.max(
+          0,
+          Number(i.detail?.quantity ?? 0) -
+            Number(i.detail?.fulfilled_quantity ?? 0)
+        ),
+      }))
+      .filter((i: { quantity: number }) => i.quantity > 0)
+    if (!items.length) {
+      return []
+    }
+    const { result } = await createOrderFulfillmentWorkflow(container).run({
+      input: {
+        order_id: order.id,
+        items,
+        created_by: actorId ?? undefined,
+        no_notification: silent || undefined,
+      },
+    })
+    return [{ id: result.id, shipped_at: null, delivered_at: null }]
+  }
+
+  switch (stage) {
+    case "in_progress": {
+      await ensureFulfillment()
+      return
+    }
+
+    case "ready_for_delivery": {
+      const fulfillments = await ensureFulfillment(true)
+      for (const f of fulfillments) {
+        if (f.shipped_at) continue
+        // items: [] → Medusa ships the fulfillment's full contents (same
+        // shorthand the Yango poll job uses).
+        await createOrderShipmentWorkflow(container).run({
+          input: {
+            order_id: order.id,
+            fulfillment_id: f.id,
+            items: [],
+            created_by: actorId ?? undefined,
+          },
+        })
+      }
+      return
+    }
+
+    case "delivered": {
+      const fulfillments = await ensureFulfillment(true)
+      for (const f of fulfillments) {
+        if (f.delivered_at) continue
+        await markOrderFulfillmentAsDeliveredWorkflow(container).run({
+          input: { orderId: order.id, fulfillmentId: f.id },
+        })
+      }
+      return
+    }
+
+    case "cancelled": {
+      if (order.status === "canceled") {
+        return
+      }
+      // Medusa refuses to cancel an order with live fulfillments, and refuses
+      // to cancel a SHIPPED fulfillment at all — so un-shipped ones are
+      // cancelled here, and a shipped one makes cancelOrderWorkflow throw
+      // NOT_ALLOWED, which the route reports back to the operator.
+      for (const f of active) {
+        if (f.shipped_at) continue
+        await cancelOrderFulfillmentWorkflow(container).run({
+          input: {
+            order_id: order.id,
+            fulfillment_id: f.id,
+            canceled_by: actorId ?? undefined,
+          },
+        })
+      }
+      await cancelOrderWorkflow(container).run({
+        input: { order_id: order.id, canceled_by: actorId ?? undefined },
+      })
+      return
+    }
+  }
+}

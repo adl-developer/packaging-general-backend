@@ -2,11 +2,13 @@ import type {
   AuthenticatedMedusaRequest,
   MedusaResponse,
 } from "@medusajs/framework/http"
+import { MedusaError } from "@medusajs/framework/utils"
 import { z } from "zod"
 import { ORDER_OPS_MODULE } from "../../../../../../modules/order-ops"
 import { ORDER_STAGES } from "../../../../../../modules/order-ops/models/order-assignment"
 import type OrderOpsModuleService from "../../../../../../modules/order-ops/service"
 import { resolveActor } from "../../../helpers"
+import { syncMedusaToStage } from "./medusa-sync"
 
 const bodySchema = z.object({
   stage: z.enum(ORDER_STAGES),
@@ -16,6 +18,12 @@ const bodySchema = z.object({
  * Set the advisory fulfilment stage ("Move to In Progress" etc.). Any
  * stage→stage move is allowed — ops reality is messier than a strict state
  * machine (mis-clicks need undoing). The transition is recorded either way.
+ *
+ * Each move also drives Medusa's native order state (see medusa-sync.ts), so
+ * fulfillment status, the storefront track page, and the customer email/SMS
+ * subscribers all follow from this one endpoint. If Medusa refuses the
+ * transition (e.g. cancelling a shipped order), the stage is left unchanged
+ * and the operator gets the reason back as a 400.
  */
 export async function POST(
   req: AuthenticatedMedusaRequest,
@@ -39,10 +47,38 @@ export async function POST(
     return
   }
 
-  const updated = await orderOps.updateOrderAssignments({
-    id: assignment.id,
-    stage,
-  })
+  // For "cancelled" the stage is written FIRST so the order.canceled
+  // subscriber (which mirrors native cancellations into order-ops) sees it
+  // already set and doesn't record a duplicate transition; every other stage
+  // syncs Medusa first so a refused transition leaves the stage untouched.
+  let updated: typeof assignment
+  if (stage === "cancelled") {
+    updated = await orderOps.updateOrderAssignments({
+      id: assignment.id,
+      stage,
+    })
+    try {
+      await syncMedusaToStage(req.scope, req.params.id, stage, actor.id)
+    } catch (e) {
+      await orderOps.updateOrderAssignments({
+        id: assignment.id,
+        stage: assignment.stage,
+      })
+      respondSyncError(res, e)
+      return
+    }
+  } else {
+    try {
+      await syncMedusaToStage(req.scope, req.params.id, stage, actor.id)
+    } catch (e) {
+      respondSyncError(res, e)
+      return
+    }
+    updated = await orderOps.updateOrderAssignments({
+      id: assignment.id,
+      stage,
+    })
+  }
 
   await orderOps.createOrderActivities({
     order_id: req.params.id,
@@ -53,4 +89,13 @@ export async function POST(
   })
 
   res.json({ assignment: updated })
+}
+
+/** Expected workflow refusals → 400 with the reason; anything else → 500 via the global handler. */
+function respondSyncError(res: MedusaResponse, e: unknown): void {
+  if (e instanceof MedusaError) {
+    res.status(400).json({ message: e.message })
+    return
+  }
+  throw e
 }

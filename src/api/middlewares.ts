@@ -8,6 +8,7 @@ import {
 } from "@medusajs/framework/http";
 import * as Sentry from "@sentry/node";
 import { accountMiddlewares } from "./store/account/middlewares";
+import { emailVerificationMiddlewares } from "./store/email-verification/middlewares";
 import { orderLookupMiddlewares } from "./store/order-lookup/middlewares";
 import { createRateLimiter } from "./utils/rate-limit";
 import { rejectRevokedTokens } from "./utils/token-denylist";
@@ -75,6 +76,7 @@ export default defineMiddlewares({
     },
     ...orderLookupMiddlewares,
     ...accountMiddlewares,
+    ...emailVerificationMiddlewares,
     {
       matcher: "/auth/customer/emailpass",
       method: "POST",
