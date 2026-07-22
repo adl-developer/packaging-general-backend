@@ -45,6 +45,17 @@ export function siteUrl(): string {
   return process.env.FRONTEND_URL || "https://www.packaginggeneral.com"
 }
 
+/**
+ * Turn a tracking link into an invoice link — the track page opens the
+ * invoice dialog when `invoice=1` is present. Every "View Invoice" CTA must
+ * go through this; a bare track URL just drops the customer on the tracking
+ * page with no invoice in sight. Handles both the token link (already has a
+ * query) and the bare `/track-order` fallback.
+ */
+export function toInvoiceUrl(trackUrl: string): string {
+  return `${trackUrl}${trackUrl.includes("?") ? "&" : "?"}invoice=1`
+}
+
 export function supportEmail(): string {
   return (
     process.env.EMAIL_SUPPORT_ADDRESS ||
@@ -216,7 +227,12 @@ export type ItemsTableRow = {
   thumbnail?: string | null
 }
 
-export type TotalsLine = { label: string; value: string }
+export type TotalsLine = {
+  label: string
+  value: string
+  /** Renders bold above a rule — a subtotal boundary, e.g. "Total Before Tax". */
+  strong?: boolean
+}
 
 /**
  * Itemized product table — order confirmation / any email with multiple
@@ -236,7 +252,9 @@ export function itemsTable(opts: {
   rows: ItemsTableRow[]
   /** Currency formatter; required for the price columns / totals. */
   fmt?: (n: number) => string
-  totals?: { lines: TotalsLine[]; total: TotalsLine } | null
+  /** `total` is optional — omit it when a separate total card follows, so the
+   *  same figure isn't stated twice back to back. */
+  totals?: { lines: TotalsLine[]; total?: TotalsLine | null } | null
 }): string {
   const fmt = opts.fmt
   const showPrices = !!fmt && opts.rows.some((r) => r.unit_price != null)
@@ -312,23 +330,36 @@ export function itemsTable(opts: {
 
     let totalsHtml = ""
     if (opts.totals) {
+      const grand = opts.totals.total
       const lines = opts.totals.lines
-        .map(
-          (l, i) => `
+        .map((l, i) => {
+          // A `strong` line closes a sub-group (e.g. "Total Before Tax"), so it
+          // gets bold weight plus a hairline rule above it.
+          const rule = l.strong
+            ? `<tr><td colspan="${cols}" style="padding-top:8px;"><div style="height:1px;line-height:1px;font-size:0;background:${COLORS.divider};">&nbsp;</div></td></tr>`
+            : ""
+          const pt = i === 0 ? 16 : l.strong ? 8 : 6
+          const weight = l.strong ? "font-weight:bold;" : ""
+          return `${rule}
       <tr>
-        <td colspan="${cols - 1}" style="padding:${i === 0 ? 16 : 6}px 8px 0 16px;font-family:${FONT};font-size:13px;line-height:19px;color:${COLORS.muted};">${escapeHtml(l.label)}</td>
-        <td align="right" style="padding:${i === 0 ? 16 : 6}px 16px 0 8px;font-family:${FONT};font-size:13px;line-height:19px;color:${COLORS.dark};text-align:right;white-space:nowrap;">${escapeHtml(l.value)}</td>
+        <td colspan="${cols - 1}" style="padding:${pt}px 8px 0 16px;font-family:${FONT};font-size:13px;line-height:19px;${weight}color:${l.strong ? COLORS.dark : COLORS.muted};">${escapeHtml(l.label)}</td>
+        <td align="right" style="padding:${pt}px 16px 0 8px;font-family:${FONT};font-size:13px;line-height:19px;${weight}color:${COLORS.dark};text-align:right;white-space:nowrap;">${escapeHtml(l.value)}</td>
       </tr>`
-        )
+        })
         .join("")
+      // Without a grand total the card just needs bottom padding, not a rule.
+      const grandHtml = grand
+        ? `
+      <tr><td colspan="${cols}" style="padding-top:14px;"><div style="height:1px;line-height:1px;font-size:0;background:${COLORS.line};">&nbsp;</div></td></tr>
+      <tr>
+        <td colspan="${cols - 1}" style="padding:14px 8px 18px 16px;font-family:${FONT};font-size:12px;line-height:18px;font-weight:bold;letter-spacing:1.2px;text-transform:uppercase;color:${COLORS.muted};vertical-align:middle;">${escapeHtml(grand.label)}</td>
+        <td align="right" style="padding:14px 16px 18px 8px;font-family:${FONT};font-size:18px;line-height:26px;font-weight:bold;color:${COLORS.dark};text-align:right;vertical-align:middle;white-space:nowrap;">${escapeHtml(grand.value)}</td>
+      </tr>`
+        : `<tr><td colspan="${cols}" style="height:18px;line-height:18px;font-size:0;">&nbsp;</td></tr>`
       totalsHtml = `
       <tr><td colspan="${cols}" style="padding-top:14px;"><div style="height:1px;line-height:1px;font-size:0;background:${COLORS.divider};">&nbsp;</div></td></tr>
       ${lines}
-      <tr><td colspan="${cols}" style="padding-top:14px;"><div style="height:1px;line-height:1px;font-size:0;background:${COLORS.line};">&nbsp;</div></td></tr>
-      <tr>
-        <td colspan="${cols - 1}" style="padding:14px 8px 18px 16px;font-family:${FONT};font-size:12px;line-height:18px;font-weight:bold;letter-spacing:1.2px;text-transform:uppercase;color:${COLORS.muted};vertical-align:middle;">${escapeHtml(opts.totals.total.label)}</td>
-        <td align="right" style="padding:14px 16px 18px 8px;font-family:${FONT};font-size:18px;line-height:26px;font-weight:bold;color:${COLORS.dark};text-align:right;vertical-align:middle;white-space:nowrap;">${escapeHtml(opts.totals.total.value)}</td>
-      </tr>`
+      ${grandHtml}`
     } else {
       // No totals — give the last product row breathing room to the card edge.
       totalsHtml = `<tr><td colspan="${cols}" style="height:4px;line-height:4px;font-size:0;">&nbsp;</td></tr>`

@@ -15,6 +15,7 @@ import {
   renderPlainText,
   statusBadge,
   siteUrl,
+  toInvoiceUrl,
   TotalsLine,
 } from "./base"
 
@@ -162,7 +163,7 @@ export function orderConfirmationEmail(opts: {
     ])}
     ${ctaButtons(
       { label: "Track My Order", url: trackUrl },
-      { label: "View Invoice", url: trackUrl }
+      { label: "View Invoice", url: toInvoiceUrl(trackUrl) }
     )}
     ${contactLine()}`
 

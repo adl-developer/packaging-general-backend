@@ -4,11 +4,26 @@ import nodemailer, { Transporter, TransportOptions } from "nodemailer"
 import { accountNoticeEmail } from "./templates/account-notice"
 import { accountWelcomeEmail } from "./templates/account-welcome"
 import { orderConfirmationEmail, OrderItemLine, OrderAddress } from "./templates/order-confirmation"
+import {
+  INVOICE_QR_CID,
+  orderInvoiceEmail,
+  OrderInvoiceEmailOptions,
+} from "./templates/order-invoice"
 import { orderStatusEmail, OrderStatusEmailOptions } from "./templates/order-status"
 import { passwordResetEmail } from "./templates/password-reset"
 import { verifyEmailEmail } from "./templates/verify-email"
 
 type Deps = { logger?: Logger }
+
+/** Inline (Content-ID) or plain file attachment. Reference an inline one from
+ *  the HTML as `<img src="cid:the-cid">`. */
+export type EmailAttachment = {
+  filename: string
+  content: Buffer
+  contentType?: string
+  /** Set to embed the file in the body rather than list it as a download. */
+  cid?: string
+}
 
 export type SendEmailInput = {
   to: string | string[]
@@ -18,6 +33,7 @@ export type SendEmailInput = {
   replyTo?: string
   cc?: string | string[]
   bcc?: string | string[]
+  attachments?: EmailAttachment[]
   /** Tag for logging/telemetry only. */
   tag?: string
 }
@@ -148,6 +164,9 @@ class EmailModuleService {
         subject: input.subject,
         html: input.html,
         text: input.text,
+        // `cid` attachments are embedded in the body (multipart/related);
+        // nodemailer sets Content-Disposition: inline automatically.
+        attachments: input.attachments?.length ? input.attachments : undefined,
         headers: {
           "X-Entity-Ref-ID": `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           ...(input.tag ? { "X-Mailer-Tag": input.tag } : {}),
@@ -264,6 +283,37 @@ class EmailModuleService {
       html,
       text,
       tag: "order-confirmation",
+    })
+  }
+
+  /**
+   * The invoice as a tax document — mirrors the storefront's invoice dialog
+   * (Bill To, itemized lines, Ghana levy breakdown, E-VAT block, QR).
+   * The QR PNG is embedded inline via Content-ID; generating it is the
+   * caller's job (see api/store/order-lookup/email/route.ts).
+   */
+  async sendOrderInvoice(
+    opts: OrderInvoiceEmailOptions & { to: string; qr_png?: Buffer | null }
+  ) {
+    const qrCid = opts.qr_png ? INVOICE_QR_CID : null
+    const { subject, html, text } = orderInvoiceEmail({ ...opts, qr_cid: qrCid })
+    return this.send({
+      to: opts.to,
+      subject,
+      html,
+      text,
+      attachments:
+        opts.qr_png && qrCid
+          ? [
+              {
+                filename: `invoice-${opts.order_number}-qr.png`,
+                content: opts.qr_png,
+                contentType: "image/png",
+                cid: qrCid,
+              },
+            ]
+          : undefined,
+      tag: "order-invoice",
     })
   }
 

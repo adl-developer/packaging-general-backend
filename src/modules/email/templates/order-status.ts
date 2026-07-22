@@ -18,6 +18,7 @@ import {
   siteUrl,
   statusBadge,
   supportEmail,
+  toInvoiceUrl,
   DetailRow,
 } from "./base"
 
@@ -91,7 +92,13 @@ type StatusConfig = {
   secondary: (urls: CtaUrls) => { label: string; url: string }
 }
 
-type CtaUrls = { track: string; products: string; support: string }
+type CtaUrls = {
+  track: string
+  /** Track link + `invoice=1` — opens the invoice dialog directly. */
+  invoice: string
+  products: string
+  support: string
+}
 
 const CONFIG: Record<OrderStatusEmailStatus, StatusConfig> = {
   processing: {
@@ -140,7 +147,7 @@ const CONFIG: Record<OrderStatusEmailStatus, StatusConfig> = {
       ],
     },
     primary: (u) => ({ label: "Track My Order", url: u.track }),
-    secondary: (u) => ({ label: "View Invoice", url: u.track }),
+    secondary: (u) => ({ label: "View Invoice", url: u.invoice }),
   },
   delayed: {
     subject: "An update on your order",
@@ -197,7 +204,7 @@ const CONFIG: Record<OrderStatusEmailStatus, StatusConfig> = {
       ],
     },
     primary: (u) => ({ label: "View Pickup Details", url: u.track }),
-    secondary: (u) => ({ label: "View Invoice", url: u.track }),
+    secondary: (u) => ({ label: "View Invoice", url: u.invoice }),
   },
   shipped: {
     subject: "Your order is on its way",
@@ -310,8 +317,10 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
 } {
   const cfg = CONFIG[opts.status]
   const site = siteUrl()
+  const track = opts.track_url || `${site}/track-order`
   const urls: CtaUrls = {
-    track: opts.track_url || `${site}/track-order`,
+    track,
+    invoice: toInvoiceUrl(track),
     products: `${site}/products`,
     support: `mailto:${supportEmail()}`,
   }

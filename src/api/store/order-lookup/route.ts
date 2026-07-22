@@ -7,7 +7,11 @@ import {
   LookupOrderRow,
   NOT_FOUND_MESSAGE,
 } from "./helpers";
-import { verifyOrderTrackingToken } from "../../../utils/order-tracking-token";
+import {
+  buildInvoiceUrl,
+  buildTrackUrl,
+  verifyOrderTrackingToken,
+} from "../../../utils/order-tracking-token";
 import { formatOrderNumber } from "../../../utils/order-number";
 import {
   ORDER_ITEM_DETAIL_FIELDS,
@@ -42,6 +46,7 @@ export async function GET(
   const { t, order_number, email } = req.validatedQuery as OrderLookupSchema;
 
   const fields = [
+    "id",
     "display_id",
     "email",
     "created_at",
@@ -110,6 +115,11 @@ export async function GET(
       number: formatOrderNumber(order.display_id, order.created_at, order.id),
       display_id: order.display_id,
       placed_on: order.created_at,
+      // Signed, PII-free links the storefront can't mint itself — the invoice
+      // dialog encodes `invoice_url` in its QR so a scan reopens this invoice.
+      // Safe to return: the caller already proved they hold the credentials.
+      track_url: order.id ? buildTrackUrl(order.id) : null,
+      invoice_url: order.id ? buildInvoiceUrl(order.id) : null,
       status: order.status,
       fulfillment_status: order.fulfillment_status ?? null,
       payment_status: order.payment_status ?? null,

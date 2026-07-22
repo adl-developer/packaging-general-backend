@@ -68,3 +68,13 @@ export function buildTrackUrl(orderId: string): string {
   ).replace(/\/+$/, "")
   return `${site}/track-order?t=${encodeURIComponent(orderTrackingToken(orderId))}`
 }
+
+/**
+ * Same tracking link, but with `&invoice=1` so the track page opens the
+ * invoice dialog as soon as the lookup resolves. This is what every
+ * "View Invoice" CTA and the invoice QR code point at — without the flag the
+ * customer lands on the tracking page and has to hunt for the button.
+ */
+export function buildInvoiceUrl(orderId: string): string {
+  return `${buildTrackUrl(orderId)}&invoice=1`
+}
