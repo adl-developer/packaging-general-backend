@@ -9,20 +9,18 @@ import {
   createProductsWorkflow,
   deleteProductCategoriesWorkflow,
   deleteProductsWorkflow,
-  updateProductsWorkflow,
 } from "@medusajs/medusa/core-flows"
 import {
   BOX_TIERS,
   CATALOG_PRODUCTS,
-  CATALOG_PRODUCT_UPDATES,
   CATALOG_VERSION,
   CATEGORIES,
   OBSOLETE_CATEGORY_NAMES,
-  SAMPLE_PRODUCT_HANDLES,
+  OBSOLETE_PRODUCT_HANDLES,
 } from "./catalog-data"
 
 /**
- * Packaging General — real catalog import (from the client's product sheet;
+ * Packaging General — real catalog import (from the client's product sheets;
  * see catalog-data.ts for curation notes and the placeholder-pricing caveat).
  *
  * Run with:  npx medusa exec ./src/scripts/import-catalog.ts
@@ -31,9 +29,9 @@ import {
  * Accra stock location, shipping). Idempotent:
  *  - products at metadata.catalog_version >= CATALOG_VERSION are skipped;
  *  - lower versions are deleted + recreated;
- *  - the 3 pre-existing accessories (cross-sell handles) are UPDATED in
- *    place — never deleted — so cart lines / CROSS_SELL_HANDLES stay valid;
- *  - the 4 sample Figma products and their categories are removed.
+ *  - obsolete handles (samples, v1 split products, seed-era accessory
+ *    singles) are deleted if present — order history is unaffected (order
+ *    lines snapshot), open TEST carts referencing them go stale.
  */
 export default async function importCatalog({
   container,
@@ -67,6 +65,21 @@ export default async function importCatalog({
   if (!salesChannel || !shippingProfile || !stockLocation) {
     throw new Error(
       "Missing sales channel / shipping profile / Accra Warehouse — run seed-ghana.ts first."
+    )
+  }
+
+  // ── Remove obsolete products FIRST (frees handles like bubble-wrap) ──────
+  const { data: obsolete } = await query.graph({
+    entity: "product",
+    fields: ["id", "handle"],
+    filters: { handle: OBSOLETE_PRODUCT_HANDLES },
+  })
+  if (obsolete.length) {
+    await deleteProductsWorkflow(container).run({
+      input: { ids: obsolete.map((p) => p.id) },
+    })
+    logger.info(
+      `Deleted ${obsolete.length} obsolete product(s): ${obsolete.map((p) => p.handle).join(", ")}.`
     )
   }
 
@@ -129,13 +142,14 @@ export default async function importCatalog({
           weight: p.weight,
           metadata: {
             catalog_version: CATALOG_VERSION,
-            // ⚠ Placeholder prices — client sheet arrived without pricing.
+            // ⚠ Placeholder prices — client sheets arrived without pricing.
             pricing_placeholder: true,
             moq: p.moq,
             starts_at: Math.min(...p.variants.map((v) => v.basePrice)),
             features: p.features,
             materials: p.materialsMeta ?? [],
             printing: [],
+            option_labels: p.optionLabels ?? {},
             tiers: p.tiered
               ? [
                   { min_quantity: p.moq, label: "Base pricing", discount_pct: 0 },
@@ -193,58 +207,7 @@ export default async function importCatalog({
     }
   }
 
-  // ── Update the 3 pre-existing accessories in place ───────────────────────
-  const updateHandles = CATALOG_PRODUCT_UPDATES.map((u) => u.handle)
-  const { data: updateTargets } = await query.graph({
-    entity: "product",
-    fields: ["id", "handle", "metadata"],
-    filters: { handle: updateHandles },
-  })
-  for (const u of CATALOG_PRODUCT_UPDATES) {
-    const target = updateTargets.find((p) => p.handle === u.handle)
-    if (!target) {
-      logger.warn(`Accessory "${u.handle}" not found — skipped (run seed-ghana first?).`)
-      continue
-    }
-    if (versionOf(target) >= CATALOG_VERSION) {
-      logger.info(`Accessory "${u.handle}" already updated — skipping.`)
-      continue
-    }
-    await updateProductsWorkflow(container).run({
-      input: {
-        selector: { id: target.id },
-        update: {
-          title: u.title,
-          description: u.description,
-          category_ids: [categoryByName.get(u.category)!],
-          metadata: {
-            ...(target.metadata ?? {}),
-            catalog_version: CATALOG_VERSION,
-            pricing_placeholder: true,
-            features: u.features,
-            ...(u.extraMetadata ?? {}),
-          },
-        },
-      },
-    })
-    logger.info(`Updated accessory "${u.handle}" (title/category/metadata).`)
-  }
-
-  // ── Remove the sample Figma products + their categories ──────────────────
-  const { data: samples } = await query.graph({
-    entity: "product",
-    fields: ["id", "handle"],
-    filters: { handle: SAMPLE_PRODUCT_HANDLES },
-  })
-  if (samples.length) {
-    await deleteProductsWorkflow(container).run({
-      input: { ids: samples.map((p) => p.id) },
-    })
-    logger.info(`Deleted ${samples.length} sample product(s): ${samples.map((p) => p.handle).join(", ")}.`)
-  } else {
-    logger.info("No sample products to delete.")
-  }
-
+  // ── Remove obsolete empty categories ─────────────────────────────────────
   const { data: obsoleteCategories } = await query.graph({
     entity: "product_category",
     fields: ["id", "name", "products.id"],

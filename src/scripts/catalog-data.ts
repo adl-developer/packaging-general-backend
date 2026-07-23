@@ -1,30 +1,41 @@
 /**
  * Real product catalog — hand-curated from the client's
- * PG_Product_Input_Template.xlsx (received 2026-07-21).
+ * PG_Product_Input_Template.xlsx + [Internal] PG Universal Product List.xlsx.
  *
- * In-scope tabs: RSC Cartons, Die Cut Boxes, Food Packaging, Packaging
- * Accessories. The sheet arrived WITHOUT prices, stock data, or die-cut
- * dimensions — every price below is a PLACEHOLDER (volume-scaled, plausible
- * only) and every product carries `pricing_placeholder: true` so real prices
- * are easy to sweep in when the client returns the completed sheet.
+ * STRUCTURE (per founder feedback 2026-07-23): the browse page shows one card
+ * per PRODUCT FAMILY (Pizza Box, Packaging Tape, Yam Box, …) and every
+ * variation — colour, width, window, board grade, size — is an OPTION inside
+ * that product, never a separate product. "Packaging tape clear" must not be
+ * a separate product from "packaging tape brown".
  *
- * Curation decisions (don't re-derive from the sheet blindly):
- *  - RSC rows 4–7 are duplicated in rows 8–17 → deduped to 11 unique specs,
- *    grouped by board/colour into 3 products with a Size option each.
- *  - Yam 20kg/25kg and Archive Small/Large are size options of one product.
- *  - Pizza Box colour maps to the `Material` option — the storefront
- *    customizer only understands option titles Size / Material / Printing.
+ * The sheets arrived WITHOUT prices, stock data, or die-cut dimensions —
+ * every price below is a PLACEHOLDER (volume-scaled, plausible only) and every
+ * product carries `pricing_placeholder: true` so real prices are easy to sweep
+ * in when the client returns the completed sheet.
+ *
+ * Curation decisions (don't re-derive from the sheets blindly):
+ *  - RSC sheet rows are duplicated (3 pairs) → deduped to 11 unique specs,
+ *    ONE product: Size × Spec (board/colour). Sparse: White and Double Wall
+ *    exist only for some sizes — the storefront disables unavailable combos.
+ *  - The 800ml Food Box has NO window (user-confirmed 2026-07-22; the
+ *    universal list's "Yes" cell is a client error). Food Box is ONE product:
+ *    Size × Window. No size exists in both window states (also sparse).
+ *  - Second-axis options reuse the Medusa option title "Material" (the
+ *    storefront customizer's combo lookup understands Size/Material/Printing);
+ *    `metadata.option_labels` carries the human label ("Colour", "Window", …).
  *  - SKUs extend the client's own scheme from the MOQ Pricing Summary tab
  *    (PG-RSC-001-BR = 600³ single wall brown, PG-RSC-002-BR/WH = 400³,
  *    PG-RSC-003-BR = 600³ double wall).
- *  - MOQ tiers follow the client's 25 / 50 / 100 / 250-unit scheme; the
- *    discount percentages are placeholders like the prices.
+ *  - MOQ tiers follow the client's 25 / 50 / 100 / 250-unit scheme; discount
+ *    percentages are placeholders like the prices.
  *
  * Bump CATALOG_VERSION when editing product/variant shapes — import-catalog
  * deletes + recreates products whose metadata.catalog_version is lower.
+ * v2 (2026-07-23): family consolidation — merged RSC (3→1), Food Box (2→1),
+ * Tape (4→1 incl. the old seed cross-sell tapes); bubble-wrap recreated here.
  */
 
-export const CATALOG_VERSION = 1
+export const CATALOG_VERSION = 2
 
 /** Client MOQ tier scheme (base tier = MOQ itself, added per product). */
 export const BOX_TIERS = [
@@ -56,7 +67,10 @@ export interface CatalogProduct {
   moq: number
   weight: number
   features: string[]
-  /** Mirrored into metadata.materials for the customizer (Pizza Box only). */
+  /** Human labels for option sections, e.g. { Size: "Width", Material:
+   *  "Colour" }. Mirrored to metadata.option_labels for the customizer. */
+  optionLabels?: Record<string, string>
+  /** Mirrored into metadata.materials — descriptions for the second axis. */
   materialsMeta?: { value: string; description: string }[]
   /** Extra metadata merged in (e.g. cross_sell, unit_label). */
   extraMetadata?: Record<string, unknown>
@@ -66,18 +80,6 @@ export interface CatalogProduct {
   variants: CatalogVariant[]
 }
 
-/** Existing seeded products updated in place (handle must already exist) —
- *  product-level fields only; their single variant/SKU/price is left alone so
- *  cart lines and the storefront CROSS_SELL_HANDLES keep working. */
-export interface CatalogProductUpdate {
-  handle: string
-  title: string
-  category: string
-  description: string
-  features: string[]
-  extraMetadata?: Record<string, unknown>
-}
-
 export const CATEGORIES = [
   "RSC Cartons",
   "Die Cut Boxes",
@@ -85,13 +87,28 @@ export const CATEGORIES = [
   "Packaging Accessories",
 ]
 
-/** Old sample/seed entities removed once the real catalog is in. */
-export const SAMPLE_PRODUCT_HANDLES = [
+/** Handles that must NOT exist after import — old sample products, the v1
+ *  split-by-variant products, and the seed-era accessory singles that are now
+ *  variants of merged families. Deleted if present (order lines snapshot their
+ *  data, so history is safe; open TEST carts referencing them go stale). */
+export const OBSOLETE_PRODUCT_HANDLES = [
+  // Figma-era samples (seed-ghana ≤ model_version 2)
   "shipping-carton",
   "mailer-box",
   "folding-carton",
   "export-agro-box",
+  // catalog v1 split products
+  "rsc-carton-brown",
+  "rsc-carton-white",
+  "rsc-carton-heavy-duty",
+  "food-box-window",
+  "packaging-tape-brown-24mm",
+  "packaging-tape-clear-24mm",
+  // seed-era cross-sell singles → now variants of packaging-tape
+  "packaging-tape-brown",
+  "packaging-tape-clear",
 ]
+
 export const OBSOLETE_CATEGORY_NAMES = [
   "Shipping Cartons",
   "Mailer Boxes",
@@ -108,34 +125,47 @@ const mm = (l: number, w: number, h: number) => ({
 
 const sizeLabel = (l: number, w: number, h: number) => `${l}×${w}×${h} mm`
 
-/** RSC size spec: dims + SKU + placeholder price. */
+/** RSC variant: dims + spec + SKU + placeholder price. */
 const rsc = (
   l: number,
   w: number,
   h: number,
+  spec: string,
   sku: string,
   basePrice: number
 ): CatalogVariant => ({
-  title: sizeLabel(l, w, h),
+  title: `${sizeLabel(l, w, h)} / ${spec}`,
   sku,
-  options: { Size: sizeLabel(l, w, h) },
+  options: { Size: sizeLabel(l, w, h), Material: spec },
   basePrice,
   ...mm(l, w, h),
 })
 
+const RSC_SPECS = {
+  swBrown: "Single Wall — Brown",
+  swWhite: "Single Wall — White",
+  dwBrown: "Double Wall — Brown",
+}
+
 export const CATALOG_PRODUCTS: CatalogProduct[] = [
-  // ── RSC Cartons ──────────────────────────────────────────────────────────
+  // ── RSC Cartons — ONE family, Size × Spec ────────────────────────────────
   {
-    title: "RSC Carton — Brown (Single Wall)",
-    handle: "rsc-carton-brown",
+    title: "RSC Carton",
+    handle: "rsc-carton",
     category: "RSC Cartons",
     description:
-      "Regular Slotted Container in kraft brown, single wall C-flute board. " +
-      "The workhorse shipping carton for storage, e-commerce and general " +
-      "dispatch — available in 8 stock sizes.",
+      "Regular Slotted Container — the workhorse shipping carton for storage, " +
+      "e-commerce and general dispatch. 8 stock sizes in kraft brown single " +
+      "wall C-flute; selected sizes in white or heavy-duty double wall BC-flute.",
     moq: BOX_MOQ,
     weight: 400,
-    features: ["8 sizes available", "Single wall C-flute", "Kraft brown"],
+    features: ["8 stock sizes", "Single or double wall", "Brown or white"],
+    optionLabels: { Size: "Size", Material: "Board & Colour" },
+    materialsMeta: [
+      { value: RSC_SPECS.swBrown, description: "Kraft brown, single wall C-flute" },
+      { value: RSC_SPECS.swWhite, description: "White finish, single wall C-flute" },
+      { value: RSC_SPECS.dwBrown, description: "Kraft brown, double wall BC-flute — extra strength" },
+    ],
     tiered: true,
     options: [
       {
@@ -151,56 +181,27 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
           sizeLabel(600, 600, 600),
         ],
       },
-    ],
-    variants: [
-      rsc(360, 240, 230, "PG-RSC-008-BR", 9.5),
-      rsc(378, 287, 272, "PG-RSC-005-BR", 11),
-      rsc(410, 300, 250, "PG-RSC-006-BR", 11.5),
-      rsc(370, 280, 310, "PG-RSC-009-BR", 12),
-      rsc(400, 400, 400, "PG-RSC-002-BR", 15),
-      rsc(445, 425, 520, "PG-RSC-007-BR", 20),
-      rsc(540, 460, 460, "PG-RSC-010-BR", 22),
-      rsc(600, 600, 600, "PG-RSC-001-BR", 30),
-    ],
-  },
-  {
-    title: "RSC Carton — White (Single Wall)",
-    handle: "rsc-carton-white",
-    category: "RSC Cartons",
-    description:
-      "Regular Slotted Container with a clean white finish, single wall " +
-      "C-flute board. A premium look for retail-facing shipments.",
-    moq: BOX_MOQ,
-    weight: 400,
-    features: ["White finish", "Single wall C-flute", "Retail-ready look"],
-    tiered: true,
-    options: [{ title: "Size", values: [sizeLabel(400, 400, 400)] }],
-    variants: [rsc(400, 400, 400, "PG-RSC-002-WH", 16.5)],
-  },
-  {
-    title: "RSC Carton — Heavy Duty (Double Wall)",
-    handle: "rsc-carton-heavy-duty",
-    category: "RSC Cartons",
-    description:
-      "Double wall BC-flute Regular Slotted Container in kraft brown. Extra " +
-      "crush strength for heavy goods, stacking and export loads.",
-    moq: BOX_MOQ,
-    weight: 600,
-    features: ["Double wall BC-flute", "Extra strength for heavy loads", "Kraft brown"],
-    tiered: true,
-    options: [
       {
-        title: "Size",
-        values: [sizeLabel(400, 400, 400), sizeLabel(600, 600, 600)],
+        title: "Material",
+        values: [RSC_SPECS.swBrown, RSC_SPECS.swWhite, RSC_SPECS.dwBrown],
       },
     ],
     variants: [
-      rsc(400, 400, 400, "PG-RSC-004-BR", 19),
-      rsc(600, 600, 600, "PG-RSC-003-BR", 38),
+      rsc(360, 240, 230, RSC_SPECS.swBrown, "PG-RSC-008-BR", 9.5),
+      rsc(378, 287, 272, RSC_SPECS.swBrown, "PG-RSC-005-BR", 11),
+      rsc(410, 300, 250, RSC_SPECS.swBrown, "PG-RSC-006-BR", 11.5),
+      rsc(370, 280, 310, RSC_SPECS.swBrown, "PG-RSC-009-BR", 12),
+      rsc(400, 400, 400, RSC_SPECS.swBrown, "PG-RSC-002-BR", 15),
+      rsc(445, 425, 520, RSC_SPECS.swBrown, "PG-RSC-007-BR", 20),
+      rsc(540, 460, 460, RSC_SPECS.swBrown, "PG-RSC-010-BR", 22),
+      rsc(600, 600, 600, RSC_SPECS.swBrown, "PG-RSC-001-BR", 30),
+      rsc(400, 400, 400, RSC_SPECS.swWhite, "PG-RSC-002-WH", 16.5),
+      rsc(400, 400, 400, RSC_SPECS.dwBrown, "PG-RSC-004-BR", 19),
+      rsc(600, 600, 600, RSC_SPECS.dwBrown, "PG-RSC-003-BR", 38),
     ],
   },
 
-  // ── Die Cut Boxes (client provided names only — no dims yet) ─────────────
+  // ── Die Cut Boxes (distinct families; client gave names only — no dims) ──
   {
     title: "Yam Box",
     handle: "yam-box",
@@ -211,6 +212,7 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
     moq: BOX_MOQ,
     weight: 700,
     features: ["20kg and 25kg capacities", "Die cut ventilated design", "Export grade"],
+    optionLabels: { Size: "Capacity" },
     tiered: true,
     options: [{ title: "Size", values: ["20kg", "25kg"] }],
     variants: [
@@ -294,6 +296,7 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
     moq: BOX_MOQ,
     weight: 200,
     features: ['Sizes 10" to 16"', "Brown kraft or white", "Food-safe corrugated board"],
+    optionLabels: { Size: "Size", Material: "Colour" },
     materialsMeta: [
       { value: "Brown Kraft", description: "Kraft brown corrugated finish" },
       { value: "White", description: "White coated corrugated finish" },
@@ -315,74 +318,67 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
     ],
   },
   {
-    title: "Food Box — No Window",
+    title: "Food Box",
     handle: "food-box",
     category: "Food Packaging",
     description:
-      "Kraft brown takeaway food box (no window) in 800ml to 2000ml sizes — " +
-      "for rice dishes, meals and hot food service.",
+      "Kraft brown takeaway food box for rice dishes, meals and hot food " +
+      "service — 800ml to 2000ml plain, or 900ml to 1600ml with a clear " +
+      "display window.",
     moq: BOX_MOQ,
     weight: 100,
-    features: ["800ml to 2000ml", "Kraft brown", "Grease-resistant food board"],
+    features: ["800ml to 2000ml", "With or without window", "Grease-resistant food board"],
+    optionLabels: { Size: "Size", Material: "Window" },
+    materialsMeta: [
+      { value: "No Window", description: "Solid kraft lid" },
+      { value: "Window", description: "Clear display window in the lid" },
+    ],
     tiered: true,
     options: [
-      { title: "Size", values: ["800ml", "1000ml", "1400ml", "2000ml"] },
+      {
+        title: "Size",
+        values: ["800ml", "900ml", "1000ml", "1200ml", "1400ml", "1600ml", "2000ml"],
+      },
+      { title: "Material", values: ["No Window", "Window"] },
     ],
     variants: [
-      { title: "800ml", sku: "PG-FPK-005", options: { Size: "800ml" }, basePrice: 4 },
-      { title: "1000ml", sku: "PG-FPK-006", options: { Size: "1000ml" }, basePrice: 4.5 },
-      { title: "1400ml", sku: "PG-FPK-007", options: { Size: "1400ml" }, basePrice: 5 },
-      { title: "2000ml", sku: "PG-FPK-008", options: { Size: "2000ml" }, basePrice: 6 },
-    ],
-  },
-  {
-    title: "Food Box — Window",
-    handle: "food-box-window",
-    category: "Food Packaging",
-    description:
-      "Kraft brown takeaway food box with a clear display window, in 900ml " +
-      "to 1600ml sizes — lets the food sell itself.",
-    moq: BOX_MOQ,
-    weight: 110,
-    features: ["900ml to 1600ml", "Clear display window", "Kraft brown"],
-    tiered: true,
-    options: [{ title: "Size", values: ["900ml", "1200ml", "1600ml"] }],
-    variants: [
-      { title: "900ml", sku: "PG-FPK-009", options: { Size: "900ml" }, basePrice: 5 },
-      { title: "1200ml", sku: "PG-FPK-010", options: { Size: "1200ml" }, basePrice: 5.5 },
-      { title: "1600ml", sku: "PG-FPK-011", options: { Size: "1600ml" }, basePrice: 6.5 },
+      { title: "800ml / No Window", sku: "PG-FPK-005", options: { Size: "800ml", Material: "No Window" }, basePrice: 4 },
+      { title: "1000ml / No Window", sku: "PG-FPK-006", options: { Size: "1000ml", Material: "No Window" }, basePrice: 4.5 },
+      { title: "1400ml / No Window", sku: "PG-FPK-007", options: { Size: "1400ml", Material: "No Window" }, basePrice: 5 },
+      { title: "2000ml / No Window", sku: "PG-FPK-008", options: { Size: "2000ml", Material: "No Window" }, basePrice: 6 },
+      { title: "900ml / Window", sku: "PG-FPK-009", options: { Size: "900ml", Material: "Window" }, basePrice: 5 },
+      { title: "1200ml / Window", sku: "PG-FPK-010", options: { Size: "1200ml", Material: "Window" }, basePrice: 5.5 },
+      { title: "1600ml / Window", sku: "PG-FPK-011", options: { Size: "1600ml", Material: "Window" }, basePrice: 6.5 },
     ],
   },
 
-  // ── Packaging Accessories (new items — 3 existing ones updated below) ────
+  // ── Packaging Accessories ────────────────────────────────────────────────
   {
-    title: "Packaging Tape — Brown 24mm",
-    handle: "packaging-tape-brown-24mm",
+    title: "Packaging Tape",
+    handle: "packaging-tape",
     category: "Packaging Accessories",
-    description: "Brown BOPP packaging tape, 24mm width.",
+    description:
+      "BOPP packaging tape for carton sealing — 48mm heavy-duty or 24mm " +
+      "standard width, in brown or clear.",
     moq: 1,
     weight: 100,
-    features: ["24mm width", "Sold per roll"],
-    extraMetadata: { unit_label: "per roll" },
-    tiered: false,
-    options: [{ title: "Unit", values: ["Roll"] }],
-    variants: [
-      { title: "Roll", sku: "PG-ACC-003", options: { Unit: "Roll" }, basePrice: 8 },
+    features: ["48mm or 24mm width", "Brown or clear", "Sold per roll"],
+    optionLabels: { Size: "Width", Material: "Colour" },
+    materialsMeta: [
+      { value: "Brown", description: "Kraft brown finish" },
+      { value: "Clear", description: "Transparent finish" },
     ],
-  },
-  {
-    title: "Packaging Tape — Clear 24mm",
-    handle: "packaging-tape-clear-24mm",
-    category: "Packaging Accessories",
-    description: "Clear BOPP packaging tape, 24mm width.",
-    moq: 1,
-    weight: 100,
-    features: ["24mm width", "Sold per roll"],
-    extraMetadata: { unit_label: "per roll" },
+    extraMetadata: { cross_sell: true, unit_label: "per roll" },
     tiered: false,
-    options: [{ title: "Unit", values: ["Roll"] }],
+    options: [
+      { title: "Size", values: ["48mm", "24mm"] },
+      { title: "Material", values: ["Brown", "Clear"] },
+    ],
     variants: [
-      { title: "Roll", sku: "PG-ACC-004", options: { Unit: "Roll" }, basePrice: 9 },
+      { title: "48mm / Brown", sku: "PG-ACC-001", options: { Size: "48mm", Material: "Brown" }, basePrice: 12.5 },
+      { title: "48mm / Clear", sku: "PG-ACC-002", options: { Size: "48mm", Material: "Clear" }, basePrice: 15 },
+      { title: "24mm / Brown", sku: "PG-ACC-003", options: { Size: "24mm", Material: "Brown" }, basePrice: 8 },
+      { title: "24mm / Clear", sku: "PG-ACC-004", options: { Size: "24mm", Material: "Clear" }, basePrice: 9 },
     ],
   },
   {
@@ -402,6 +398,21 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
     ],
   },
   {
+    title: "Bubble Wrap",
+    handle: "bubble-wrap",
+    category: "Packaging Accessories",
+    description: "Protective bubble wrap for fragile goods and void fill.",
+    moq: 1,
+    weight: 300,
+    features: ["Protective cushioning", "Sold per roll"],
+    extraMetadata: { cross_sell: true, unit_label: "per roll" },
+    tiered: false,
+    options: [{ title: "Unit", values: ["Roll"] }],
+    variants: [
+      { title: "Roll", sku: "PG-ACC-006", options: { Unit: "Roll" }, basePrice: 22 },
+    ],
+  },
+  {
     title: "Shredded Paper",
     handle: "shredded-paper",
     category: "Packaging Accessories",
@@ -416,34 +427,5 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
     variants: [
       { title: "Pack", sku: "PG-ACC-007", options: { Unit: "Pack" }, basePrice: 30 },
     ],
-  },
-]
-
-/** Existing seeded accessories, matched by handle — recategorized + re-described
- *  in place. Variant, SKU and price untouched (cross-sell + cart safety). */
-export const CATALOG_PRODUCT_UPDATES: CatalogProductUpdate[] = [
-  {
-    handle: "packaging-tape-brown",
-    title: "Packaging Tape — Brown 48mm",
-    category: "Packaging Accessories",
-    description: "Brown BOPP packaging tape, 48mm width — heavy-duty carton sealing.",
-    features: ["48mm width", "Sold per roll"],
-    extraMetadata: { cross_sell: true, unit_label: "per roll" },
-  },
-  {
-    handle: "packaging-tape-clear",
-    title: "Packaging Tape — Clear 48mm",
-    category: "Packaging Accessories",
-    description: "Clear BOPP packaging tape, 48mm width — heavy-duty carton sealing.",
-    features: ["48mm width", "Sold per roll"],
-    extraMetadata: { cross_sell: true, unit_label: "per roll" },
-  },
-  {
-    handle: "bubble-wrap",
-    title: "Bubble Wrap",
-    category: "Packaging Accessories",
-    description: "Protective bubble wrap for fragile goods and void fill.",
-    features: ["Protective cushioning", "Sold per roll"],
-    extraMetadata: { cross_sell: true, unit_label: "per roll" },
   },
 ]
