@@ -15,9 +15,12 @@ services:
       POSTGRES_PASSWORD: medusa
       POSTGRES_DB: packaging_general
     ports:
-      # Host 6432 (not 5432) to coexist with Ink2Screen's Postgres AND avoid the
-      # Windows/WinNAT reserved port range 5358-5457 that blocks 5433.
-      - "6432:5432"
+      # Host 6543 (not 5432) to coexist with Ink2Screen's Postgres. 6432 was
+      # abandoned 2026-07-22 — a WinNAT/Hyper-V reboot reserved 6428-6527,
+      # blocking the bind ("socket forbidden"). 6543 sits in the free 6528-6627
+      # gap. If a future reboot reserves this too, run
+      # `netsh int ipv4 show excludedportrange protocol=tcp` and pick a free gap.
+      - "6543:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -31,8 +34,9 @@ services:
     container_name: redis-packaging-general
     restart: unless-stopped
     ports:
-      # Host 6380 (not 6379) to coexist with the Ink2Screen project's Redis.
-      - "6380:6379"
+      # Host 6544 (not 6379) to coexist with the Ink2Screen project's Redis.
+      # 6380 abandoned 2026-07-22 — WinNAT reserved 6328-6427 after a reboot.
+      - "6544:6379"
     volumes:
       - redisdata:/data
     healthcheck:
