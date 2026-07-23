@@ -1,6 +1,7 @@
 import { MedusaContainer } from "@medusajs/framework"
 import {
   ContainerRegistrationKeys,
+  Modules,
   ProductStatus,
 } from "@medusajs/framework/utils"
 import {
@@ -43,6 +44,48 @@ export default async function importCatalog({
 
   const CURRENCY = "ghs"
   const round2 = (n: number) => Math.round(n * 100) / 100
+  const inventoryService = container.resolve(Modules.INVENTORY)
+
+  /** Delete products, clearing inventory reservations first — old TEST
+   *  orders (pre-launch) hold reservations against these variants' inventory
+   *  items, and deleteProductsWorkflow refuses to remove reserved items
+   *  ("Cannot remove following inventory item(s) since they have
+   *  reservations"). Order lines snapshot their data, so the orders
+   *  themselves keep rendering; only their (test) fulfillment link is cut. */
+  const deleteProductsClearingReservations = async (
+    ids: string[],
+    label: string
+  ) => {
+    const { data: variants } = await query.graph({
+      entity: "product_variant",
+      fields: ["id", "sku"],
+      filters: { product_id: ids },
+    })
+    const skus = variants.map((v) => v.sku).filter((s): s is string => !!s)
+    if (skus.length) {
+      const { data: invItems } = await query.graph({
+        entity: "inventory_item",
+        fields: ["id", "sku"],
+        filters: { sku: skus },
+      })
+      if (invItems.length) {
+        const { data: reservations } = await query.graph({
+          entity: "reservation",
+          fields: ["id", "inventory_item_id"],
+          filters: { inventory_item_id: invItems.map((i) => i.id) },
+        })
+        if (reservations.length) {
+          await inventoryService.deleteReservationItems(
+            reservations.map((r) => r.id)
+          )
+          logger.warn(
+            `Cleared ${reservations.length} inventory reservation(s) held by old TEST orders before deleting ${label}.`
+          )
+        }
+      }
+    }
+    await deleteProductsWorkflow(container).run({ input: { ids } })
+  }
 
   // ── Prerequisites from seed-ghana ────────────────────────────────────────
   const { data: channels } = await query.graph({
@@ -75,9 +118,10 @@ export default async function importCatalog({
     filters: { handle: OBSOLETE_PRODUCT_HANDLES },
   })
   if (obsolete.length) {
-    await deleteProductsWorkflow(container).run({
-      input: { ids: obsolete.map((p) => p.id) },
-    })
+    await deleteProductsClearingReservations(
+      obsolete.map((p) => p.id),
+      "obsolete products"
+    )
     logger.info(
       `Deleted ${obsolete.length} obsolete product(s): ${obsolete.map((p) => p.handle).join(", ")}.`
     )
@@ -114,9 +158,10 @@ export default async function importCatalog({
 
   const outdated = existingProducts.filter((p) => versionOf(p) < CATALOG_VERSION)
   if (outdated.length) {
-    await deleteProductsWorkflow(container).run({
-      input: { ids: outdated.map((p) => p.id) },
-    })
+    await deleteProductsClearingReservations(
+      outdated.map((p) => p.id),
+      "outdated catalog products"
+    )
     logger.info(
       `Deleted ${outdated.length} outdated catalog product(s) (catalog_version < ${CATALOG_VERSION}).`
     )
