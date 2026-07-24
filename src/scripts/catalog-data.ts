@@ -44,7 +44,7 @@
  * be client-provided and seeded here (backend-driven), not invented.
  */
 
-export const CATALOG_VERSION = 5
+export const CATALOG_VERSION = 6
 
 export const BOX_MOQ = 25
 
@@ -168,7 +168,7 @@ const RSC_SPECS = {
 export const CATALOG_PRODUCTS: CatalogProduct[] = [
   // ── RSC Cartons — ONE family, Size × Spec ────────────────────────────────
   {
-    title: "RSC Carton",
+    title: "RSC Cartons",
     handle: "rsc-carton",
     category: "RSC Cartons",
     description:
