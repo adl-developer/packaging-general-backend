@@ -12,7 +12,6 @@ import {
   deleteProductsWorkflow,
 } from "@medusajs/medusa/core-flows"
 import {
-  BOX_TIERS,
   CATALOG_PRODUCTS,
   CATALOG_VERSION,
   CATEGORIES,
@@ -43,7 +42,6 @@ export default async function importCatalog({
   const query = container.resolve(ContainerRegistrationKeys.QUERY)
 
   const CURRENCY = "ghs"
-  const round2 = (n: number) => Math.round(n * 100) / 100
   const inventoryService = container.resolve(Modules.INVENTORY)
 
   /** Delete products, clearing inventory reservations first — old TEST
@@ -193,14 +191,12 @@ export default async function importCatalog({
             starts_at: Math.min(...p.variants.map((v) => v.basePrice)),
             features: p.features,
             materials: p.materialsMeta ?? [],
+            material_facets: p.materialFacets ?? [],
             printing: [],
             option_labels: p.optionLabels ?? {},
-            tiers: p.tiered
-              ? [
-                  { min_quantity: p.moq, label: "Base pricing", discount_pct: 0 },
-                  ...BOX_TIERS,
-                ]
-              : [],
+            // v5: bulk-discount tiers removed (never client-approved) — flat
+            // price per variant. Kept as an empty array for old readers.
+            tiers: [],
             ...(p.extraMetadata ?? {}),
           },
           options: p.options,
@@ -210,16 +206,7 @@ export default async function importCatalog({
               title: v.title,
               sku: v.sku,
               options: v.options,
-              prices: [
-                { currency_code: CURRENCY, amount: v.basePrice },
-                ...(p.tiered
-                  ? BOX_TIERS.map((t) => ({
-                      currency_code: CURRENCY,
-                      amount: round2(v.basePrice * (1 - t.discount_pct / 100)),
-                      min_quantity: t.min_quantity,
-                    }))
-                  : []),
-              ],
+              prices: [{ currency_code: CURRENCY, amount: v.basePrice }],
               ...(v.length && v.width && v.height
                 ? { length: v.length, width: v.width, height: v.height }
                 : {}),

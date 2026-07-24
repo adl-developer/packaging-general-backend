@@ -26,8 +26,7 @@
  *  - SKUs extend the client's own scheme from the MOQ Pricing Summary tab
  *    (PG-RSC-001-BR = 600³ single wall brown, PG-RSC-002-BR/WH = 400³,
  *    PG-RSC-003-BR = 600³ double wall).
- *  - MOQ tiers follow the client's 25 / 50 / 100 / 250-unit scheme; discount
- *    percentages are placeholders like the prices.
+ *  - MOQs follow the client's 25 / 50 / 100-unit scheme per product.
  *
  * Bump CATALOG_VERSION when editing product/variant shapes — import-catalog
  * deletes + recreates products whose metadata.catalog_version is lower.
@@ -35,16 +34,17 @@
  * Tape (4→1 incl. the old seed cross-sell tapes); bubble-wrap recreated here.
  * v3 (2026-07-24): manager's Sheet2 flow — merged stretch-wrap + bubble-wrap
  * into ONE `wrap` product with a Type choice (option title Material).
+ * v4 (2026-07-24): material FACETS — the Medusa Material option still holds
+ * the real manufactured spec ("Single Wall — Brown"), but metadata
+ * `material_facets` + per-material `facets` let the storefront render it as
+ * SEPARATE sections (Board Grade / Colour / Flute Type) per the manager's
+ * flow, without ever offering a combination that doesn't exist.
+ * v5 (2026-07-24): removed bulk-discount tiers (never client-approved) —
+ * single flat price per variant. If tiers return, thresholds/discounts must
+ * be client-provided and seeded here (backend-driven), not invented.
  */
 
-export const CATALOG_VERSION = 3
-
-/** Client MOQ tier scheme (base tier = MOQ itself, added per product). */
-export const BOX_TIERS = [
-  { min_quantity: 50, label: "Bulk discount", discount_pct: 5 },
-  { min_quantity: 100, label: "Volume discount", discount_pct: 10 },
-  { min_quantity: 250, label: "Best pricing", discount_pct: 15 },
-]
+export const CATALOG_VERSION = 5
 
 export const BOX_MOQ = 25
 
@@ -53,7 +53,7 @@ export interface CatalogVariant {
   sku: string
   /** Option values keyed by option title (Size / Material). */
   options: Record<string, string>
-  /** Placeholder base GHS unit price (tier discounts applied on top). */
+  /** Placeholder GHS unit price (flat — no quantity tiers). */
   basePrice: number
   /** Outer dimensions in mm (storefront renders size labels from these). */
   length?: number
@@ -72,12 +72,25 @@ export interface CatalogProduct {
   /** Human labels for option sections, e.g. { Size: "Width", Material:
    *  "Colour" }. Mirrored to metadata.option_labels for the customizer. */
   optionLabels?: Record<string, string>
-  /** Mirrored into metadata.materials — descriptions for the second axis. */
-  materialsMeta?: { value: string; description: string }[]
+  /** Mirrored into metadata.materials — descriptions for the second axis.
+   *  `facets` decomposes a composite Material value into per-facet values
+   *  (keys match materialFacets[].key). */
+  materialsMeta?: {
+    value: string
+    description: string
+    facets?: Record<string, string>
+  }[]
+  /** Mirrored into metadata.material_facets — when present, the storefront
+   *  renders one customizer section PER FACET (e.g. Board Grade / Colour /
+   *  Flute Type) instead of a single combined Material section. Only facet
+   *  combinations that map to a real material value are selectable. */
+  materialFacets?: {
+    key: string
+    label: string
+    values: { value: string; description: string }[]
+  }[]
   /** Extra metadata merged in (e.g. cross_sell, unit_label). */
   extraMetadata?: Record<string, unknown>
-  /** true → box MOQ tiers apply; false → single flat price (accessories). */
-  tiered: boolean
   options: { title: string; values: string[] }[]
   variants: CatalogVariant[]
 }
@@ -165,13 +178,50 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
     moq: BOX_MOQ,
     weight: 400,
     features: ["8 stock sizes", "Single or double wall", "Brown or white"],
-    optionLabels: { Size: "Size", Material: "Board & Colour" },
+    optionLabels: { Size: "Dimensions", Material: "Board & Colour" },
     materialsMeta: [
-      { value: RSC_SPECS.swBrown, description: "Kraft brown, single wall C-flute" },
-      { value: RSC_SPECS.swWhite, description: "White finish, single wall C-flute" },
-      { value: RSC_SPECS.dwBrown, description: "Kraft brown, double wall BC-flute — extra strength" },
+      {
+        value: RSC_SPECS.swBrown,
+        description: "Kraft brown, single wall C-flute",
+        facets: { board: "Single Wall", colour: "Brown", flute: "C-Flute" },
+      },
+      {
+        value: RSC_SPECS.swWhite,
+        description: "White finish, single wall C-flute",
+        facets: { board: "Single Wall", colour: "White", flute: "C-Flute" },
+      },
+      {
+        value: RSC_SPECS.dwBrown,
+        description: "Kraft brown, double wall BC-flute — extra strength",
+        facets: { board: "Double Wall", colour: "Brown", flute: "BC-Flute" },
+      },
     ],
-    tiered: true,
+    materialFacets: [
+      {
+        key: "board",
+        label: "Board Grade",
+        values: [
+          { value: "Single Wall", description: "Standard strength — most sizes" },
+          { value: "Double Wall", description: "Heavy duty — extra strength" },
+        ],
+      },
+      {
+        key: "colour",
+        label: "Colour",
+        values: [
+          { value: "Brown", description: "Kraft brown finish" },
+          { value: "White", description: "White outer finish" },
+        ],
+      },
+      {
+        key: "flute",
+        label: "Flute Type",
+        values: [
+          { value: "C-Flute", description: "Standard flute — single wall boards" },
+          { value: "BC-Flute", description: "Double flute — double wall boards" },
+        ],
+      },
+    ],
     options: [
       {
         title: "Size",
@@ -218,7 +268,6 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
     weight: 700,
     features: ["20kg and 25kg capacities", "Die cut ventilated design", "Export grade"],
     optionLabels: { Size: "Capacity" },
-    tiered: true,
     options: [{ title: "Size", values: ["20kg", "25kg"] }],
     variants: [
       { title: "20kg", sku: "PG-DCB-001", options: { Size: "20kg" }, basePrice: 25 },
@@ -235,7 +284,6 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
     moq: BOX_MOQ,
     weight: 500,
     features: ["Ventilated die cut design", "Fresh produce grade"],
-    tiered: true,
     options: [{ title: "Size", values: ["Standard"] }],
     variants: [
       { title: "Standard", sku: "PG-DCB-003", options: { Size: "Standard" }, basePrice: 18 },
@@ -251,7 +299,6 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
     moq: BOX_MOQ,
     weight: 450,
     features: ["Fruit export design", "Stackable die cut tray"],
-    tiered: true,
     options: [{ title: "Size", values: ["Standard"] }],
     variants: [
       { title: "Standard", sku: "PG-DCB-004", options: { Size: "Standard" }, basePrice: 15 },
@@ -267,7 +314,6 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
     moq: BOX_MOQ,
     weight: 500,
     features: ["Small and Large sizes", "Document storage design"],
-    tiered: true,
     options: [{ title: "Size", values: ["Small", "Large"] }],
     variants: [
       { title: "Small", sku: "PG-DCB-006", options: { Size: "Small" }, basePrice: 18 },
@@ -283,7 +329,6 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
     moq: BOX_MOQ,
     weight: 250,
     features: ["Open tray format", "Display and handling"],
-    tiered: true,
     options: [{ title: "Size", values: ["Standard"] }],
     variants: [
       { title: "Standard", sku: "PG-DCB-007", options: { Size: "Standard" }, basePrice: 8 },
@@ -306,7 +351,6 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
       { value: "Brown Kraft", description: "Kraft brown corrugated finish" },
       { value: "White", description: "White coated corrugated finish" },
     ],
-    tiered: true,
     options: [
       { title: "Size", values: ['10"', '12"', '14"', '16"'] },
       { title: "Material", values: ["Brown Kraft", "White"] },
@@ -338,7 +382,6 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
       { value: "No Window", description: "Solid kraft lid" },
       { value: "Window", description: "Clear display window in the lid" },
     ],
-    tiered: true,
     options: [
       {
         title: "Size",
@@ -374,7 +417,6 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
       { value: "Clear", description: "Transparent finish" },
     ],
     extraMetadata: { cross_sell: true, unit_label: "per roll" },
-    tiered: false,
     options: [
       { title: "Size", values: ["48mm", "24mm"] },
       { title: "Material", values: ["Brown", "Clear"] },
@@ -409,7 +451,6 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
       },
     ],
     extraMetadata: { cross_sell: true, unit_label: "per roll" },
-    tiered: false,
     options: [
       {
         title: "Material",
@@ -441,7 +482,6 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
     weight: 500,
     features: ["Void fill and presentation", "Sold per pack"],
     extraMetadata: { unit_label: "per pack" },
-    tiered: false,
     options: [{ title: "Unit", values: ["Pack"] }],
     variants: [
       { title: "Pack", sku: "PG-ACC-007", options: { Unit: "Pack" }, basePrice: 30 },
