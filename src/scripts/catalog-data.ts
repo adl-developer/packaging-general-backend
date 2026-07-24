@@ -33,9 +33,11 @@
  * deletes + recreates products whose metadata.catalog_version is lower.
  * v2 (2026-07-23): family consolidation — merged RSC (3→1), Food Box (2→1),
  * Tape (4→1 incl. the old seed cross-sell tapes); bubble-wrap recreated here.
+ * v3 (2026-07-24): manager's Sheet2 flow — merged stretch-wrap + bubble-wrap
+ * into ONE `wrap` product with a Type choice (option title Material).
  */
 
-export const CATALOG_VERSION = 2
+export const CATALOG_VERSION = 3
 
 /** Client MOQ tier scheme (base tier = MOQ itself, added per product). */
 export const BOX_TIERS = [
@@ -107,6 +109,9 @@ export const OBSOLETE_PRODUCT_HANDLES = [
   // seed-era cross-sell singles → now variants of packaging-tape
   "packaging-tape-brown",
   "packaging-tape-clear",
+  // catalog v2 singles → now variants of the merged wrap product (v3)
+  "stretch-wrap",
+  "bubble-wrap",
 ]
 
 export const OBSOLETE_CATEGORY_NAMES = [
@@ -382,34 +387,48 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
     ],
   },
   {
-    title: "Stretch Wrap",
-    handle: "stretch-wrap",
+    title: "Wrap",
+    handle: "wrap",
     category: "Packaging Accessories",
     description:
-      "Stretch/shrink film for pallet wrapping and load securing.",
+      "Protective wrap sold per roll — stretch/shrink film for pallet " +
+      "wrapping and load securing, or bubble wrap for fragile goods and " +
+      "void fill.",
     moq: 1,
-    weight: 1500,
-    features: ["Pallet wrapping", "Sold per roll"],
-    extraMetadata: { unit_label: "per roll" },
-    tiered: false,
-    options: [{ title: "Unit", values: ["Roll"] }],
-    variants: [
-      { title: "Roll", sku: "PG-ACC-005", options: { Unit: "Roll" }, basePrice: 45 },
+    weight: 900,
+    features: ["Stretch/shrink film or bubble wrap", "Sold per roll"],
+    optionLabels: { Material: "Type" },
+    materialsMeta: [
+      {
+        value: "Stretch Wrap / Shrink Film",
+        description: "Pallet wrapping and load securing",
+      },
+      {
+        value: "Bubble Wrap",
+        description: "Protective cushioning and void fill",
+      },
     ],
-  },
-  {
-    title: "Bubble Wrap",
-    handle: "bubble-wrap",
-    category: "Packaging Accessories",
-    description: "Protective bubble wrap for fragile goods and void fill.",
-    moq: 1,
-    weight: 300,
-    features: ["Protective cushioning", "Sold per roll"],
     extraMetadata: { cross_sell: true, unit_label: "per roll" },
     tiered: false,
-    options: [{ title: "Unit", values: ["Roll"] }],
+    options: [
+      {
+        title: "Material",
+        values: ["Stretch Wrap / Shrink Film", "Bubble Wrap"],
+      },
+    ],
     variants: [
-      { title: "Roll", sku: "PG-ACC-006", options: { Unit: "Roll" }, basePrice: 22 },
+      {
+        title: "Stretch Wrap / Shrink Film",
+        sku: "PG-ACC-005",
+        options: { Material: "Stretch Wrap / Shrink Film" },
+        basePrice: 45,
+      },
+      {
+        title: "Bubble Wrap",
+        sku: "PG-ACC-006",
+        options: { Material: "Bubble Wrap" },
+        basePrice: 22,
+      },
     ],
   },
   {
