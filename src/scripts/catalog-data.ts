@@ -44,7 +44,7 @@
  * be client-provided and seeded here (backend-driven), not invented.
  */
 
-export const CATALOG_VERSION = 6
+export const CATALOG_VERSION = 7
 
 export const BOX_MOQ = 25
 
@@ -377,7 +377,7 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
     moq: BOX_MOQ,
     weight: 100,
     features: ["800ml to 2000ml", "With or without window", "Grease-resistant food board"],
-    optionLabels: { Size: "Size", Material: "Window" },
+    optionLabels: { Size: "Volume", Material: "Window" },
     materialsMeta: [
       { value: "No Window", description: "Solid kraft lid" },
       { value: "Window", description: "Clear display window in the lid" },
