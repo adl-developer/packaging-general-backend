@@ -1,6 +1,7 @@
 import { Logger } from "@medusajs/framework/types"
 import nodemailer, { Transporter, TransportOptions } from "nodemailer"
 
+import type { AlertRow } from "../../jobs/stock-alert-diff"
 import { accountNoticeEmail } from "./templates/account-notice"
 import { accountWelcomeEmail } from "./templates/account-welcome"
 import { orderConfirmationEmail, OrderItemLine, OrderAddress } from "./templates/order-confirmation"
@@ -11,6 +12,7 @@ import {
 } from "./templates/order-invoice"
 import { orderStatusEmail, OrderStatusEmailOptions } from "./templates/order-status"
 import { passwordResetEmail } from "./templates/password-reset"
+import { renderStockAlertEmail } from "./templates/stock-alert"
 import { verifyEmailEmail } from "./templates/verify-email"
 
 type Deps = { logger?: Logger }
@@ -327,6 +329,15 @@ class EmailModuleService {
       text,
       tag: `order-status-${opts.status}`,
     })
+  }
+
+  /** Internal low-stock notice. `to` is the admin team, not a customer. */
+  async sendStockAlert(opts: { to: string[]; rows: AlertRow[] }) {
+    if (!opts.to.length || !opts.rows.length) {
+      return { sent: false, skipped: true, error: "no recipients or no rows" }
+    }
+    const { subject, html, text } = renderStockAlertEmail(opts.rows)
+    return this.send({ to: opts.to, subject, html, text, tag: "stock-alert" })
   }
 }
 
