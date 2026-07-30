@@ -50,6 +50,14 @@ export async function POST(
       description: reason,
       created_by: actor.id ?? undefined,
       metadata: { held_by_name: actor.name },
+      // Without this, Medusa's inventory module refuses to create a
+      // reservation once quantity exceeds what's available — a blocking
+      // policy the client explicitly rejected. Inventory here is advisory
+      // only, so a staff hold is deliberately allowed to over-commit; the
+      // UI warns instead. This applies ONLY to staff holds — order
+      // reservations (created by Medusa's own checkout flow) are untouched
+      // and should keep enforcing real stock levels.
+      allow_backorder: true,
     },
   ])
 
