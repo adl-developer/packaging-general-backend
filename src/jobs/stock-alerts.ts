@@ -74,21 +74,24 @@ export default async function checkStockAlerts(container: MedusaContainer) {
     return
   }
 
+  // Only attempt a send (and only resolve recipients) when there is
+  // something newly crossed to report — recovered-only runs never touch
+  // email at all.
+  let recipients: string[] = []
+  let sendResult: { sent: boolean; error?: string } | null = null
   if (crossed.length) {
-    const recipients = await adminEmails(query)
+    recipients = await adminEmails(query)
     if (!recipients.length) {
       // No one to tell means the alert would be lost silently if we stamped
       // it anyway — leave it unstamped so the next run tries again.
       logger.warn?.("[stock-alerts] no admin users to notify — not stamping")
     } else {
-      const result = await email.sendStockAlert({ to: recipients, rows: crossed })
-      if (!result.sent) {
+      sendResult = await email.sendStockAlert({ to: recipients, rows: crossed })
+      if (!sendResult.sent) {
         // Do NOT stamp on a failed send, or the alert is lost forever — the
         // next hourly run is the retry.
-        logger.error?.(`[stock-alerts] send failed (${result.error}) — will retry next run`)
+        logger.error?.(`[stock-alerts] send failed (${sendResult.error}) — will retry next run`)
       } else {
-        const stamp = new Date().toISOString()
-        await stampAlerts(inventory, crossed.map((r) => r.inventoryItemId), stamp)
         logger.info?.(
           `[stock-alerts] alerted ${crossed.length} item(s) to ${recipients.length} admin(s)`
         )
@@ -96,9 +99,22 @@ export default async function checkStockAlerts(container: MedusaContainer) {
     }
   }
 
-  if (recovered.length) {
-    await stampAlerts(inventory, recovered.map((r) => r.inventoryItemId), null)
-    logger.info?.(`[stock-alerts] cleared ${recovered.length} recovered item(s)`)
+  // The "never stamp unless the email actually went out" decision is a pure
+  // function (see planStampWrites below) precisely so it can't be silently
+  // broken by a future reorder of the branches above without a test noticing.
+  const plan = planStampWrites({
+    crossed,
+    recovered,
+    recipientCount: recipients.length,
+    sendResult,
+  })
+
+  if (plan.toStamp.length) {
+    await stampAlerts(inventory, plan.toStamp, new Date().toISOString())
+  }
+  if (plan.toClear.length) {
+    await stampAlerts(inventory, plan.toClear, null)
+    logger.info?.(`[stock-alerts] cleared ${plan.toClear.length} recovered item(s)`)
   }
 }
 
@@ -150,6 +166,46 @@ export type RawProduct = {
 export function normalizeAlertedAt(raw: unknown): string | null {
   if (typeof raw !== "string") return null
   return raw.trim() === "" ? null : raw
+}
+
+export type StampPlan = {
+  /** inventoryItemIds to write a fresh `low_stock_alerted_at` stamp onto. */
+  toStamp: string[]
+  /** inventoryItemIds to clear `low_stock_alerted_at` from (recovered). */
+  toClear: string[]
+}
+
+/**
+ * Pure decision: given what `diffAlerts` found and how the notification
+ * attempt went, which inventory items should actually be stamped or cleared?
+ *
+ * "Never stamp unless the email actually went out" is the entire reason this
+ * job exists — a stamp written after a failed send, or with no recipients,
+ * loses that alert permanently, because `diffAlerts` will then see an
+ * `alertedAt` and never re-report it. Isolating the decision here means a
+ * future edit that reorders the if/else branches in `checkStockAlerts`
+ * around it gets caught by a plain assertion on this function, with no
+ * container, email service, or inventory fake required.
+ */
+export function planStampWrites(params: {
+  crossed: AlertRow[]
+  recovered: AlertRow[]
+  /** How many admin addresses `adminEmails` resolved (0 if none, or if no
+   *  crossed rows meant it was never queried). */
+  recipientCount: number
+  /** null when no send was attempted (no crossed rows, or no recipients). */
+  sendResult: { sent: boolean } | null
+}): StampPlan {
+  const { crossed, recovered, recipientCount, sendResult } = params
+  const delivered =
+    crossed.length > 0 && recipientCount > 0 && sendResult?.sent === true
+  return {
+    toStamp: delivered ? crossed.map((r) => r.inventoryItemId) : [],
+    // Recovery never depends on the send outcome — a recovered row by
+    // definition already has a stamp to clear regardless of whether this
+    // run had anything newly crossed to email about.
+    toClear: recovered.map((r) => r.inventoryItemId),
+  }
 }
 
 /**
