@@ -1,0 +1,137 @@
+import type {
+  AuthenticatedMedusaRequest,
+  MedusaResponse,
+} from "@medusajs/framework/http"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import {
+  ORDER_ITEM_DETAIL_FIELDS,
+  orderItemQuantity,
+} from "../../../../utils/order-items"
+import { buildInventoryPayload, type RawProduct } from "./aggregate"
+
+/** Orders scanned for the date-scoped "Ordered in range" column. Same posture
+ *  as the dashboard route's REVENUE_SCAN_CAP — fine at launch scale. */
+const ORDER_SCAN_CAP = 1000
+
+/**
+ * Everything the admin Inventory screen needs, in one request.
+ *
+ * Medusa has no endpoint returning product → variant → inventory level →
+ * reservations together, and the order-vs-staff reservation split is our
+ * semantics rather than Medusa's, so the join and the arithmetic happen here.
+ * The arithmetic itself lives in ./aggregate.ts and is unit-tested.
+ */
+export async function GET(
+  req: AuthenticatedMedusaRequest,
+  res: MedusaResponse
+) {
+  const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
+
+  // ── Stock location. The seed creates exactly one; multi-location is out of
+  //    scope, so we anchor everything to the first.
+  const { data: locations } = await query.graph({
+    entity: "stock_location",
+    fields: ["id"],
+    pagination: { skip: 0, take: 1 },
+  })
+  const locationId = locations?.[0]?.id
+  if (!locationId) {
+    res.json({
+      location_id: "",
+      products: [],
+      stats: {
+        products_tracked: 0,
+        total_stock: 0,
+        units_reserved: 0,
+        stock_alerts: 0,
+      },
+    })
+    return
+  }
+
+  // ── Catalog + inventory + reservations in one graph walk.
+  //    `variants.inventory` is the link fieldAlias for the InventoryItem and
+  //    resolves to a LIST even though a variant has one item.
+  const { data: products } = await query.graph({
+    entity: "product",
+    fields: [
+      "id",
+      "title",
+      "categories.name",
+      "variants.id",
+      "variants.title",
+      "variants.sku",
+      "variants.inventory.id",
+      "variants.inventory.metadata",
+      "variants.inventory.location_levels.location_id",
+      "variants.inventory.location_levels.stocked_quantity",
+      "variants.inventory.reservation_items.id",
+      "variants.inventory.reservation_items.quantity",
+      "variants.inventory.reservation_items.line_item_id",
+      "variants.inventory.reservation_items.description",
+      "variants.inventory.reservation_items.created_at",
+    ],
+    filters: { status: "published" },
+  })
+
+  // ── Date-scoped ordered units. The ONLY figure the range affects.
+  const orderedInRange = await sumOrderedUnits(
+    query,
+    typeof req.query.start === "string" ? req.query.start : undefined,
+    typeof req.query.end === "string" ? req.query.end : undefined
+  )
+
+  res.json(
+    buildInventoryPayload({
+      locationId,
+      products: products as RawProduct[],
+      orderedInRange,
+    })
+  )
+}
+
+type GraphQuery = { graph: (cfg: Record<string, unknown>) => Promise<{ data: unknown[] }> }
+
+/**
+ * variantId → units ordered, over the requested window.
+ *
+ * ⚠ Quantity MUST come through orderItemQuantity(): a raw query.graph on
+ * `order` returns `items.quantity` as undefined — it lives on `items.detail`.
+ * Reading it directly is the documented cause of a past "Qty undefined" bug.
+ */
+async function sumOrderedUnits(
+  query: GraphQuery,
+  start?: string,
+  end?: string
+): Promise<Map<string, number>> {
+  const filters: Record<string, unknown> = {}
+  if (start || end) {
+    const createdAt: Record<string, string> = {}
+    if (start) createdAt.$gte = `${start}T00:00:00.000Z`
+    if (end) createdAt.$lte = `${end}T23:59:59.999Z`
+    filters.created_at = createdAt
+  }
+
+  const { data: orders } = await query.graph({
+    entity: "order",
+    fields: ["id", "status", "items.variant_id", ...ORDER_ITEM_DETAIL_FIELDS],
+    filters,
+    pagination: { skip: 0, take: ORDER_SCAN_CAP },
+  })
+
+  const totals = new Map<string, number>()
+  type RawOrder = {
+    status?: string | null
+    items?: ({ variant_id?: string | null } & Parameters<typeof orderItemQuantity>[0])[] | null
+  }
+  for (const order of orders as RawOrder[]) {
+    // A cancelled order didn't consume anything.
+    if (order.status === "canceled") continue
+    for (const item of order.items ?? []) {
+      const variantId = item?.variant_id
+      if (!variantId) continue
+      totals.set(variantId, (totals.get(variantId) ?? 0) + orderItemQuantity(item))
+    }
+  }
+  return totals
+}
