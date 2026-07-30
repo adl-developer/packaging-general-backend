@@ -2,7 +2,7 @@ import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import type { MedusaContainer } from "@medusajs/framework/types"
 
 import { EMAIL_MODULE } from "../../modules/email"
-import type { AlertRow } from "../stock-alert-diff"
+import type { AlertRow } from "../../utils/stock-alert-diff"
 import checkStockAlerts, {
   buildAlertRow,
   normalizeAlertedAt,

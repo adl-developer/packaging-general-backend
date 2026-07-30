@@ -1,7 +1,7 @@
 import { Logger } from "@medusajs/framework/types"
 import nodemailer, { Transporter, TransportOptions } from "nodemailer"
 
-import type { AlertRow } from "../../jobs/stock-alert-diff"
+import type { AlertRow } from "../../utils/stock-alert-diff"
 import { accountNoticeEmail } from "./templates/account-notice"
 import { accountWelcomeEmail } from "./templates/account-welcome"
 import { orderConfirmationEmail, OrderItemLine, OrderAddress } from "./templates/order-confirmation"

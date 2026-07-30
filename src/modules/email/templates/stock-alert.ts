@@ -1,4 +1,4 @@
-import type { AlertRow } from "../../../jobs/stock-alert-diff"
+import type { AlertRow } from "../../../utils/stock-alert-diff"
 import {
   detailsCard,
   escapeHtml,

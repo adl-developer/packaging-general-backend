@@ -5,7 +5,7 @@ import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { EMAIL_MODULE } from "../modules/email"
 import type EmailModuleService from "../modules/email/service"
 import { readThreshold } from "../api/admin/pg/inventory/aggregate"
-import { diffAlerts, type AlertRow } from "./stock-alert-diff"
+import { diffAlerts, type AlertRow } from "../utils/stock-alert-diff"
 
 /**
  * Hourly low-stock check.
