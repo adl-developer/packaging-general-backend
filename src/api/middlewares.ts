@@ -9,6 +9,7 @@ import {
 import * as Sentry from "@sentry/node";
 import { accountMiddlewares } from "./store/account/middlewares";
 import { emailVerificationMiddlewares } from "./store/email-verification/middlewares";
+import { orderCompletionFailedMiddlewares } from "./store/order-completion-failed/middlewares";
 import { orderLookupMiddlewares } from "./store/order-lookup/middlewares";
 import { createRateLimiter } from "./utils/rate-limit";
 import { rejectRevokedTokens } from "./utils/token-denylist";
@@ -75,6 +76,7 @@ export default defineMiddlewares({
       middlewares: [authenticate("customer", ["bearer"])],
     },
     ...orderLookupMiddlewares,
+    ...orderCompletionFailedMiddlewares,
     ...accountMiddlewares,
     ...emailVerificationMiddlewares,
     {

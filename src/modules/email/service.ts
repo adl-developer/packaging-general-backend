@@ -6,6 +6,10 @@ import { accountNoticeEmail } from "./templates/account-notice"
 import { accountWelcomeEmail } from "./templates/account-welcome"
 import { orderConfirmationEmail, OrderItemLine, OrderAddress } from "./templates/order-confirmation"
 import {
+  orderCompletionFailedEmail,
+  ShortLineItem,
+} from "./templates/order-completion-failed"
+import {
   INVOICE_QR_CID,
   orderInvoiceEmail,
   OrderInvoiceEmailOptions,
@@ -338,6 +342,45 @@ class EmailModuleService {
     }
     const { subject, html, text } = renderStockAlertEmail(opts.rows)
     return this.send({ to: opts.to, subject, html, text, tag: "stock-alert" })
+  }
+
+  /**
+   * Staff alert for the "Paystack succeeded but cart.complete() failed" gap
+   * (see templates/order-completion-failed.ts) — money taken, no order
+   * created, a human must refund or fulfil manually. Sent to
+   * EMAIL_ADMIN_RECIPIENT rather than a caller-supplied `to`: unlike
+   * sendStockAlert (whose job resolves every admin user via query.graph),
+   * the store route that triggers this has no query handle worth wiring in
+   * for a single fixed ops address. Missing/unset recipient just drops the
+   * alert (logged) — never throws, matching this module's contract.
+   */
+  async sendOrderCompletionFailedAlert(opts: {
+    reference: string
+    cart_id: string
+    customer_email?: string | null
+    short_items?: ShortLineItem[] | null
+    reason?: string | null
+  }) {
+    const to = this.adminRecipients_()
+    if (!to.length) {
+      this.logger_?.warn?.(
+        "[email] EMAIL_ADMIN_RECIPIENT not set — order-completion-failed alert " +
+          `dropped (reference=${opts.reference}, cart=${opts.cart_id})`
+      )
+      return { sent: false, skipped: true, error: "no admin recipient configured" }
+    }
+    const { subject, html, text } = orderCompletionFailedEmail(opts)
+    return this.send({ to, subject, html, text, tag: "order-completion-failed" })
+  }
+
+  /** EMAIL_ADMIN_RECIPIENT, comma/semicolon separated, trimmed, empties dropped. */
+  private adminRecipients_(): string[] {
+    const raw = process.env.EMAIL_ADMIN_RECIPIENT
+    if (!raw) return []
+    return raw
+      .split(/[,;]/)
+      .map((s) => s.trim())
+      .filter(Boolean)
   }
 }
 
