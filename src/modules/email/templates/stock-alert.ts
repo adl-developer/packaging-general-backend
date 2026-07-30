@@ -1,5 +1,6 @@
 import type { AlertRow } from "../../../utils/stock-alert-diff"
 import {
+  adminUrl,
   detailsCard,
   escapeHtml,
   eyebrow,
@@ -7,7 +8,6 @@ import {
   paragraph,
   renderBrandedEmail,
   renderPlainText,
-  siteUrl,
   type DetailRow,
 } from "./base"
 
@@ -40,6 +40,15 @@ export function renderStockAlertEmail(rows: AlertRow[]): {
     valueHtml: escapeHtml(`${r.available} left · alert at ${r.threshold}`),
   }))
 
+  // ADMIN_URL is a separate deploy from the storefront (siteUrl()) — an
+  // "Inventory" link must never point there. When ADMIN_URL isn't
+  // configured, degrade to a plain-text instruction rather than a link that
+  // sends staff to the shop (see adminUrl()'s doc in ./base.ts).
+  const admin = adminUrl()
+  const restockLine = admin
+    ? `Review and restock in the admin portal: <a href="${escapeHtml(`${admin}/inventory`)}">Inventory</a>.`
+    : "Review and restock in the admin portal."
+
   const bodyHtml = [
     eyebrow("Inventory Alert"),
     heading(count === 1 ? "An item is running low" : `${count} items are running low`),
@@ -49,9 +58,7 @@ export function renderStockAlertEmail(rows: AlertRow[]): {
         : "The following items have reached their stock alert levels."
     ),
     detailsCard("Items Below Threshold", detailRows),
-    paragraph(
-      `Review and restock in the admin portal: <a href="${escapeHtml(siteUrl())}">Inventory</a>.`
-    ),
+    paragraph(restockLine),
     paragraph(
       "You'll only get this once per item — a follow-up is sent if it drops again after recovering.",
       { muted: true, marginTop: 16 }
@@ -84,8 +91,10 @@ export function renderStockAlertEmail(rows: AlertRow[]): {
     text: renderPlainText({
       title: subject,
       body: bodyText,
-      ctaLabel: "Open Inventory",
-      ctaUrl: siteUrl(),
+      // Omitted entirely (not the storefront) when ADMIN_URL isn't set —
+      // renderPlainText only emits the CTA line when both are present, and
+      // bodyText above already carries the plain-text restock instruction.
+      ...(admin ? { ctaLabel: "Open Inventory", ctaUrl: `${admin}/inventory` } : {}),
     }),
   }
 }

@@ -14,8 +14,12 @@ import { resolveVariantInventory } from "../../resolve"
  * a human" without inventing a parallel model. `description` carries the
  * reason, so a hold can be explained months later.
  *
- * Holding MORE than is available is deliberately permitted: inventory here is
- * advisory and must never block operations. The UI warns instead.
+ * Holding MORE than is available is deliberately permitted for staff holds
+ * ONLY — a manufacturer can legitimately commit units still in production
+ * before they're physically in stock. Customer checkout is a hard block at
+ * zero available (all catalog variants are manage_inventory=true,
+ * allow_backorder=false); this route's over-commit allowance does not
+ * change that. The UI warns instead of blocking the hold.
  */
 export async function POST(
   req: AuthenticatedMedusaRequest,
@@ -51,12 +55,13 @@ export async function POST(
       created_by: actor.id ?? undefined,
       metadata: { held_by_name: actor.name },
       // Without this, Medusa's inventory module refuses to create a
-      // reservation once quantity exceeds what's available — a blocking
-      // policy the client explicitly rejected. Inventory here is advisory
-      // only, so a staff hold is deliberately allowed to over-commit; the
-      // UI warns instead. This applies ONLY to staff holds — order
-      // reservations (created by Medusa's own checkout flow) are untouched
-      // and should keep enforcing real stock levels.
+      // reservation once quantity exceeds what's available. That refusal is
+      // exactly right for a customer order — checkout is a hard block at
+      // zero available — but wrong for a staff hold, where a manufacturer
+      // can legitimately commit units still in production. So
+      // allow_backorder is set here, and ONLY here: order reservations
+      // (created by Medusa's own checkout flow) are untouched and must
+      // keep enforcing real stock levels.
       allow_backorder: true,
     },
   ])

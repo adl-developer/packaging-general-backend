@@ -46,6 +46,20 @@ export function siteUrl(): string {
 }
 
 /**
+ * The admin portal's origin — a SEPARATE deploy from the storefront (its own
+ * port locally, its own Vercel/host in prod). There is no honest fallback to
+ * `siteUrl()` here: an admin-facing email that links "Inventory" to the
+ * customer storefront sends staff to the wrong app. Returns null when unset
+ * so callers can degrade to plain text instead of promising a link that
+ * doesn't go anywhere useful.
+ */
+export function adminUrl(): string | null {
+  const raw = process.env.ADMIN_URL
+  if (!raw || !raw.trim()) return null
+  return raw.trim().replace(/\/+$/, "")
+}
+
+/**
  * Turn a tracking link into an invoice link — the track page opens the
  * invoice dialog when `invoice=1` is present. Every "View Invoice" CTA must
  * go through this; a bare track URL just drops the customer on the tracking

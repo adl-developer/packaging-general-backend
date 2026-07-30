@@ -101,6 +101,35 @@ describe("buildInventoryPayload", () => {
     expect(out.products[0].total_stock).toBe(510)
   })
 
+  it("reports mixed AND in_alert when one variant has no threshold (null) and the other's is set and breached", () => {
+    // This is the real-world trigger: an operator set a threshold on one
+    // variant and never touched the others, which readThreshold reports as
+    // `null` for the untouched ones — not the same value repeated. The
+    // product-level `in_alert` must still fire from the thresholded variant
+    // even though the row reads "Mixed" (see inventory-table.tsx AlertCell,
+    // which must render the bell + alert colour here, not neutral).
+    const p = product()
+    // var_1 (existing) keeps threshold 100, stocked 200 -> available 50 -> in_alert
+    p.variants[0].inventory[0].location_levels[0].stocked_quantity = 200
+    p.variants.push({
+      id: "var_2",
+      title: "Large",
+      sku: "RSC-L",
+      inventory: [
+        {
+          id: "iitem_2",
+          metadata: {}, // no low_stock_threshold set -> readThreshold() is null
+          location_levels: [{ location_id: LOC, stocked_quantity: 500, reserved_quantity: 0 }],
+          reservation_items: [],
+        },
+      ],
+    } as never)
+    const out = buildInventoryPayload({ locationId: LOC, products: [p], orderedInRange: new Map() })
+    expect(out.products[0].threshold_mixed).toBe(true)
+    expect(out.products[0].threshold).toBeNull()
+    expect(out.products[0].in_alert).toBe(true)
+  })
+
   it("ignores levels at other stock locations", () => {
     const p = product()
     p.variants[0].inventory[0].location_levels.push({

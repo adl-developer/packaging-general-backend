@@ -19,8 +19,10 @@ import { diffAlerts, type AlertRow } from "../utils/stock-alert-diff"
  * admin portal's TeamRole is a mock-only type and Medusa v2 has no built-in
  * RBAC), so filtering by role comes later.
  *
- * Inventory is advisory only — this job reads and notifies, it never blocks
- * or alters a sale.
+ * Inventory is a hard block at checkout (zero available stops a customer
+ * from buying), but that enforcement lives entirely in the storefront cart/
+ * checkout path and Medusa's own inventory module — this job reads and
+ * notifies, it never blocks or alters a sale itself.
  */
 export default async function checkStockAlerts(container: MedusaContainer) {
   const logger = container.resolve(ContainerRegistrationKeys.LOGGER)

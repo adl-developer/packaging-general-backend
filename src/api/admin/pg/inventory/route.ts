@@ -75,11 +75,21 @@ export async function GET(
   })
 
   // ── Date-scoped ordered units. The ONLY figure the range affects.
-  const orderedInRange = await sumOrderedUnits(
-    query,
-    typeof req.query.start === "string" ? req.query.start : undefined,
-    typeof req.query.end === "string" ? req.query.end : undefined
-  )
+  //    start/end now live in the URL (the admin screen moved the range to
+  //    search params), which means an operator can hand-edit them — validate
+  //    before they reach the DB layer, or a typo surfaces as "Could not
+  //    reach the commerce backend", wrongly blaming the backend for a bad URL.
+  const rawStart = typeof req.query.start === "string" ? req.query.start : undefined
+  const rawEnd = typeof req.query.end === "string" ? req.query.end : undefined
+  if (rawStart !== undefined && !isIsoDate(rawStart)) {
+    res.status(400).json({ message: `"start" must be a date in YYYY-MM-DD format, got "${rawStart}".` })
+    return
+  }
+  if (rawEnd !== undefined && !isIsoDate(rawEnd)) {
+    res.status(400).json({ message: `"end" must be a date in YYYY-MM-DD format, got "${rawEnd}".` })
+    return
+  }
+  const orderedInRange = await sumOrderedUnits(query, rawStart, rawEnd)
 
   res.json(
     buildInventoryPayload({
@@ -88,6 +98,17 @@ export async function GET(
       orderedInRange,
     })
   )
+}
+
+/** `YYYY-MM-DD` only — the exact shape `sumOrderedUnits` concatenates into an
+ *  ISO instant below. Deliberately not a full date-validity check (e.g.
+ *  "2026-02-30" passes): the goal is to reject the URL-typo case ("lastweek",
+ *  "07/30/2026") before it reaches the DB as a malformed ISO string, not to
+ *  validate calendars. `new Date(...)` downstream still catches truly
+ *  impossible dates by producing an Invalid Date that the query simply
+ *  matches nothing against. */
+function isIsoDate(v: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(v)
 }
 
 type GraphQuery = { graph: (cfg: Record<string, unknown>) => Promise<{ data: unknown[] }> }
@@ -116,7 +137,10 @@ async function sumOrderedUnits(
     entity: "order",
     fields: ["id", "status", "items.variant_id", ...ORDER_ITEM_DETAIL_FIELDS],
     filters,
-    pagination: { skip: 0, take: ORDER_SCAN_CAP },
+    // Deterministic truncation past the cap, biased toward recent orders —
+    // without an `order`, a scan beyond ORDER_SCAN_CAP is an arbitrary
+    // DB-ordered slice, not "the most recent 1,000" (hits `?range=all` first).
+    pagination: { skip: 0, take: ORDER_SCAN_CAP, order: { created_at: "DESC" } },
   })
 
   const totals = new Map<string, number>()
