@@ -107,6 +107,11 @@ export function readThreshold(
   metadata: Record<string, unknown> | null | undefined
 ): number | null {
   const raw = metadata?.low_stock_threshold
+  // A blank/whitespace string is Medusa's own "this key was cleared" residue
+  // (see setThreshold in ./resolve.ts, which writes "" so Medusa's metadata
+  // merge removes the key) — it must never reach Number(), where
+  // Number("") === 0 would misread a cleared threshold as "alert at 0".
+  if (typeof raw === "string" && raw.trim() === "") return null
   const n = typeof raw === "string" ? Number(raw) : raw
   return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : null
 }

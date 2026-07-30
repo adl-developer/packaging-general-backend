@@ -3,7 +3,7 @@ import type {
   MedusaResponse,
 } from "@medusajs/framework/http"
 import {
-  parseThreshold,
+  parseThresholdOrRespond,
   resolveVariantInventory,
   setThreshold,
 } from "../../resolve"
@@ -13,15 +13,11 @@ export async function PATCH(
   req: AuthenticatedMedusaRequest,
   res: MedusaResponse
 ) {
-  const threshold = parseThreshold(
-    (req.body ?? {}) as Record<string, unknown>
+  const threshold = parseThresholdOrRespond(
+    (req.body ?? {}) as Record<string, unknown>,
+    res
   )
-  if (threshold === undefined) {
-    res.status(400).json({
-      message: "threshold must be a whole number of 0 or more, or null to clear it.",
-    })
-    return
-  }
+  if (threshold === undefined) return
 
   const { inventoryItemId } = await resolveVariantInventory(
     req.scope,

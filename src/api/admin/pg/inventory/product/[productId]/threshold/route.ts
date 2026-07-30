@@ -3,7 +3,8 @@ import type {
   MedusaResponse,
 } from "@medusajs/framework/http"
 import {
-  parseThreshold,
+  VariantNotStockManagedError,
+  parseThresholdOrRespond,
   resolveProductVariantIds,
   resolveVariantInventory,
   setThreshold,
@@ -15,15 +16,11 @@ export async function PATCH(
   req: AuthenticatedMedusaRequest,
   res: MedusaResponse
 ) {
-  const threshold = parseThreshold(
-    (req.body ?? {}) as Record<string, unknown>
+  const threshold = parseThresholdOrRespond(
+    (req.body ?? {}) as Record<string, unknown>,
+    res
   )
-  if (threshold === undefined) {
-    res.status(400).json({
-      message: "threshold must be a whole number of 0 or more, or null to clear it.",
-    })
-    return
-  }
+  if (threshold === undefined) return
 
   const variantIds = await resolveProductVariantIds(
     req.scope,
@@ -36,9 +33,13 @@ export async function PATCH(
       const { inventoryItemId } = await resolveVariantInventory(req.scope, variantId)
       await setThreshold(req.scope, inventoryItemId, threshold)
       applied += 1
-    } catch {
-      // Variants without an inventory item aren't stock-managed and simply
-      // have no threshold to set — skipping them is correct, not an error.
+    } catch (err) {
+      // A variant with no inventory item isn't stock-managed — it simply has
+      // no threshold to set, so skip it, not a failure. Anything else (e.g.
+      // the store has no stock location at all) is a real misconfiguration
+      // and must propagate rather than silently reporting variants_updated: 0.
+      if (err instanceof VariantNotStockManagedError) continue
+      throw err
     }
   }
 

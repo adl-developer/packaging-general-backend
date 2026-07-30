@@ -1,4 +1,4 @@
-import { buildInventoryPayload } from "../aggregate"
+import { buildInventoryPayload, readThreshold } from "../aggregate"
 
 const LOC = "sloc_1"
 
@@ -175,5 +175,19 @@ describe("buildInventoryPayload", () => {
       units_reserved: 30,
       stock_alerts: 1,
     })
+  })
+})
+
+describe("readThreshold", () => {
+  // setThreshold (./resolve.ts) clears a threshold by writing "" so Medusa's
+  // metadata merge deletes the key — but the key can still be observed as a
+  // literal "" in the moment before that merge settles, or if something else
+  // writes it directly. Either way it must read back as unset, never as 0.
+  it("treats an empty string as unset, not zero", () => {
+    expect(readThreshold({ low_stock_threshold: "" })).toBeNull()
+  })
+
+  it("treats a whitespace-only string as unset", () => {
+    expect(readThreshold({ low_stock_threshold: "   " })).toBeNull()
   })
 })
