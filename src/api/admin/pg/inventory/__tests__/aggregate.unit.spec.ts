@@ -1,0 +1,179 @@
+import { buildInventoryPayload } from "../aggregate"
+
+const LOC = "sloc_1"
+
+function product(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: "prod_1",
+    title: "Standard Shipping Carton",
+    categories: [{ name: "RSC Cartons" }],
+    variants: [
+      {
+        id: "var_1",
+        title: "Small",
+        sku: "RSC-S",
+        inventory: [
+          {
+            id: "iitem_1",
+            metadata: { low_stock_threshold: 100 } as Record<string, unknown>,
+            location_levels: [
+              { location_id: LOC, stocked_quantity: 500, reserved_quantity: 0 },
+            ],
+            reservation_items: [
+              { id: "res_1", quantity: 120, line_item_id: "li_1", description: null, created_at: "2026-07-01T00:00:00.000Z" },
+              { id: "res_2", quantity: 30, line_item_id: null, description: "Held for Kofi", created_at: "2026-07-02T00:00:00.000Z" },
+            ],
+          },
+        ],
+      },
+    ],
+    ...overrides,
+  }
+}
+
+describe("buildInventoryPayload", () => {
+  it("partitions reservations into orders_used and staff reserved", () => {
+    const out = buildInventoryPayload({
+      locationId: LOC,
+      products: [product()],
+      orderedInRange: new Map(),
+    })
+    const v = out.products[0].variants[0]
+    expect(v.total_stock).toBe(500)
+    expect(v.orders_used).toBe(120)
+    expect(v.reserved).toBe(30)
+    expect(v.available).toBe(350)
+  })
+
+  it("exposes only staff holds in staff_reservations, with the reason", () => {
+    const out = buildInventoryPayload({
+      locationId: LOC,
+      products: [product()],
+      orderedInRange: new Map(),
+    })
+    expect(out.products[0].variants[0].staff_reservations).toEqual([
+      { id: "res_2", quantity: 30, reason: "Held for Kofi", created_at: "2026-07-02T00:00:00.000Z" },
+    ])
+  })
+
+  it("flags a variant in alert when available is at or below its threshold", () => {
+    const p = product()
+    p.variants[0].inventory[0].location_levels[0].stocked_quantity = 200
+    // available = 200 - 120 - 30 = 50, threshold 100
+    const out = buildInventoryPayload({ locationId: LOC, products: [p], orderedInRange: new Map() })
+    expect(out.products[0].variants[0].in_alert).toBe(true)
+    expect(out.products[0].in_alert).toBe(true)
+  })
+
+  it("never alerts a variant with no threshold set", () => {
+    const p = product()
+    p.variants[0].inventory[0].metadata = {}
+    p.variants[0].inventory[0].location_levels[0].stocked_quantity = 0
+    const out = buildInventoryPayload({ locationId: LOC, products: [p], orderedInRange: new Map() })
+    expect(out.products[0].variants[0].threshold).toBeNull()
+    expect(out.products[0].variants[0].in_alert).toBe(false)
+  })
+
+  it("reports a single product threshold when every variant agrees", () => {
+    const out = buildInventoryPayload({ locationId: LOC, products: [product()], orderedInRange: new Map() })
+    expect(out.products[0].threshold).toBe(100)
+    expect(out.products[0].threshold_mixed).toBe(false)
+  })
+
+  it("reports mixed when variant thresholds differ", () => {
+    const p = product()
+    p.variants.push({
+      id: "var_2",
+      title: "Large",
+      sku: "RSC-L",
+      inventory: [
+        {
+          id: "iitem_2",
+          metadata: { low_stock_threshold: 250 },
+          location_levels: [{ location_id: LOC, stocked_quantity: 10, reserved_quantity: 0 }],
+          reservation_items: [],
+        },
+      ],
+    } as never)
+    const out = buildInventoryPayload({ locationId: LOC, products: [p], orderedInRange: new Map() })
+    expect(out.products[0].threshold).toBeNull()
+    expect(out.products[0].threshold_mixed).toBe(true)
+    expect(out.products[0].total_stock).toBe(510)
+  })
+
+  it("ignores levels at other stock locations", () => {
+    const p = product()
+    p.variants[0].inventory[0].location_levels.push({
+      location_id: "sloc_other", stocked_quantity: 9999, reserved_quantity: 0,
+    })
+    const out = buildInventoryPayload({ locationId: LOC, products: [p], orderedInRange: new Map() })
+    expect(out.products[0].variants[0].total_stock).toBe(500)
+  })
+
+  it("maps ordered_in_range per variant and sums it onto the product", () => {
+    const out = buildInventoryPayload({
+      locationId: LOC,
+      products: [product()],
+      orderedInRange: new Map([["var_1", 19000]]),
+    })
+    expect(out.products[0].variants[0].ordered_in_range).toBe(19000)
+    expect(out.products[0].ordered_in_range).toBe(19000)
+  })
+
+  it("clamps available at zero rather than reporting a negative", () => {
+    const p = product()
+    p.variants[0].inventory[0].location_levels[0].stocked_quantity = 0
+    const out = buildInventoryPayload({ locationId: LOC, products: [p], orderedInRange: new Map() })
+    expect(out.products[0].variants[0].available).toBe(0)
+  })
+
+  it("skips variants with no inventory item", () => {
+    const p = product()
+    p.variants.push({ id: "var_3", title: "Service", sku: null, inventory: [] } as never)
+    const out = buildInventoryPayload({ locationId: LOC, products: [p], orderedInRange: new Map() })
+    expect(out.products[0].variants).toHaveLength(1)
+  })
+
+  it("omits products that have no inventory-managed variants", () => {
+    const out = buildInventoryPayload({
+      locationId: LOC,
+      products: [{ id: "prod_2", title: "Print Setup", categories: [], variants: [] }],
+      orderedInRange: new Map(),
+    })
+    expect(out.products).toHaveLength(0)
+  })
+
+  it("aggregates stats: units_reserved counts staff holds only, not order commitments", () => {
+    const p1 = product()
+    p1.variants[0].inventory[0].location_levels[0].stocked_quantity = 200
+    // p1: total_stock 200, orders_used 120, reserved 30, available 50, threshold 100 -> in_alert
+    const p2 = {
+      id: "prod_2",
+      title: "Mailers",
+      categories: [{ name: "Mailers" }],
+      variants: [
+        {
+          id: "var_9",
+          title: "Only",
+          sku: "MAIL-1",
+          inventory: [
+            {
+              id: "iitem_9",
+              metadata: {},
+              location_levels: [{ location_id: LOC, stocked_quantity: 40, reserved_quantity: 0 }],
+              reservation_items: [],
+            },
+          ],
+        },
+      ],
+    }
+    const out = buildInventoryPayload({ locationId: LOC, products: [p1, p2], orderedInRange: new Map() })
+    expect(out.stats).toEqual({
+      products_tracked: 2,
+      total_stock: 240,
+      // 30, not 150 — orders_used (120) must never leak into this figure.
+      units_reserved: 30,
+      stock_alerts: 1,
+    })
+  })
+})
