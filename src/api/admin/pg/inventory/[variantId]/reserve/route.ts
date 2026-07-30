@@ -53,5 +53,7 @@ export async function POST(
     },
   ])
 
-  res.json({ reservation_id: created?.[0]?.id ?? null })
+  // createReservationItems either returns a one-element array or throws —
+  // there is no partial-success case, so no fallback is needed here.
+  res.json({ reservation_id: created[0].id })
 }
