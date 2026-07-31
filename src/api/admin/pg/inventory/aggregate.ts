@@ -52,6 +52,12 @@ export type AggregateInput = {
   products: RawProduct[]
   /** variantId → units ordered inside the selected window. */
   orderedInRange: Map<string, number>
+  /** Set by route.ts when its order scan hit ORDER_SCAN_CAP for the
+   *  requested date range — the "Ordered in range"/"Ordered (all time)"
+   *  figures above may be an undercount, not a wrong-but-complete total.
+   *  Optional so an older caller can omit it and this reads as "not
+   *  sampled", same as today. */
+  sampled?: boolean
 }
 
 export type StaffReservation = {
@@ -99,6 +105,11 @@ export type InventoryPayload = {
     total_stock: number
     units_reserved: number
     stock_alerts: number
+    /** True when the order scan behind "Ordered in range" hit
+     *  ORDER_SCAN_CAP — the figure is a floor, not a complete total.
+     *  Optional so an older backend response still typechecks and simply
+     *  renders as today (never sampled). */
+    sampled?: boolean
   }
 }
 
@@ -220,6 +231,7 @@ export function buildInventoryPayload(input: AggregateInput): InventoryPayload {
       // the Reserved column.
       units_reserved: products.reduce((a, p) => a + p.reserved, 0),
       stock_alerts: products.filter((p) => p.in_alert).length,
+      sampled: input.sampled ?? false,
     },
   }
 }

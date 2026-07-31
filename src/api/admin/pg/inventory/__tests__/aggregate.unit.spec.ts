@@ -172,6 +172,38 @@ describe("buildInventoryPayload", () => {
     expect(out.products).toHaveLength(0)
   })
 
+  it("reports stats.sampled false when the caller doesn't say the order scan was capped", () => {
+    const out = buildInventoryPayload({
+      locationId: LOC,
+      products: [product()],
+      orderedInRange: new Map(),
+    })
+    expect(out.stats.sampled).toBe(false)
+  })
+
+  it("reports stats.sampled false when the caller explicitly says the cap wasn't reached", () => {
+    const out = buildInventoryPayload({
+      locationId: LOC,
+      products: [product()],
+      orderedInRange: new Map(),
+      sampled: false,
+    })
+    expect(out.stats.sampled).toBe(false)
+  })
+
+  it("reports stats.sampled true when the caller says its order scan hit the cap", () => {
+    // route.ts sets this from query.graph's metadata.count exceeding
+    // ORDER_SCAN_CAP — buildInventoryPayload just has to carry it through
+    // onto the response without ever inventing it independently.
+    const out = buildInventoryPayload({
+      locationId: LOC,
+      products: [product()],
+      orderedInRange: new Map(),
+      sampled: true,
+    })
+    expect(out.stats.sampled).toBe(true)
+  })
+
   it("aggregates stats: units_reserved counts staff holds only, not order commitments", () => {
     const p1 = product()
     p1.variants[0].inventory[0].location_levels[0].stocked_quantity = 200
@@ -203,6 +235,7 @@ describe("buildInventoryPayload", () => {
       // 30, not 150 — orders_used (120) must never leak into this figure.
       units_reserved: 30,
       stock_alerts: 1,
+      sampled: false,
     })
   })
 })

@@ -44,6 +44,7 @@ export async function GET(
         total_stock: 0,
         units_reserved: 0,
         stock_alerts: 0,
+        sampled: false,
       },
     })
     return
@@ -89,13 +90,14 @@ export async function GET(
     res.status(400).json({ message: `"end" must be a date in YYYY-MM-DD format, got "${rawEnd}".` })
     return
   }
-  const orderedInRange = await sumOrderedUnits(query, rawStart, rawEnd)
+  const { totals: orderedInRange, sampled } = await sumOrderedUnits(query, rawStart, rawEnd)
 
   res.json(
     buildInventoryPayload({
       locationId,
       products: products as RawProduct[],
       orderedInRange,
+      sampled,
     })
   )
 }
@@ -111,10 +113,15 @@ function isIsoDate(v: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(v)
 }
 
-type GraphQuery = { graph: (cfg: Record<string, unknown>) => Promise<{ data: unknown[] }> }
+type GraphQuery = {
+  graph: (
+    cfg: Record<string, unknown>
+  ) => Promise<{ data: unknown[]; metadata?: { count?: number } }>
+}
 
 /**
- * variantId → units ordered, over the requested window.
+ * variantId → units ordered, over the requested window — plus whether the
+ * scan behind it was truncated.
  *
  * ⚠ Quantity MUST come through orderItemQuantity(): a raw query.graph on
  * `order` returns `items.quantity` as undefined — it lives on `items.detail`.
@@ -124,7 +131,7 @@ async function sumOrderedUnits(
   query: GraphQuery,
   start?: string,
   end?: string
-): Promise<Map<string, number>> {
+): Promise<{ totals: Map<string, number>; sampled: boolean }> {
   const filters: Record<string, unknown> = {}
   if (start || end) {
     const createdAt: Record<string, string> = {}
@@ -133,7 +140,7 @@ async function sumOrderedUnits(
     filters.created_at = createdAt
   }
 
-  const { data: orders } = await query.graph({
+  const { data: orders, metadata } = await query.graph({
     entity: "order",
     fields: ["id", "status", "items.variant_id", ...ORDER_ITEM_DETAIL_FIELDS],
     filters,
@@ -157,5 +164,12 @@ async function sumOrderedUnits(
       totals.set(variantId, (totals.get(variantId) ?? 0) + orderItemQuantity(item))
     }
   }
-  return totals
+
+  // `metadata.count` is the TOTAL matching the filter, independent of
+  // `pagination.take` — the same shape the dashboard route
+  // (`stats.sampled`) and orders-ops route (`truncated`) already use to
+  // detect this. Falls back to the scanned length so a query.graph shape
+  // without metadata still degrades to "not sampled" rather than throwing.
+  const totalMatching = metadata?.count ?? orders.length
+  return { totals, sampled: totalMatching > ORDER_SCAN_CAP }
 }
