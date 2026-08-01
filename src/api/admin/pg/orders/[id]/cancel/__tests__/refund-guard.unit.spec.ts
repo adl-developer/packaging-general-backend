@@ -199,4 +199,31 @@ describe("planRefund", () => {
     })
     expect(result.ok).toBe(false)
   })
+
+  it("allows mode: 'none' with NaN captured (mode never uses payment data)", () => {
+    const result = planRefund({
+      ...base,
+      mode: "none",
+      captured: NaN,
+    })
+    expect(result).toEqual({ ok: true, amount: null })
+  })
+
+  it("allows mode: 'none' with undefined captured (treated as non-finite)", () => {
+    const result = planRefund({
+      ...base,
+      mode: "none",
+      captured: undefined as any,
+    })
+    expect(result).toEqual({ ok: true, amount: null })
+  })
+
+  it("rejects mode: 'none' when already cancelled", () => {
+    const result = planRefund({
+      ...base,
+      mode: "none",
+      alreadyCanceled: true,
+    })
+    expect(result.ok).toBe(false)
+  })
 })

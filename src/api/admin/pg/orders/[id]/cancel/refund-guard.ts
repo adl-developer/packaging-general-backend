@@ -30,7 +30,14 @@ export function planRefund(input: RefundPlanInput): RefundPlan {
     return { ok: false, reason: "This order is already cancelled." }
   }
 
+  // mode: "none" means "cancel without contacting the payment provider".
+  // It never uses captured or alreadyRefunded, so return early before validation.
+  if (input.mode === "none") {
+    return { ok: true, amount: null }
+  }
+
   // Validate upstream payment state: captured and alreadyRefunded must be finite numbers.
+  // Only full/partial modes reach here, and both need valid payment figures.
   if (!Number.isFinite(input.captured)) {
     return {
       ok: false,
@@ -45,10 +52,6 @@ export function planRefund(input: RefundPlanInput): RefundPlan {
   }
 
   const remaining = input.captured - input.alreadyRefunded
-
-  if (input.mode === "none") {
-    return { ok: true, amount: null }
-  }
 
   if (input.captured <= 0) {
     return {
