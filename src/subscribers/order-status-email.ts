@@ -96,6 +96,12 @@ export default async function orderStatusEmailHandler({
       "items.variant_title",
       "items.thumbnail",
       "items.detail.quantity",
+      // Only consumed for status "canceled" (real refund figure below), but
+      // reading it here — rather than threading it through from the caller —
+      // means it's correct regardless of what triggered the cancellation
+      // (this route, the stage route, or Medusa's own admin UI).
+      "payment_collections.status",
+      "payment_collections.refunded_amount",
     ],
   })
 
@@ -126,6 +132,22 @@ export default async function orderStatusEmailHandler({
     0
   )
 
+  // Real refund figure for the cancellation email, so a refunded customer
+  // sees the actual sum rather than generic "any applicable refunds"
+  // wording. Same completed-collection-first pick as the cancel/refund route
+  // and the admin order-detail route. Only set when a refund actually
+  // happened — the template's refund line is otherwise omitted.
+  let refundAmount: number | null = null
+  if (mapped.status === "canceled") {
+    const collections = order.payment_collections ?? []
+    const collection =
+      collections.find((c: any) => c?.status === "completed") ??
+      collections[0] ??
+      null
+    const refunded = Number(collection?.refunded_amount ?? 0)
+    refundAmount = refunded > 0 ? refunded : null
+  }
+
   await emailSvc.sendOrderStatusUpdate({
     to: order.email,
     status: mapped.status,
@@ -144,6 +166,7 @@ export default async function orderStatusEmailHandler({
     quantity_label: totalUnits > 0 ? `${totalUnits} units` : null,
     total: order.total != null ? Number(order.total) : null,
     currency_code: order.currency_code || null,
+    refund_amount: refundAmount,
   })
 }
 

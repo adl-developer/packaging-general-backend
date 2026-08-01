@@ -5,6 +5,16 @@ export const ACTIVITY_TYPES = [
   "claimed",
   "stage_changed",
   "note",
+  // Cancel/refund route (src/api/admin/pg/orders/[id]/cancel/route.ts) —
+  // deliberately distinct from "stage_changed" so the money-moving steps are
+  // individually queryable in the audit trail. "refund_initiated" is written
+  // BEFORE Paystack is called; "cancel_failed_after_refund" is the one
+  // operators must be able to find fast (it also triggers a staff email).
+  "refund_initiated",
+  "refund_failed",
+  "refunded",
+  "cancelled",
+  "cancel_failed_after_refund",
 ] as const
 
 export type ActivityType = (typeof ACTIVITY_TYPES)[number]

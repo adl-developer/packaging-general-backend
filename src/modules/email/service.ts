@@ -6,6 +6,10 @@ import { accountNoticeEmail } from "./templates/account-notice"
 import { accountWelcomeEmail } from "./templates/account-welcome"
 import { orderConfirmationEmail, OrderItemLine, OrderAddress } from "./templates/order-confirmation"
 import {
+  cancelFailedAfterRefundEmail,
+  CancelFailedAfterRefundOptions,
+} from "./templates/cancel-failed-after-refund"
+import {
   orderCompletionFailedEmail,
   ShortLineItem,
 } from "./templates/order-completion-failed"
@@ -371,6 +375,29 @@ class EmailModuleService {
     }
     const { subject, html, text } = orderCompletionFailedEmail(opts)
     return this.send({ to, subject, html, text, tag: "order-completion-failed" })
+  }
+
+  /**
+   * Staff alert for the cancel/refund route's worst-case branch: the
+   * Paystack refund succeeded but the follow-up order cancellation then
+   * failed (see templates/cancel-failed-after-refund.ts) — a live order now
+   * sits under a refunded payment and nothing else will notice on its own.
+   * Same contract as sendOrderCompletionFailedAlert: EMAIL_ADMIN_RECIPIENT
+   * only, never throws, missing recipient just drops the alert (logged).
+   * The route additionally wraps this call in its own try/catch, so a mail
+   * failure here can never mask the original cancellation error.
+   */
+  async sendCancelFailedAfterRefundAlert(opts: CancelFailedAfterRefundOptions) {
+    const to = this.adminRecipients_()
+    if (!to.length) {
+      this.logger_?.warn?.(
+        "[email] EMAIL_ADMIN_RECIPIENT not set — cancel-failed-after-refund " +
+          `alert dropped (order=${opts.order_id}, refunded=${opts.refunded_amount})`
+      )
+      return { sent: false, skipped: true, error: "no admin recipient configured" }
+    }
+    const { subject, html, text } = cancelFailedAfterRefundEmail(opts)
+    return this.send({ to, subject, html, text, tag: "cancel-failed-after-refund" })
   }
 
   /** EMAIL_ADMIN_RECIPIENT, comma/semicolon separated, trimmed, empties dropped. */
