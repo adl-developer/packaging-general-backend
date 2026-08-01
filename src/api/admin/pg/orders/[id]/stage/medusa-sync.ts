@@ -1,5 +1,8 @@
 import type { MedusaContainer } from "@medusajs/framework/types"
-import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import {
+  ContainerRegistrationKeys,
+  MedusaError,
+} from "@medusajs/framework/utils"
 import {
   cancelOrderFulfillmentWorkflow,
   cancelOrderWorkflow,
@@ -8,6 +11,7 @@ import {
   markOrderFulfillmentAsDeliveredWorkflow,
 } from "@medusajs/medusa/core-flows"
 import type { OrderStage } from "../../../../../../modules/order-ops/models/order-assignment"
+import { checkOrderCancelAllowed, orderRefundsEnabled } from "./cancel-guard"
 
 /**
  * Drive Medusa's NATIVE order/fulfillment state from an order-ops stage move,
@@ -166,6 +170,51 @@ export async function syncMedusaToStage(
       if (order.status === "canceled") {
         return
       }
+
+      // ⚠ MONEY GATE — see cancel-guard.ts for the full reasoning. In short:
+      // `cancelOrderWorkflow` below runs `refundCapturedPaymentsWorkflow`
+      // internally, so cancelling a PAID order here reaches the exact Paystack
+      // refund path that `orders/[id]/cancel/route.ts` is parked behind
+      // `PG_ENABLE_ORDER_REFUNDS`. Without this check the stage route is a
+      // second, ungated door onto it. Placed in the sync (not the route) so
+      // every caller — the stage route, the /cancel route, and anything added
+      // later — is covered. Unpaid orders are unaffected and still cancel.
+      const {
+        data: [money],
+      } = await query.graph({
+        entity: "order",
+        filters: { id: orderId },
+        fields: [
+          "id",
+          "payment_collections.captured_amount",
+          "payment_collections.refunded_amount",
+        ],
+      })
+      // Summed across ALL collections: any captured money anywhere on the
+      // order is enough to make cancelling a refund action.
+      const collections = (money?.payment_collections ?? []) as {
+        captured_amount?: number | string | null
+        refunded_amount?: number | string | null
+      }[]
+      const decision = checkOrderCancelAllowed({
+        capturedAmount: collections.reduce(
+          (sum, c) => sum + Number(c?.captured_amount ?? 0),
+          0
+        ),
+        refundedAmount: collections.reduce(
+          (sum, c) => sum + Number(c?.refunded_amount ?? 0),
+          0
+        ),
+        refundsEnabled: orderRefundsEnabled(
+          process.env.PG_ENABLE_ORDER_REFUNDS
+        ),
+      })
+      if (!decision.allowed) {
+        // NOT_ALLOWED → the stage route's `respondSyncError` turns this into a
+        // 400 carrying the reason, exactly like Medusa's own refusals.
+        throw new MedusaError(MedusaError.Types.NOT_ALLOWED, decision.reason)
+      }
+
       // Medusa refuses to cancel an order with live fulfillments, and refuses
       // to cancel a SHIPPED fulfillment at all — so un-shipped ones are
       // cancelled here, and a shipped one makes cancelOrderWorkflow throw

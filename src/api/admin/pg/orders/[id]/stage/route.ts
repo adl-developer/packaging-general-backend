@@ -7,7 +7,8 @@ import { z } from "zod"
 import { ORDER_OPS_MODULE } from "../../../../../../modules/order-ops"
 import { ORDER_STAGES } from "../../../../../../modules/order-ops/models/order-assignment"
 import type OrderOpsModuleService from "../../../../../../modules/order-ops/service"
-import { resolveActor } from "../../../helpers"
+import { resolveActorRole } from "../../../helpers"
+import { roleAtLeast } from "../../../roles"
 import { syncMedusaToStage } from "./medusa-sync"
 
 const bodySchema = z.object({
@@ -24,6 +25,17 @@ const bodySchema = z.object({
  * subscribers all follow from this one endpoint. If Medusa refuses the
  * transition (e.g. cancelling a shipped order), the stage is left unchanged
  * and the operator gets the reason back as a 400.
+ *
+ * ⚠ `stage: "cancelled"` is a MONEY ACTION, not just a label change — it
+ * reaches `cancelOrderWorkflow`, which refunds every captured payment. It is
+ * therefore gated twice, and neither gate is redundant:
+ *   - here, on ROLE: cancelling requires `admin` or above, matching the parked
+ *     `orders/[id]/cancel` route. Every other stage stays open to any
+ *     authenticated portal user (including `order-manager`).
+ *   - in `medusa-sync.ts` via `cancel-guard.ts`, on MONEY: a captured payment
+ *     blocks the cancel entirely while `PG_ENABLE_ORDER_REFUNDS` is unset.
+ * Do not remove either as duplicated by the other — one bounds WHO, the other
+ * bounds WHAT, and the guard also covers callers that never pass through here.
  */
 export async function POST(
   req: AuthenticatedMedusaRequest,
@@ -39,7 +51,15 @@ export async function POST(
   const { stage } = parsed.data
 
   const orderOps = req.scope.resolve<OrderOpsModuleService>(ORDER_OPS_MODULE)
-  const actor = await resolveActor(req)
+  const { actor, role } = await resolveActorRole(req)
+
+  // Real API-side permission, not tab-hiding — see the header comment.
+  if (stage === "cancelled" && !roleAtLeast(role, "admin")) {
+    res.status(403).json({
+      message: "Cancelling an order requires an admin role.",
+    })
+    return
+  }
 
   const assignment = await orderOps.ensureAssignment(req.params.id)
   if (assignment.stage === stage) {
