@@ -6,6 +6,23 @@ const base = {
   alreadyCanceled: false,
 }
 
+/**
+ * Asserts the core invariant: if refund was approved with a numeric amount,
+ * that amount must not exceed the truly available ceiling.
+ */
+function assertInvariant(
+  result: ReturnType<typeof planRefund>,
+  captured: number,
+  alreadyRefunded: number
+) {
+  if (result.ok && typeof result.amount === "number") {
+    // Amount must be finite, positive, and not exceed the ceiling.
+    expect(Number.isFinite(result.amount)).toBe(true)
+    expect(result.amount).toBeGreaterThan(0)
+    expect(result.amount).toBeLessThanOrEqual(captured - alreadyRefunded)
+  }
+}
+
 describe("planRefund", () => {
   it("refunds the full remaining amount in full mode", () => {
     expect(planRefund({ ...base, mode: "full" })).toEqual({
@@ -90,5 +107,96 @@ describe("planRefund", () => {
       alreadyCanceled: false,
     })
     expect(result.ok).toBe(true)
+    assertInvariant(result, 0.3, 0.1 + 0.2 - 0.3)
+  })
+
+  it("clamps partial amount at the boundary (requested === remaining + EPSILON)", () => {
+    // This tests the clamping fix: requested can be accepted within epsilon tolerance,
+    // but the actual amount returned must not exceed remaining.
+    const captured = 100
+    const alreadyRefunded = 0
+    const remaining = captured - alreadyRefunded // 100
+    const requested = remaining + 0.005 // Exactly at epsilon boundary
+    const result = planRefund({
+      ...base,
+      mode: "partial",
+      requested,
+      captured,
+      alreadyRefunded,
+    })
+    expect(result.ok).toBe(true)
+    if (result.ok && typeof result.amount === "number") {
+      // The invariant: returned amount must never exceed remaining.
+      expect(result.amount).toBeLessThanOrEqual(remaining)
+    }
+    assertInvariant(result, captured, alreadyRefunded)
+  })
+
+  it("rejects negative alreadyRefunded", () => {
+    const result = planRefund({
+      ...base,
+      mode: "full",
+      alreadyRefunded: -10,
+    })
+    expect(result.ok).toBe(false)
+  })
+
+  it("rejects alreadyRefunded > captured (over-refunded corruption)", () => {
+    const result = planRefund({
+      ...base,
+      mode: "full",
+      captured: 100,
+      alreadyRefunded: 150, // More refunded than captured — data corruption
+    })
+    expect(result.ok).toBe(false)
+    // Must NOT report the generic "fully refunded" message; should be distinct.
+    if (!result.ok) {
+      expect(result.reason).not.toContain("fully refunded")
+    }
+  })
+
+  it("rejects NaN captured", () => {
+    const result = planRefund({
+      ...base,
+      mode: "full",
+      captured: NaN,
+    })
+    expect(result.ok).toBe(false)
+  })
+
+  it("rejects Infinity captured", () => {
+    const result = planRefund({
+      ...base,
+      mode: "full",
+      captured: Infinity,
+    })
+    expect(result.ok).toBe(false)
+  })
+
+  it("rejects NaN alreadyRefunded", () => {
+    const result = planRefund({
+      ...base,
+      mode: "full",
+      alreadyRefunded: NaN,
+    })
+    expect(result.ok).toBe(false)
+  })
+
+  it("rejects Infinity alreadyRefunded", () => {
+    const result = planRefund({
+      ...base,
+      mode: "full",
+      alreadyRefunded: Infinity,
+    })
+    expect(result.ok).toBe(false)
+  })
+
+  it("rejects negative requested in partial mode", () => {
+    const result = planRefund({
+      ...base,
+      mode: "partial",
+      requested: -1,
+    })
+    expect(result.ok).toBe(false)
   })
 })

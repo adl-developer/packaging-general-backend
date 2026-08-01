@@ -30,6 +30,20 @@ export function planRefund(input: RefundPlanInput): RefundPlan {
     return { ok: false, reason: "This order is already cancelled." }
   }
 
+  // Validate upstream payment state: captured and alreadyRefunded must be finite numbers.
+  if (!Number.isFinite(input.captured)) {
+    return {
+      ok: false,
+      reason: "Payment information is unreadable. Contact support.",
+    }
+  }
+  if (!Number.isFinite(input.alreadyRefunded) || input.alreadyRefunded < 0) {
+    return {
+      ok: false,
+      reason: "Refund history is corrupted. Contact support.",
+    }
+  }
+
   const remaining = input.captured - input.alreadyRefunded
 
   if (input.mode === "none") {
@@ -40,6 +54,15 @@ export function planRefund(input: RefundPlanInput): RefundPlan {
     return {
       ok: false,
       reason: "No captured payment on this order — nothing to refund.",
+    }
+  }
+
+  // Detect over-refunded state: alreadyRefunded > captured.
+  // This is distinct from "fully refunded" and indicates data corruption.
+  if (input.alreadyRefunded > input.captured) {
+    return {
+      ok: false,
+      reason: "Refund amount exceeds the payment captured. Contact support.",
     }
   }
 
@@ -64,8 +87,9 @@ export function planRefund(input: RefundPlanInput): RefundPlan {
   if (requested > remaining + EPSILON) {
     return {
       ok: false,
-      reason: `Refund amount exceeds the ${remaining.toFixed(2)} still available to refund.`,
+      reason: `Refund amount exceeds GH₵${remaining.toFixed(2)} still available to refund.`,
     }
   }
-  return { ok: true, amount: requested }
+  // Clamp to remaining: EPSILON tolerance for noise, but never pay out more than available.
+  return { ok: true, amount: Math.min(requested, remaining) }
 }
