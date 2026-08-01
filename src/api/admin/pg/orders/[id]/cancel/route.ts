@@ -39,6 +39,26 @@ export async function POST(
   req: AuthenticatedMedusaRequest,
   res: MedusaResponse
 ) {
+  // ⚠ SAFETY GATE: This route is parked pending three verified defects:
+  // 1. cancelOrderWorkflow issues its own refund of all captured payments, so
+  //    mode:"none" still refunds in full and mode:"partial" gets topped up to
+  //    full — neither recorded in the order activity log.
+  // 2. The Paystack plugin sends refunds in major units (cedis) while charges
+  //    use minor units (pesewas), resulting in ~1% of the intended amount paid
+  //    out while the system records the full figure.
+  // 3. There is no idempotency, so concurrent requests can both issue a refund.
+  //
+  // The mode:"none" path reaches cancel BEFORE writing any activity row, so
+  // an unapplied migration is NOT a safe park — an explicit off-switch is.
+  // DO NOT turn on PG_ENABLE_ORDER_REFUNDS until all three defects are
+  // resolved. See docs/superpowers/specs/2026-07-31-admin-medusa-wiring-design.md.
+  if (process.env.PG_ENABLE_ORDER_REFUNDS !== "true") {
+    res.status(503).json({
+      message: "Order cancellation and refunds are disabled pending fixes to refund handling. Please cancel via the Medusa admin in the meantime.",
+    })
+    return
+  }
+
   const parsed = bodySchema.safeParse(req.body)
   if (!parsed.success) {
     res.status(400).json({
