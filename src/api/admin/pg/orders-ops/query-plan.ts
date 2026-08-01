@@ -1,0 +1,211 @@
+import type { OrderStage } from "../../../../modules/order-ops/models/order-assignment"
+
+/**
+ * Pure decision logic behind `GET /admin/pg/orders-ops`.
+ *
+ * All of it is here rather than inline in the route so the two things that are
+ * easy to get quietly wrong — page-param bounds, and whether an order with NO
+ * `order_assignment` row belongs in a filtered result — are unit-testable
+ * without a database. See `__tests__/query-plan.unit.spec.ts`.
+ *
+ * ⚠ THE RULE THAT DRIVES EVERYTHING HERE: an order with no assignment row is
+ * implicitly stage "new" and unassigned. `subscribers/order-ops-init.ts`
+ * creates the row on `order.placed` and `scripts/backfill-order-assignments.ts`
+ * fills the gap for older orders, but the route must NOT assume either has
+ * run — a subscriber that failed once, or a not-yet-run backfill, must not
+ * make orders disappear from the default operations view.
+ */
+
+export const DEFAULT_LIMIT = 20
+export const MAX_LIMIT = 100
+
+export type PageParams = { limit: number; offset: number }
+
+export type ParseResult<T> =
+  | { ok: true; value: T }
+  | { ok: false; message: string }
+
+/**
+ * A numeric query param: absent (or empty) falls back, anything that isn't a
+ * clean number is rejected rather than coerced. Express gives repeated params
+ * as arrays, which `String()` turns into "1,2" → NaN → rejected, which is what
+ * we want (silently honouring one of two conflicting values is worse).
+ */
+function readNumber(raw: unknown, fallback: number): number | null {
+  if (raw === undefined || raw === null) {
+    return fallback
+  }
+  const text = String(raw).trim()
+  if (text === "") {
+    return fallback
+  }
+  const n = Number(text)
+  return Number.isFinite(n) ? n : null
+}
+
+/**
+ * `limit`/`offset` for the orders page. The upper bound is named in the 400 so
+ * a caller who asked for 500 learns what the ceiling actually is instead of
+ * silently receiving 100.
+ */
+export function parsePageParams(
+  rawLimit: unknown,
+  rawOffset: unknown
+): ParseResult<PageParams> {
+  const limit = readNumber(rawLimit, DEFAULT_LIMIT)
+  if (limit === null || !Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
+    return {
+      ok: false,
+      message: `limit must be an integer between 1 and ${MAX_LIMIT}`,
+    }
+  }
+
+  const offset = readNumber(rawOffset, 0)
+  if (offset === null || !Number.isInteger(offset) || offset < 0) {
+    return { ok: false, message: "offset must be an integer of 0 or greater" }
+  }
+
+  return { ok: true, value: { limit, offset } }
+}
+
+/** True when at least one further page exists after the one just returned. */
+export function hasMore(
+  total: number,
+  offset: number,
+  returned: number
+): boolean {
+  return offset + returned < total
+}
+
+export type WorkerFilter =
+  | { kind: "any" }
+  | { kind: "unassigned" }
+  | { kind: "user"; id: string }
+
+export function parseWorkerFilter(raw: string | undefined): WorkerFilter {
+  if (!raw) {
+    return { kind: "any" }
+  }
+  if (raw === "unassigned") {
+    return { kind: "unassigned" }
+  }
+  return { kind: "user", id: raw }
+}
+
+/**
+ * Does an order with NO assignment row satisfy these filters?
+ *
+ * It is implicitly stage "new" and unassigned, so: yes for "all stages" or
+ * "new", and yes for "all workers" or "unassigned". A named worker never
+ * matches — nobody has claimed it.
+ *
+ * This is the single most important predicate in the file. Getting it wrong
+ * empties the default operations screen of every untouched order.
+ */
+export function orphanMatchesFilters(
+  stage: OrderStage | "",
+  worker: WorkerFilter
+): boolean {
+  return (stage === "" || stage === "new") && worker.kind !== "user"
+}
+
+/** True when either filter actually narrows anything. */
+export function hasAssignmentFilter(
+  stage: OrderStage | "",
+  worker: WorkerFilter
+): boolean {
+  return stage !== "" || worker.kind !== "any"
+}
+
+/**
+ * The `order_assignment` predicate for rows that MATCH the filters — used to
+ * build the order-id whitelist when orders without a row are excluded anyway.
+ */
+export function assignmentMatchWhere(
+  stage: OrderStage | "",
+  worker: WorkerFilter
+): Record<string, unknown> {
+  const where: Record<string, unknown> = {}
+  if (stage !== "") {
+    where.stage = stage
+  }
+  if (worker.kind === "unassigned") {
+    where.assigned_to_id = null
+  } else if (worker.kind === "user") {
+    where.assigned_to_id = worker.id
+  }
+  return where
+}
+
+/**
+ * The `order_assignment` predicate for rows that DON'T match — the negation of
+ * `assignmentMatchWhere`, used when orders without a row DO match (see
+ * `orphanMatchesFilters`).
+ *
+ * Excluding the misses instead of including the matches is what makes
+ * `?stage=new` return untouched orders: they have no row, so they can't be in
+ * an include list, but they're equally not in the exclude list.
+ *
+ * Returns null when nothing is excluded (no filter active).
+ */
+export function assignmentMissWhere(
+  stage: OrderStage | "",
+  worker: WorkerFilter
+): Record<string, unknown> | null {
+  const negations: Record<string, unknown>[] = []
+  if (stage === "new") {
+    negations.push({ stage: { $ne: "new" } })
+  }
+  if (worker.kind === "unassigned") {
+    negations.push({ assigned_to_id: { $ne: null } })
+  }
+  if (negations.length === 0) {
+    return null
+  }
+  // NOT (stage = new AND unassigned) === (stage != new) OR (assigned)
+  return negations.length === 1 ? negations[0] : { $or: negations }
+}
+
+/**
+ * Escape a user's search text for a Postgres ILIKE pattern, so a customer
+ * searching "50%" doesn't get a wildcard and match everything.
+ */
+export function likePattern(term: string): string {
+  return `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
+}
+
+/**
+ * Should the search term also be tried as an order number → `display_id`?
+ *
+ * Only when it's plausibly one. `parseOrderNumberToDisplayId` takes the last
+ * run of digits from ANY string, so without this guard a product search for
+ * "800ml box" would additionally pull in order #800 — a result the operator
+ * has no way to explain.
+ */
+export function looksLikeOrderNumber(term: string): boolean {
+  return /\d/.test(term) && /^[pg\d\s-]+$/i.test(term)
+}
+
+/**
+ * Per-stage totals for the whole filtered set.
+ *
+ * `perStage` counts real assignment rows; `orphans` is how many orders in the
+ * same scope have no row at all. Those are stage "new" by definition, so they
+ * are folded into `new` — but only when the active worker filter admits them.
+ *
+ * The clamp guards the one way `orphans` can arrive negative: a stray
+ * assignment row whose order was deleted makes the assignment count exceed the
+ * order count. A negative "New" would be visibly absurd; silently dropping to
+ * zero is the honest floor.
+ */
+export function assembleStageCounts(
+  perStage: Record<OrderStage, number>,
+  orphans: number,
+  orphansInScope: boolean
+): Record<OrderStage, number> {
+  const out = { ...perStage }
+  if (orphansInScope) {
+    out.new += Math.max(0, orphans)
+  }
+  return out
+}
