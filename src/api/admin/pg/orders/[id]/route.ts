@@ -9,6 +9,7 @@ import { formatOrderNumber } from "../../../../../utils/order-number"
 import {
   ORDER_ITEM_DETAIL_FIELDS,
   orderItemQuantity,
+  orderItemUnitPrice,
 } from "../../../../../utils/order-items"
 import { mapPayment, resolveCustomization } from "./order-detail"
 
@@ -132,7 +133,7 @@ export async function GET(
 
   const items = (order.items ?? []).map((i: any) => {
     const quantity = orderItemQuantity(i)
-    const unitPrice = Number(i.unit_price ?? 0)
+    const unitPrice = orderItemUnitPrice(i)
     return {
       id: i.id,
       title: i.product_title || i.title || null,
