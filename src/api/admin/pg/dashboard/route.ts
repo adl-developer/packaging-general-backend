@@ -30,10 +30,18 @@ export async function GET(
   const orderOps = req.scope.resolve<OrderOpsModuleService>(ORDER_OPS_MODULE)
 
   // ── Orders: count + revenue ────────────────────────────────────────────
+  // Explicit newest-first order: this is what makes the admin UI's "most
+  // recent 1,000 orders" sampled-note copy true. Without it the scan has no
+  // defined recency and the note would assert something this query never
+  // established. Do not remove as "redundant" with the default sort.
   const { data: orders, metadata: orderMeta } = await query.graph({
     entity: "order",
     fields: ["id", "total", "currency_code", "status"],
-    pagination: { skip: 0, take: REVENUE_SCAN_CAP },
+    pagination: {
+      skip: 0,
+      take: REVENUE_SCAN_CAP,
+      order: { created_at: "DESC" },
+    },
   })
 
   const totalOrders = orderMeta?.count ?? orders.length
