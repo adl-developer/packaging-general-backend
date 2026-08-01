@@ -64,6 +64,18 @@ export async function GET(
       "items.title",
       "items.product_title",
       "items.variant_title",
+      // ⚠ These four are what make `total` above CORRECT — they are not
+      // rendered by the list. Medusa computes an order's total from the
+      // relations actually loaded, so without the item prices, tax lines,
+      // adjustments and shipping amount every line item contributes ZERO and
+      // `total` collapses to the shipping fee alone. Live symptom before this
+      // was every order in the table reading GH₵36.57 (a GH₵30 delivery fee
+      // plus 21.9% tax) while the detail dialog — which does request these —
+      // showed the real GH₵563.79. Do not prune them as unused.
+      "items.unit_price",
+      "items.tax_lines.rate",
+      "items.adjustments.amount",
+      "shipping_methods.amount",
       ...ORDER_ITEM_DETAIL_FIELDS,
     ],
     pagination: { skip: 0, take: SCAN_CAP, order: { created_at: "DESC" } },

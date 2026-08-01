@@ -92,6 +92,17 @@ export async function GET(
       "created_at",
       "email",
       "items.title",
+      // ⚠ Requesting `items.*` at all makes Medusa recompute `total` from the
+      // item relations it actually loaded — so asking for item fields WITHOUT
+      // the prices collapses every line to zero and `total` becomes the
+      // shipping fee alone. Live symptom: PG-2026-002 read GH₵36.57 here while
+      // the Orders table showed its real GH₵237.71. The revenue scan above is
+      // correct precisely BECAUSE it requests no item relations and keeps the
+      // stored total. Do not prune these as unused.
+      "items.unit_price",
+      "items.tax_lines.rate",
+      "items.adjustments.amount",
+      "shipping_methods.amount",
       ...ORDER_ITEM_DETAIL_FIELDS,
     ],
     pagination: {
