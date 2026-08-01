@@ -3,6 +3,7 @@ import {
   parseSuperAdminEmails,
   resolveRole,
   roleAtLeast,
+  wouldRemoveLastSuperAdmin,
 } from "../roles"
 
 describe("parseSuperAdminEmails", () => {
@@ -74,5 +75,23 @@ describe("isSelfDemotion", () => {
 
   it("does not treat a null actor id as matching a target id", () => {
     expect(isSelfDemotion(null, "user_1", "admin")).toBe(false)
+  })
+})
+
+describe("wouldRemoveLastSuperAdmin", () => {
+  it("blocks demoting the last metadata super-admin (the mutual-demotion race)", () => {
+    expect(wouldRemoveLastSuperAdmin(true, "admin", 0)).toBe(true)
+  })
+
+  it("allows demoting a super-admin when another metadata super-admin remains", () => {
+    expect(wouldRemoveLastSuperAdmin(true, "admin", 1)).toBe(false)
+  })
+
+  it("allows changing a non-super-admin's role even with zero other super-admins", () => {
+    expect(wouldRemoveLastSuperAdmin(false, "admin", 0)).toBe(false)
+  })
+
+  it("allows re-affirming super-admin regardless of the other-admin count", () => {
+    expect(wouldRemoveLastSuperAdmin(true, "super-admin", 0)).toBe(false)
   })
 })

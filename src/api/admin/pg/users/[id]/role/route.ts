@@ -4,16 +4,21 @@ import type {
 } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { z } from "zod"
-import { resolveActor } from "../../../helpers"
+import { resolveActorRole } from "../../../helpers"
 import {
   PORTAL_ROLES,
   isSelfDemotion,
-  parseSuperAdminEmails,
   resolveRole,
   roleAtLeast,
+  wouldRemoveLastSuperAdmin,
 } from "../../../roles"
 
 const bodySchema = z.object({ role: z.enum(PORTAL_ROLES) })
+
+// Defensive ceiling for the "how many OTHER metadata super-admins remain"
+// scan below — staff counts are small; see `users/route.ts`'s SCAN_CAP for
+// the same reasoning.
+const STAFF_SCAN_CAP = 500
 
 /**
  * Change a user's portal role.
@@ -45,20 +50,7 @@ export async function PATCH(
   const { role: nextRole } = parsed.data
 
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
-  const actor = await resolveActor(req)
-
-  const { data: actorUsers } = await query.graph({
-    entity: "user",
-    filters: { id: actor.id ?? "" },
-    fields: ["id", "email", "metadata"],
-  })
-  const actorUser = actorUsers?.[0]
-  const superAdminEmails = parseSuperAdminEmails(process.env.SUPER_ADMIN_EMAILS)
-  const actorRole = resolveRole(
-    actorUser?.email ?? null,
-    (actorUser?.metadata as Record<string, unknown> | null) ?? null,
-    superAdminEmails
-  )
+  const { actor, role: actorRole } = await resolveActorRole(req)
 
   if (!roleAtLeast(actorRole, "super-admin")) {
     res.status(403).json({ message: "Only a super admin can change roles." })
@@ -72,6 +64,55 @@ export async function PATCH(
       message: "You cannot remove your own super-admin role.",
     })
     return
+  }
+
+  // A change AWAY from super-admin needs to know whether it would zero out
+  // the metadata super-admin pool — `isSelfDemotion` only catches demoting
+  // YOURSELF; this also catches demoting a DIFFERENT super-admin who happens
+  // to be the last one (including the mutual-demotion race — see
+  // `wouldRemoveLastSuperAdmin`'s doc comment in roles.ts). Skipped entirely
+  // for promotions/no-ops (nextRole === "super-admin"), so the extra scan
+  // only runs on an actual attempted demotion.
+  if (nextRole !== "super-admin") {
+    const { data: targetUsers } = await query.graph({
+      entity: "user",
+      filters: { id: req.params.id },
+      fields: ["id", "metadata"],
+    })
+    const targetUser = targetUsers?.[0]
+    const targetIsSuperAdmin =
+      resolveRole(
+        null,
+        (targetUser?.metadata as Record<string, unknown> | null) ?? null,
+        []
+      ) === "super-admin"
+
+    if (targetIsSuperAdmin) {
+      const { data: allUsers } = await query.graph({
+        entity: "user",
+        fields: ["id", "metadata"],
+        pagination: { skip: 0, take: STAFF_SCAN_CAP },
+      })
+      const otherSuperAdminCount = allUsers.filter(
+        (u) =>
+          u.id !== req.params.id &&
+          resolveRole(
+            null,
+            (u.metadata as Record<string, unknown> | null) ?? null,
+            []
+          ) === "super-admin"
+      ).length
+
+      if (
+        wouldRemoveLastSuperAdmin(targetIsSuperAdmin, nextRole, otherSuperAdminCount)
+      ) {
+        res.status(400).json({
+          message:
+            "This is the last super-admin — changing this role would leave none. Promote another user to super-admin first.",
+        })
+        return
+      }
+    }
   }
 
   const userModule = req.scope.resolve(Modules.USER)

@@ -5,16 +5,16 @@ import type {
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { createInvitesWorkflow } from "@medusajs/medusa/core-flows"
 import { z } from "zod"
-import { resolveActor } from "../../helpers"
-import {
-  PORTAL_ROLES,
-  parseSuperAdminEmails,
-  resolveRole,
-  roleAtLeast,
-} from "../../roles"
+import { resolveActorRole } from "../../helpers"
+import { PORTAL_ROLES, roleAtLeast } from "../../roles"
+import { resolveInviteConflict } from "./invite-conflict"
 
+// Normalized to lowercase here (and only here) so the value used for the
+// duplicate check, the conflict decision, and the created invite is always
+// the same string — `New@x.com` and `new@x.com` must not be treated as two
+// different emails by either this route or the DB's unique index.
 const bodySchema = z.object({
-  email: z.string().trim().email(),
+  email: z.string().trim().toLowerCase().email(),
   role: z.enum(PORTAL_ROLES),
 })
 
@@ -46,29 +46,19 @@ export async function POST(
   const { email, role } = parsed.data
 
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
-  const actor = await resolveActor(req)
-
-  const { data: actorUsers } = await query.graph({
-    entity: "user",
-    filters: { id: actor.id ?? "" },
-    fields: ["id", "email", "metadata"],
-  })
-  const actorUser = actorUsers?.[0]
-  const superAdminEmails = parseSuperAdminEmails(process.env.SUPER_ADMIN_EMAILS)
-  const actorRole = resolveRole(
-    actorUser?.email ?? null,
-    (actorUser?.metadata as Record<string, unknown> | null) ?? null,
-    superAdminEmails
-  )
+  const { role: actorRole } = await resolveActorRole(req)
 
   if (!roleAtLeast(actorRole, "super-admin")) {
     res.status(403).json({ message: "Only a super admin can invite users." })
     return
   }
 
-  // Friendly duplicate checks up front — the invite table's unique index on
-  // email (`invite.js`'s model definition) would otherwise surface as a raw
-  // Postgres constraint error instead of an actionable message.
+  // Friendly duplicate/conflict checks up front — the invite table's
+  // unique index on email (`invite.js`'s model definition, scoped only by
+  // `deleted_at IS NULL`, NOT by `accepted`) would otherwise surface as a
+  // raw Postgres constraint error for ANY existing invite row, accepted or
+  // not. `existingInvites[0]` is the one live (non-soft-deleted) row for
+  // this email, if any — the unique index guarantees there is at most one.
   const [{ data: existingUsers }, { data: existingInvites }] = await Promise.all([
     query.graph({
       entity: "user",
@@ -78,15 +68,17 @@ export async function POST(
     query.graph({
       entity: "invite",
       filters: { email },
-      fields: ["id", "accepted"],
+      fields: ["id", "accepted", "expires_at"],
     }),
   ])
   if (existingUsers.length > 0) {
     res.status(409).json({ message: "A user with this email already exists." })
     return
   }
-  if (existingInvites.some((i) => i.accepted !== true)) {
-    res.status(409).json({ message: "An invite for this email is already pending." })
+
+  const conflict = resolveInviteConflict(existingInvites[0] ?? null, new Date())
+  if (!conflict.ok) {
+    res.status(409).json({ message: conflict.reason })
     return
   }
 

@@ -1,5 +1,6 @@
 import type { AuthenticatedMedusaRequest } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { parseSuperAdminEmails, resolveRole, type PortalRole } from "./roles"
 
 /**
  * Resolve the acting admin user (id + display name) from the request's auth
@@ -26,4 +27,33 @@ export async function resolveActor(
     "Admin"
 
   return { id: actorId, name }
+}
+
+/**
+ * Resolve the acting admin's portal role — the actor id/name plus its
+ * email+metadata-derived role. Shared by every route that gates a write on
+ * `roleAtLeast(role, "super-admin")` (the role-change and invite routes) so
+ * the actor→role lookup lives in exactly one place instead of being
+ * duplicated per route.
+ */
+export async function resolveActorRole(
+  req: AuthenticatedMedusaRequest
+): Promise<{ actor: { id: string | null; name: string }; role: PortalRole }> {
+  const actor = await resolveActor(req)
+
+  const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
+  const { data: actorUsers } = await query.graph({
+    entity: "user",
+    filters: { id: actor.id ?? "" },
+    fields: ["id", "email", "metadata"],
+  })
+  const actorUser = actorUsers?.[0]
+  const superAdminEmails = parseSuperAdminEmails(process.env.SUPER_ADMIN_EMAILS)
+  const role = resolveRole(
+    actorUser?.email ?? null,
+    (actorUser?.metadata as Record<string, unknown> | null) ?? null,
+    superAdminEmails
+  )
+
+  return { actor, role }
 }

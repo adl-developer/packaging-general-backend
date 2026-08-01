@@ -23,15 +23,20 @@ export async function GET(
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
   const superAdminEmails = parseSuperAdminEmails(process.env.SUPER_ADMIN_EMAILS)
 
-  const { data: users } = await query.graph({
+  const { data: users, metadata: userMeta } = await query.graph({
     entity: "user",
     fields: ["id", "first_name", "last_name", "email", "metadata", "created_at"],
     pagination: { skip: 0, take: SCAN_CAP, order: { created_at: "DESC" } },
   })
 
-  const { data: invites } = await query.graph({
+  // Filtered to `accepted: false` IN THE QUERY (not client-side after a
+  // scan of all invites) — this makes `inviteMeta.count` the true total of
+  // PENDING invites, decoupled from the cap, so `invites_truncated` can't
+  // be thrown off by old accepted invites crowding a newest-N scan.
+  const { data: invites, metadata: inviteMeta } = await query.graph({
     entity: "invite",
-    fields: ["id", "email", "metadata", "accepted", "expires_at", "created_at"],
+    fields: ["id", "email", "metadata", "expires_at", "created_at"],
+    filters: { accepted: false },
     pagination: { skip: 0, take: SCAN_CAP, order: { created_at: "DESC" } },
   })
 
@@ -54,22 +59,35 @@ export async function GET(
     }
   })
 
-  const inviteRows = invites
-    .filter((i) => i.accepted !== true)
-    .map((i) => {
-      const metadata = (i.metadata as Record<string, unknown> | null) ?? null
-      return {
-        id: i.id,
-        email: i.email,
-        // Deliberately no email/super-admin-bootstrap promotion for invites
-        // — `email: null` routes resolveRole straight to metadata.role with
-        // the same validity/fallback rules used for real users, so a blank
-        // or corrupted invite role can't silently disagree with the portal.
-        role: resolveRole(null, metadata, []),
-        status: "pending" as const,
-        joined_at: i.created_at,
-      }
-    })
+  const inviteRows = invites.map((i) => {
+    const metadata = (i.metadata as Record<string, unknown> | null) ?? null
+    return {
+      id: i.id,
+      email: i.email,
+      // Deliberately no email/super-admin-bootstrap promotion for invites
+      // — `email: null` routes resolveRole straight to metadata.role with
+      // the same validity/fallback rules used for real users, so a blank
+      // or corrupted invite role can't silently disagree with the portal.
+      role: resolveRole(null, metadata, []),
+      status: "pending" as const,
+      joined_at: i.created_at,
+    }
+  })
 
-  res.json({ users: userRows, invites: inviteRows })
+  const totalUsers = userMeta?.count ?? users.length
+  const totalInvites = inviteMeta?.count ?? invites.length
+
+  res.json({
+    users: userRows,
+    invites: inviteRows,
+    total_users: totalUsers,
+    // Older accounts/invites would silently vanish off the roster past the
+    // cap with no signal — on a screen whose whole purpose is auditing who
+    // has access, that's the one failure mode that can't be allowed to be
+    // silent. The two lists truncate independently (there is no reason the
+    // user count and the pending-invite count would hit the cap together).
+    users_truncated: totalUsers > SCAN_CAP,
+    total_invites: totalInvites,
+    invites_truncated: totalInvites > SCAN_CAP,
+  })
 }

@@ -65,3 +65,39 @@ export function isSelfDemotion(
 ): boolean {
   return actorId !== null && actorId === targetId && nextRole !== "super-admin"
 }
+
+/**
+ * True when changing ONE user's role would leave zero super-admins BY
+ * METADATA. `isSelfDemotion` only blocks demoting yourself; this catches the
+ * mutual-demotion race it misses: with exactly two metadata super-admins A
+ * and B, a concurrent "A demotes B" and "B demotes A" can each pass
+ * `isSelfDemotion` (neither request targets its own actor) and, read before
+ * either write lands, both succeed — leaving no metadata super-admin by a
+ * different route than the one that guard exists to close.
+ *
+ * `otherSuperAdminCount` must be computed EXCLUDING the user being changed,
+ * by the caller, from a metadata-only resolution
+ * (`resolveRole(null, metadata, [])` — no email/env bootstrap) so this stays
+ * pure and doesn't need a container.
+ *
+ * ⚠ This NARROWS but does not ELIMINATE the race described above — there is
+ * no transaction wrapping the read of `otherSuperAdminCount` and the
+ * eventual write, so two concurrent requests can still both observe
+ * `otherSuperAdminCount >= 1` before either lands. Accepted as a bounded
+ * residual risk, not an open-ended one: anyone listed in `SUPER_ADMIN_EMAILS`
+ * always resolves to super-admin regardless of metadata (see `resolveRole`),
+ * so a metadata lockout reached this way is recoverable by an env-listed
+ * operator, not catastrophic — which is why a heavier fix (DB transaction or
+ * advisory lock around the read-then-write) wasn't added for this task.
+ */
+export function wouldRemoveLastSuperAdmin(
+  targetIsCurrentlySuperAdminByMetadata: boolean,
+  nextRole: PortalRole,
+  otherSuperAdminCount: number
+): boolean {
+  return (
+    targetIsCurrentlySuperAdminByMetadata &&
+    nextRole !== "super-admin" &&
+    otherSuperAdminCount <= 0
+  )
+}
