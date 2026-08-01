@@ -37,12 +37,21 @@ type TeamOrderRow = {
   total_quantity: number
 }
 
+/**
+ * ⚠ Mirrors the ACTUAL shape of `GET /admin/pg/orders-ops` — see
+ * `src/api/admin/pg/orders-ops/route.ts`. `orders` is ONE PAGE; `count` is the
+ * whole filtered total across every page. It previously declared
+ * `total_orders` and `truncated`, which that route no longer sends: this page
+ * was silently rendering the first 20 of N rows with no pager and a
+ * "showing the newest 500" notice that could never fire again.
+ */
 type TeamOrdersResponse = {
   orders: TeamOrderRow[]
   count: number
-  total_orders: number
+  limit: number
+  offset: number
+  has_more: boolean
   stage_counts: Record<OrderStage, number>
-  truncated: boolean
 }
 
 type AdminUsersResponse = {
@@ -51,12 +60,18 @@ type AdminUsersResponse = {
 
 const ALL = "all"
 
+/** Rows per page. Must stay ≤ the route's MAX_LIMIT (100). Sent explicitly
+ *  rather than inheriting the backend's default, so the pager's arithmetic is
+ *  computed against the size actually used. */
+const PAGE_SIZE = 20
+
 const TeamOrdersPage = () => {
   const queryClient = useQueryClient()
   const [stage, setStage] = useState<string>(ALL)
   const [worker, setWorker] = useState<string>(ALL)
   const [search, setSearch] = useState("")
   const [q, setQ] = useState("")
+  const [page, setPage] = useState(1)
 
   // Light debounce so we don't refetch per keystroke.
   useEffect(() => {
@@ -64,17 +79,41 @@ const TeamOrdersPage = () => {
     return () => clearTimeout(t)
   }, [search])
 
+  // Any FILTER change goes back to page 1 — landing on page 5 of a two-page
+  // result is the classic pagination bug.
+  useEffect(() => {
+    setPage(1)
+  }, [stage, worker, q])
+
   const params = new URLSearchParams()
   if (stage !== ALL) params.set("stage", stage)
   if (worker !== ALL) params.set("worker", worker)
   if (q) params.set("q", q)
-  const queryKey = ["pg-team-orders", stage, worker, q]
+  params.set("limit", String(PAGE_SIZE))
+  params.set("offset", String((page - 1) * PAGE_SIZE))
+  const queryKey = ["pg-team-orders", stage, worker, q, page]
 
   const { data, isLoading, error } = useQuery({
     queryKey,
     queryFn: () =>
       pgApi<TeamOrdersResponse>(`/admin/pg/orders-ops?${params.toString()}`),
   })
+
+  const totalPages = Math.max(1, Math.ceil((data?.count ?? 0) / PAGE_SIZE))
+
+  // The result can shrink underneath a page you are already on (someone else
+  // advances the last "new" order while you sit on page 3 of ?stage=new). Pull
+  // back to the last real page rather than showing an empty table, which is
+  // indistinguishable from "nothing matches". Terminates: the target is always
+  // ≤ the last page, and page 1 always exists.
+  useEffect(() => {
+    if (data && page > totalPages) {
+      setPage(totalPages)
+    }
+  }, [data, page, totalPages])
+
+  const from = data && data.orders.length ? data.offset + 1 : 0
+  const to = data ? data.offset + data.orders.length : 0
 
   const { data: usersData } = useQuery({
     queryKey: ["pg-admin-users"],
@@ -271,14 +310,48 @@ const TeamOrdersPage = () => {
                 ))}
               </Table.Body>
             </Table>
-            {data?.truncated ? (
-              <Text size="xsmall" className="text-ui-fg-muted mt-2">
-                Showing the newest 500 orders — refine with filters to find
-                older ones.
-              </Text>
-            ) : null}
           </div>
         )}
+
+        {/* Pager. `count` is the whole filtered total, so "Showing 21–40 of
+            137" describes the RESULT, not the page — the operator always knows
+            where they are and that more exists. This replaces a "showing the
+            newest 500 orders" notice that was gated on a `truncated` flag the
+            backend stopped sending, i.e. one that could never appear again.
+            Rendered whenever anything matched, including single-page results
+            (the position line is the useful half); the buttons only appear
+            once there is somewhere to go. */}
+        {!error && !isLoading && (data?.count ?? 0) > 0 ? (
+          <div className="mt-4 flex flex-col items-center justify-between gap-2 md:flex-row">
+            <Text size="small" className="text-ui-fg-subtle">
+              Showing {from.toLocaleString("en-GH")}–{to.toLocaleString("en-GH")}{" "}
+              of {(data?.count ?? 0).toLocaleString("en-GH")}
+            </Text>
+            {totalPages > 1 ? (
+              <div className="flex items-center gap-x-3">
+                <Button
+                  size="small"
+                  variant="secondary"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  Previous
+                </Button>
+                <Text size="small" className="text-ui-fg-subtle" aria-live="polite">
+                  Page {page} of {totalPages}
+                </Text>
+                <Button
+                  size="small"
+                  variant="secondary"
+                  disabled={!data?.has_more}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Next
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </Container>
   )
