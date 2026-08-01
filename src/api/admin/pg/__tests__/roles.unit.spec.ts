@@ -1,4 +1,5 @@
 import {
+  isSelfDemotion,
   parseSuperAdminEmails,
   resolveRole,
   roleAtLeast,
@@ -54,5 +55,24 @@ describe("roleAtLeast", () => {
     expect(roleAtLeast("super-admin", "admin")).toBe(true)
     expect(roleAtLeast("admin", "admin")).toBe(true)
     expect(roleAtLeast("order-manager", "admin")).toBe(false)
+  })
+})
+
+describe("isSelfDemotion", () => {
+  it("blocks a super-admin changing their own role to anything but super-admin", () => {
+    expect(isSelfDemotion("user_1", "user_1", "admin")).toBe(true)
+    expect(isSelfDemotion("user_1", "user_1", "order-manager")).toBe(true)
+  })
+
+  it("allows re-affirming your own super-admin role", () => {
+    expect(isSelfDemotion("user_1", "user_1", "super-admin")).toBe(false)
+  })
+
+  it("allows changing someone else's role", () => {
+    expect(isSelfDemotion("user_1", "user_2", "order-manager")).toBe(false)
+  })
+
+  it("does not treat a null actor id as matching a target id", () => {
+    expect(isSelfDemotion(null, "user_1", "admin")).toBe(false)
   })
 })

@@ -47,3 +47,21 @@ export function resolveRole(
 export function roleAtLeast(role: PortalRole, minimum: PortalRole): boolean {
   return RANK.indexOf(role) <= RANK.indexOf(minimum)
 }
+
+/**
+ * True when a role change would strip the ACTING user of their own
+ * super-admin status. Without this guard, the last super-admin can demote
+ * themselves and lock everyone out of role management, with no way back
+ * except editing the database directly.
+ *
+ * Deliberately compares raw ids as given — the caller is responsible for
+ * resolving both to the same id shape before calling this (Medusa's
+ * `actor_id`/route `:id` param are both plain user ids here, no aliasing).
+ */
+export function isSelfDemotion(
+  actorId: string | null,
+  targetId: string,
+  nextRole: PortalRole
+): boolean {
+  return actorId !== null && actorId === targetId && nextRole !== "super-admin"
+}
