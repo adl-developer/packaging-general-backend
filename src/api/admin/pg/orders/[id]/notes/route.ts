@@ -7,8 +7,12 @@ import { ORDER_OPS_MODULE } from "../../../../../../modules/order-ops"
 import type OrderOpsModuleService from "../../../../../../modules/order-ops/service"
 import { resolveActor } from "../../../helpers"
 
+/** Also enforced client-side (`order-detail-dialog.tsx`'s Textarea maxLength)
+ *  so a long note is stopped at the keyboard rather than at submit. */
+export const NOTE_MAX_LENGTH = 2000
+
 const bodySchema = z.object({
-  note: z.string().trim().min(1).max(2000),
+  note: z.string().trim().min(1).max(NOTE_MAX_LENGTH),
 })
 
 /** Append a free-text note to the order's activity timeline. */
@@ -18,7 +22,17 @@ export async function POST(
 ) {
   const parsed = bodySchema.safeParse(req.body)
   if (!parsed.success) {
-    res.status(400).json({ message: "note is required (max 2000 chars)" })
+    // "Empty" and "too long" are opposite mistakes — one message covering
+    // both told an operator who wrote 2,500 characters that the field was
+    // required, which reads as if their text never arrived.
+    const raw = (req.body as { note?: unknown } | null)?.note
+    const tooLong =
+      typeof raw === "string" && raw.trim().length > NOTE_MAX_LENGTH
+    res.status(400).json({
+      message: tooLong
+        ? `This note is ${raw.trim().length.toLocaleString()} characters — the limit is ${NOTE_MAX_LENGTH.toLocaleString()}. Shorten it and try again.`
+        : "A note is required — enter some text before saving.",
+    })
     return
   }
 

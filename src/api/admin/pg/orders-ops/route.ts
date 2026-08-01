@@ -35,6 +35,22 @@ export async function GET(
   const workerFilter = req.query.worker as string | undefined
   const q = ((req.query.q as string) || "").trim().toLowerCase()
 
+  // An unrecognised `?stage=` used to be silently ignored, which returned the
+  // FULL order list under a UI that said it was filtered — a hand-edited URL
+  // quietly showing unfiltered data. Reject it instead, so the portal's
+  // "Invalid filter" panel is reachable and truthful.
+  //
+  // `worker` deliberately isn't validated the same way: an unknown worker id
+  // filters down to zero rows rather than widening the result, so it can't
+  // misrepresent scope, and validating it would need a user lookup per request
+  // that would 400 on a real, orderless colleague.
+  if (stageFilter && !ORDER_STAGES.includes(stageFilter as OrderStage)) {
+    res.status(400).json({
+      message: `stage must be one of: ${ORDER_STAGES.join(", ")}`,
+    })
+    return
+  }
+
   const { data: orders, metadata } = await query.graph({
     entity: "order",
     fields: [
@@ -108,7 +124,8 @@ export async function GET(
   })
 
   let filtered = rows
-  if (stageFilter && ORDER_STAGES.includes(stageFilter as OrderStage)) {
+  // Already validated above — anything unrecognised returned 400.
+  if (stageFilter) {
     filtered = filtered.filter((r) => r.stage === stageFilter)
   }
   if (workerFilter === "unassigned") {
