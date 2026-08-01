@@ -166,9 +166,10 @@ async function sumOrderedUnits(
   }
 
   // `metadata.count` is the TOTAL matching the filter, independent of
-  // `pagination.take` — the same shape the dashboard route
-  // (`stats.sampled`) and orders-ops route (`truncated`) already use to
-  // detect this. Falls back to the scanned length so a query.graph shape
+  // `pagination.take` — the same shape the dashboard route (`stats.sampled`)
+  // uses to detect this, and the same one orders-ops now uses for its `count`
+  // (it no longer has a scan cap, so its old `truncated` flag is gone).
+  // Falls back to the scanned length so a query.graph shape
   // without metadata still degrades to "not sampled" rather than throwing.
   const totalMatching = metadata?.count ?? orders.length
   return { totals, sampled: totalMatching > ORDER_SCAN_CAP }

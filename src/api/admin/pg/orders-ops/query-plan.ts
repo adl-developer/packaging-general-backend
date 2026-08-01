@@ -26,6 +26,33 @@ export type ParseResult<T> =
   | { ok: false; message: string }
 
 /**
+ * A text query param that must appear at most once.
+ *
+ * Express turns `?q=a&q=b` into an ARRAY. Every consumer downstream assumes a
+ * string: `.trim()` on an array throws (a 500 on a hand-edited URL), and a
+ * repeated `?worker=` silently became an `$in` over two ids — a result that
+ * matches neither of the two filters the URL claims. `limit`/`offset` already
+ * reject repeats rather than picking one; this makes the text params agree.
+ *
+ * Absent reads as "" (no filter), which is what every caller here means by it.
+ */
+export function parseSingleParam(
+  name: string,
+  raw: unknown
+): ParseResult<string> {
+  if (raw === undefined || raw === null) {
+    return { ok: true, value: "" }
+  }
+  if (Array.isArray(raw)) {
+    return { ok: false, message: `${name} must be given at most once` }
+  }
+  if (typeof raw !== "string") {
+    return { ok: false, message: `${name} must be a single text value` }
+  }
+  return { ok: true, value: raw.trim() }
+}
+
+/**
  * A numeric query param: absent (or empty) falls back, anything that isn't a
  * clean number is rejected rather than coerced. Express gives repeated params
  * as arrays, which `String()` turns into "1,2" → NaN → rejected, which is what
@@ -146,7 +173,11 @@ export function assignmentMatchWhere(
  * `?stage=new` return untouched orders: they have no row, so they can't be in
  * an include list, but they're equally not in the exclude list.
  *
- * Returns null when nothing is excluded (no filter active).
+ * Returns null when NO negation could be built. Today that only happens when
+ * no filter is active (nothing to exclude), but the two readings are not the
+ * same thing and `null` cannot tell them apart — so `resolveAssignmentIdFilter`
+ * THROWS on a null it did not expect rather than treating it as "exclude
+ * nothing", which would silently return the whole table under a filtered UI.
  */
 export function assignmentMissWhere(
   stage: OrderStage | "",
@@ -208,4 +239,88 @@ export function assembleStageCounts(
     out.new += Math.max(0, orphans)
   }
   return out
+}
+
+export type AssignmentFilters = {
+  stage: OrderStage | ""
+  worker: WorkerFilter
+}
+
+/** The one database read the composition below needs: `order_assignment` rows
+ *  matching a where-clause, narrowed to their `order_id`. A callback rather
+ *  than the module service so the composition is testable with a stub — see
+ *  `__tests__/assignment-id-filter.unit.spec.ts`. */
+export type ListAssignmentOrderIds = (
+  where: Record<string, unknown>
+) => Promise<{ order_id: string }[]>
+
+export type IdFilter =
+  /** No constraint — every order qualifies. */
+  | { kind: "all" }
+  /** Nothing can match; skip the order query entirely. */
+  | { kind: "none" }
+  /** Pass straight to `filters.id` — either an $in list or an $nin operator. */
+  | { kind: "constrained"; value: string[] | { $nin: string[] } }
+
+/**
+ * Turn the stage/worker filters (plus any `q` id set) into a filter for the
+ * paginated order query.
+ *
+ * This is where the tested predicates above get COMPOSED: which branch runs,
+ * what where-clause the assignment table is asked for, how the result is
+ * intersected with `q`, and when the answer is "nothing can match". An
+ * inverted branch here yields the wrong set on the screen staff use daily
+ * while every predicate test still passes, which is why it lives in this file
+ * — behind a `listAssignments` callback — rather than inline in the route.
+ *
+ * The blacklist branch is what keeps orders with NO assignment row in the
+ * `new`/`unassigned` results: they aren't in any assignment table row, so
+ * "every order EXCEPT the assignment rows that miss" includes them.
+ */
+export async function resolveAssignmentIdFilter(
+  listAssignments: ListAssignmentOrderIds,
+  filters: AssignmentFilters,
+  searchIds: string[] | null
+): Promise<IdFilter> {
+  const scope = searchIds ? { order_id: searchIds } : {}
+
+  if (!hasAssignmentFilter(filters.stage, filters.worker)) {
+    return searchIds
+      ? { kind: "constrained", value: searchIds }
+      : { kind: "all" }
+  }
+
+  if (orphanMatchesFilters(filters.stage, filters.worker)) {
+    const miss = assignmentMissWhere(filters.stage, filters.worker)
+    if (!miss) {
+      // Unreachable for the three admissible (stage, worker) pairs that reach
+      // here today. It becomes reachable the moment someone adds a WorkerFilter
+      // variant or a stage without teaching `assignmentMissWhere` its negation
+      // — and the old behaviour then was to exclude nothing, i.e. return EVERY
+      // order under a UI claiming a filter. Crash instead of lying.
+      throw new Error(
+        `orders-ops: no negation form for stage=${filters.stage || "(any)"} worker=${filters.worker.kind}`
+      )
+    }
+    const misses = await listAssignments({ ...scope, ...miss })
+    const excluded = new Set(misses.map((m) => m.order_id))
+
+    if (searchIds) {
+      // Subtract in JS so the order query only ever needs a plain $in list.
+      const kept = searchIds.filter((id) => !excluded.has(id))
+      return kept.length
+        ? { kind: "constrained", value: kept }
+        : { kind: "none" }
+    }
+    return excluded.size
+      ? { kind: "constrained", value: { $nin: Array.from(excluded) } }
+      : { kind: "all" }
+  }
+
+  const matches = await listAssignments({
+    ...scope,
+    ...assignmentMatchWhere(filters.stage, filters.worker),
+  })
+  const ids = Array.from(new Set(matches.map((m) => m.order_id)))
+  return ids.length ? { kind: "constrained", value: ids } : { kind: "none" }
 }

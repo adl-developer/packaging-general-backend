@@ -19,14 +19,14 @@ import {
 import {
   assembleStageCounts,
   assignmentMatchWhere,
-  assignmentMissWhere,
-  hasAssignmentFilter,
   hasMore,
   likePattern,
   looksLikeOrderNumber,
   orphanMatchesFilters,
   parsePageParams,
+  parseSingleParam,
   parseWorkerFilter,
+  resolveAssignmentIdFilter,
   type WorkerFilter,
 } from "./query-plan"
 
@@ -50,13 +50,38 @@ import {
  * table, and that id set is handed to the paginated order query. `q` is
  * resolved the same way, out of a handful of indexed sub-searches.
  *
- * ⚠ Scaling ceiling, stated honestly: resolving a stage/worker filter
- * materialises the ids of every order in that stage, not just the page's. At
- * this store's scale that is a few thousand short strings at worst. If the
- * order table ever reaches the point where that IN list is the bottleneck, the
- * fix is to denormalise the order's placement timestamp onto
- * `order_assignment` and paginate THAT table instead — which needs a migration
- * and so was deliberately not done here.
+ * ⚠ Scaling ceiling, stated honestly. Resolving a stage/worker filter
+ * materialises order ids — but WHICH ids depends on the branch, and the two
+ * scale in opposite directions:
+ *
+ *   • Whitelist (`?stage=delivered`, `?worker=usr_1`, and any pair that a
+ *     row-less order can't satisfy): the ids of every order that MATCHES.
+ *     Grows with the size of the thing you asked for, which is the intuitive
+ *     behaviour.
+ *
+ *   • Blacklist (`?stage=new`, `?worker=unassigned` — the two most-clicked
+ *     filters, and the only ones that must also return orders with no
+ *     assignment row): the ids of every order that does NOT match, sent as a
+ *     `NOT IN`. That grows as the COMPLEMENT grows: a store with 200 new and
+ *     50,000 delivered orders sends a 50,000-id `NOT IN` to fetch 20 rows.
+ *     Selecting the busiest filter is therefore the most expensive query here,
+ *     and it gets worse every time an order is delivered.
+ *
+ * The tempting shortcut — "once every order has an assignment row, the cheaper
+ * whitelist returns the same set" — is NOT deployed, because this route cannot
+ * prove that precondition. The only orphan signal available is
+ * `computeStageCounts`' `orders_in_scope − assignment_rows_in_scope`, and a
+ * STALE assignment row (one outliving its order, e.g. after a soft delete)
+ * inflates the subtrahend: 100 orders, 100 rows of which one is stale, reads
+ * as 0 orphans while one row-less order really exists. Switching branches on
+ * that number would silently drop that order from the default operations view
+ * — precisely the failure this whole change removed. Proving it properly needs
+ * a cross-module anti-join the query graph does not expose.
+ *
+ * So the real fix, when the `NOT IN` becomes the bottleneck, stays what it was:
+ * denormalise the order's placement timestamp onto `order_assignment` and
+ * paginate THAT table, which needs a migration and was deliberately not done
+ * here. At this store's scale the id list is a few thousand short strings.
  *
  * ── Orders with no assignment row ─────────────────────────────────────────
  * An order with no `order_assignment` row is implicitly stage "new" and
@@ -88,8 +113,26 @@ export async function GET(
   const orderOps = req.scope.resolve<OrderOpsModuleService>(ORDER_OPS_MODULE)
   const orderModule = req.scope.resolve<IOrderModuleService>(Modules.ORDER)
 
-  const stageParam = req.query.stage as string | undefined
-  const q = ((req.query.q as string) || "").trim()
+  // Repeated params are rejected, not resolved: `?q=a&q=b` used to reach
+  // `.trim()` on an array and 500, and `?worker=a&worker=b` used to become an
+  // `$in` over both — a result matching neither of the two filters the URL
+  // claims. Same rule `limit`/`offset` already follow.
+  const single = [
+    ["stage", req.query.stage],
+    ["worker", req.query.worker],
+    ["q", req.query.q],
+  ] as const
+  const text: Record<string, string> = {}
+  for (const [name, raw] of single) {
+    const parsed = parseSingleParam(name, raw)
+    if (!parsed.ok) {
+      res.status(400).json({ message: parsed.message })
+      return
+    }
+    text[name] = parsed.value
+  }
+  const stageParam = text.stage
+  const q = text.q
 
   // An unrecognised `?stage=` used to be silently ignored, which returned the
   // FULL order list under a UI that said it was filtered — a hand-edited URL
@@ -116,7 +159,7 @@ export async function GET(
 
   const filters: OrdersOpsFilters = {
     stage: (stageParam as OrderStage) || "",
-    worker: parseWorkerFilter(req.query.worker as string | undefined),
+    worker: parseWorkerFilter(text.worker || undefined),
     q,
   }
 
@@ -138,26 +181,34 @@ export async function GET(
   }
 
   // ── 2. stage/worker → an id whitelist or blacklist for the order query ──
-  const orderIdFilter = await resolveAssignmentIdFilter(
-    orderOps,
-    filters,
-    searchIds
-  )
+  //
+  // The chip counts depend on `filters` + `searchIds` ONLY — never on which
+  // orders this page happens to contain — so they are fired alongside the id
+  // resolution rather than after the page comes back. Both are awaited by the
+  // same `Promise.all`, so neither can be left floating if the other rejects.
+  const [orderIdFilter, stageCounts] = await Promise.all([
+    resolveAssignmentIdFilter(
+      (where) =>
+        orderOps.listOrderAssignments(where, {
+          select: ["order_id"],
+          take: NO_LIMIT,
+        }) as Promise<{ order_id: string }[]>,
+      filters,
+      searchIds
+    ),
+    computeStageCounts(orderOps, orderModule, filters, searchIds),
+  ])
+
   if (orderIdFilter.kind === "none") {
     // The filters can't match anything (e.g. a worker with no orders). Counts
-    // still describe the q+worker scope, so they are computed as usual.
+    // still describe the q+worker scope, so they are reported as usual.
     res.json({
       orders: [],
       count: 0,
       limit,
       offset,
       has_more: false,
-      stage_counts: await computeStageCounts(
-        orderOps,
-        orderModule,
-        filters,
-        searchIds
-      ),
+      stage_counts: stageCounts,
     })
     return
   }
@@ -194,7 +245,20 @@ export async function GET(
       ...ORDER_ITEM_DETAIL_FIELDS,
     ],
     ...(orderFilters ? { filters: orderFilters } : {}),
-    pagination: { skip: offset, take: limit, order: { created_at: "DESC" } },
+    // ⚠ `id` is a TIEBREAKER, not decoration. `created_at` alone is not a
+    // unique sort key, and Postgres gives no stable order among ties — so two
+    // orders sharing a timestamp could appear on BOTH page 1 and page 2, one
+    // row shown twice and another never seen. Not hypothetical: Medusa's
+    // `created_at` defaults to `now()`, which is TRANSACTION start time, so
+    // every order written in one transaction (seeds, catalog re-imports, bulk
+    // historical imports) ties exactly. MikroORM passes a multi-key `order`
+    // object through as `orderBy` verbatim (buildQuery → findOptions.orderBy),
+    // emitting `ORDER BY created_at DESC, id DESC` in key order.
+    pagination: {
+      skip: offset,
+      take: limit,
+      order: { created_at: "DESC", id: "DESC" },
+    },
   })
 
   const count = metadata?.count ?? orders.length
@@ -235,12 +299,7 @@ export async function GET(
     limit,
     offset,
     has_more: hasMore(count, offset, rows.length),
-    stage_counts: await computeStageCounts(
-      orderOps,
-      orderModule,
-      filters,
-      searchIds
-    ),
+    stage_counts: stageCounts,
   })
 }
 
@@ -335,64 +394,6 @@ async function resolveSearchIds(
   return Array.from(ids)
 }
 
-type IdFilter =
-  /** No constraint — every order qualifies. */
-  | { kind: "all" }
-  /** Nothing can match; skip the order query entirely. */
-  | { kind: "none" }
-  /** Pass straight to `filters.id` — either an $in list or an $nin operator. */
-  | { kind: "constrained"; value: string[] | { $nin: string[] } }
-
-/**
- * Turn the stage/worker filters (plus any `q` id set) into a filter for the
- * paginated order query.
- *
- * The blacklist branch is what keeps orders with NO assignment row in the
- * `new`/`unassigned` results: they aren't in any assignment table row, so
- * "every order EXCEPT the assignment rows that miss" includes them.
- */
-async function resolveAssignmentIdFilter(
-  orderOps: OrderOpsModuleService,
-  filters: OrdersOpsFilters,
-  searchIds: string[] | null
-): Promise<IdFilter> {
-  const scope = searchIds ? { order_id: searchIds } : {}
-
-  if (!hasAssignmentFilter(filters.stage, filters.worker)) {
-    return searchIds ? { kind: "constrained", value: searchIds } : { kind: "all" }
-  }
-
-  if (orphanMatchesFilters(filters.stage, filters.worker)) {
-    const miss = assignmentMissWhere(filters.stage, filters.worker)
-    // hasAssignmentFilter && orphanMatchesFilters guarantees a predicate.
-    const misses = miss
-      ? await orderOps.listOrderAssignments(
-          { ...scope, ...miss },
-          { select: ["order_id"], take: NO_LIMIT }
-        )
-      : []
-    const excluded = new Set(misses.map((m) => m.order_id))
-
-    if (searchIds) {
-      // Subtract in JS so the order query only ever needs a plain $in list.
-      const kept = searchIds.filter((id) => !excluded.has(id))
-      return kept.length
-        ? { kind: "constrained", value: kept }
-        : { kind: "none" }
-    }
-    return excluded.size
-      ? { kind: "constrained", value: { $nin: Array.from(excluded) } }
-      : { kind: "all" }
-  }
-
-  const matches = await orderOps.listOrderAssignments(
-    { ...scope, ...assignmentMatchWhere(filters.stage, filters.worker) },
-    { select: ["order_id"], take: NO_LIMIT }
-  )
-  const ids = Array.from(new Set(matches.map((m) => m.order_id)))
-  return ids.length ? { kind: "constrained", value: ids } : { kind: "none" }
-}
-
 /**
  * Per-stage totals over the WHOLE dataset the operator is currently looking
  * at, minus the stage filter itself.
@@ -408,6 +409,20 @@ async function resolveAssignmentIdFilter(
  * counts — none of them loads rows — so this is O(1) memory regardless of how
  * large the store gets. It is NOT computed over the returned page: "New (12)"
  * above a 20-row page showing 3 would be a number describing nothing.
+ *
+ * ⚠ All seven run CONCURRENTLY. They were sequential `await`s in a loop, which
+ * on the busiest admin screen meant seven serial round-trips stacked on top of
+ * the order page and the assignment fetch — nine, over a Render↔Neon hop,
+ * where the route this replaced did two. Nothing here depends on anything else
+ * here, so the only thing the sequencing bought was latency.
+ *
+ * ⚠ Known imprecision, bounded and reported rather than papered over: a STALE
+ * assignment row (one outliving its order, e.g. after a soft delete) is still
+ * counted by its stage, so that chip can read one higher than the number of
+ * orders the same filter actually returns. It also hides a real orphan from
+ * the subtraction below. Detecting stale rows needs a cross-module anti-join
+ * the query graph doesn't expose; the clamp in `assembleStageCounts` only
+ * covers the case where the subtraction goes outright negative.
  */
 async function computeStageCounts(
   orderOps: OrderOpsModuleService,
@@ -417,31 +432,43 @@ async function computeStageCounts(
 ): Promise<Record<OrderStage, number>> {
   const scope = searchIds ? { order_id: searchIds } : {}
   const workerWhere = assignmentMatchWhere("", filters.worker)
+  const orphansInScope = orphanMatchesFilters("", filters.worker)
+
+  const countAssignments = async (where: Record<string, unknown>) => {
+    const [, n] = await orderOps.listAndCountOrderAssignments(where, {
+      select: ["id"],
+      take: 1,
+    })
+    return n
+  }
+
+  const [stageCounts, assignedInScope, ordersInScope] = await Promise.all([
+    Promise.all(
+      ORDER_STAGES.map((stage) =>
+        countAssignments({ ...scope, ...workerWhere, stage })
+      )
+    ),
+    orphansInScope ? countAssignments(scope) : Promise.resolve(0),
+    orphansInScope
+      ? orderModule
+          .listAndCountOrders(
+            (searchIds ? { id: searchIds } : {}) as unknown as Parameters<
+              IOrderModuleService["listAndCountOrders"]
+            >[0],
+            { select: ["id"], take: 1 }
+          )
+          .then(([, n]) => n)
+      : Promise.resolve(0),
+  ])
 
   const perStage = zeroStageCounts()
-  for (const stage of ORDER_STAGES) {
-    const [, n] = await orderOps.listAndCountOrderAssignments(
-      { ...scope, ...workerWhere, stage },
-      { select: ["id"], take: 1 }
-    )
-    perStage[stage] = n
-  }
+  ORDER_STAGES.forEach((stage, i) => {
+    perStage[stage] = stageCounts[i]
+  })
 
-  const orphansInScope = orphanMatchesFilters("", filters.worker)
-  let orphans = 0
-  if (orphansInScope) {
-    const [, assignedInScope] = await orderOps.listAndCountOrderAssignments(
-      scope,
-      { select: ["id"], take: 1 }
-    )
-    const [, ordersInScope] = await orderModule.listAndCountOrders(
-      (searchIds ? { id: searchIds } : {}) as unknown as Parameters<
-        IOrderModuleService["listAndCountOrders"]
-      >[0],
-      { select: ["id"], take: 1 }
-    )
-    orphans = ordersInScope - assignedInScope
-  }
-
-  return assembleStageCounts(perStage, orphans, orphansInScope)
+  return assembleStageCounts(
+    perStage,
+    ordersInScope - assignedInScope,
+    orphansInScope
+  )
 }

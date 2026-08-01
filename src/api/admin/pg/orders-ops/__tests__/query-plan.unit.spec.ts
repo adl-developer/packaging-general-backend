@@ -10,6 +10,7 @@ import {
   looksLikeOrderNumber,
   orphanMatchesFilters,
   parsePageParams,
+  parseSingleParam,
   parseWorkerFilter,
 } from "../query-plan"
 
@@ -71,6 +72,37 @@ describe("parsePageParams", () => {
 
   it("rejects a repeated query param rather than picking one value", () => {
     expect(parsePageParams(["10", "50"], undefined).ok).toBe(false)
+  })
+})
+
+describe("parseSingleParam", () => {
+  it("reads absent as no filter", () => {
+    expect(parseSingleParam("q", undefined)).toEqual({ ok: true, value: "" })
+    expect(parseSingleParam("q", null)).toEqual({ ok: true, value: "" })
+  })
+
+  it("trims a normal value", () => {
+    expect(parseSingleParam("q", "  kraft box ")).toEqual({
+      ok: true,
+      value: "kraft box",
+    })
+  })
+
+  it("rejects a repeated param instead of trimming an array (a 500)", () => {
+    const result = parseSingleParam("q", ["a", "b"])
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.message).toContain("q")
+      expect(result.message).toContain("once")
+    }
+  })
+
+  it("rejects a repeated worker instead of quietly $in-ing both", () => {
+    expect(parseSingleParam("worker", ["usr_1", "usr_2"]).ok).toBe(false)
+  })
+
+  it("rejects a non-string (e.g. ?q[a]=b object syntax)", () => {
+    expect(parseSingleParam("q", { a: "b" }).ok).toBe(false)
   })
 })
 
