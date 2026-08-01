@@ -324,6 +324,16 @@ function zeroStageCounts(): Record<OrderStage, number> {
  *   3. `email` ILIKE.
  *   4. line-item title / product title / variant title ILIKE, mapped back to
  *      orders through the `order_item` join.
+ *
+ * ⚠ KNOWN GAP — a PARTIAL order number only finds orders that carry a stored
+ * `custom_display_id`. Sub-search 2 can't help: `parseOrderNumberToDisplayId`
+ * takes the LAST run of digits, so "PG-2026" parses to display_id 2026 — the
+ * year, not an order — and matches nothing (or, on a store with 2026+ orders,
+ * the wrong one). Full numbers ("PG-2026-002") work everywhere because the
+ * last digit run really is the display_id. The fix is not more parsing — the
+ * year/id ambiguity is genuine — it is to close the gap at the source by
+ * running `scripts/backfill-custom-display-id.ts`, after which sub-search 1
+ * covers every order and this caveat disappears.
  */
 async function resolveSearchIds(
   orderModule: IOrderModuleService,
