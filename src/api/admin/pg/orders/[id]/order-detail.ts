@@ -1,0 +1,120 @@
+/**
+ * Pure shaping for the order-detail endpoint. Kept out of route.ts so it is
+ * testable without a Medusa container.
+ */
+
+export type CustomizationInput = {
+  variant_title?: string | null
+  variant?: {
+    options?: { option?: { title?: string | null } | null; value?: string | null }[] | null
+  } | null
+}
+
+export type Customization = {
+  size: string | null
+  material: string | null
+  printing: string | null
+  /** The flat variant title, set ONLY when labelled options are unavailable. */
+  fallback: string | null
+}
+
+const OPTION_KEYS = ["size", "material", "printing"] as const
+
+/**
+ * ⚠ `order_line_item.variant_option_values` is NULL on real orders (verified
+ * against the live DB, 2026-07-31), so the labelled Size/Material/Printing has
+ * to come from the JOINED variant's options. When the variant has since been
+ * deleted there is nothing to join to, and the flat `variant_title`
+ * ('10" / Brown Kraft') is all that survives on the order — so it is surfaced
+ * as an explicit fallback rather than silently showing three empty rows.
+ */
+export function resolveCustomization(item: CustomizationInput): Customization {
+  const out: Customization = {
+    size: null,
+    material: null,
+    printing: null,
+    fallback: null,
+  }
+
+  for (const opt of item.variant?.options ?? []) {
+    const title = (opt?.option?.title ?? "").trim().toLowerCase()
+    const value = (opt?.value ?? "").trim()
+    if (!value) continue
+    const key = OPTION_KEYS.find((k) => k === title)
+    if (key) out[key] = value
+  }
+
+  const gotAny = OPTION_KEYS.some((k) => out[k] !== null)
+  if (!gotAny) {
+    out.fallback = (item.variant_title ?? "").trim() || null
+  }
+  return out
+}
+
+export type PaymentInfo = {
+  status: string | null
+  provider: string | null
+  authorized: number
+  captured: number
+  refunded: number
+  channel: string | null
+  reference: string | null
+  transaction_id: string | null
+  paid_at: string | null
+  /** Paystack's fee in MAJOR units (their API reports minor units). */
+  fee: number | null
+  mode: "test" | "live" | null
+}
+
+const num = (v: unknown): number => {
+  const n = Number(v ?? 0)
+  return Number.isFinite(n) ? n : 0
+}
+
+/**
+ * ⚠ Deliberately narrow. The Paystack blob also carries the payer's MoMo
+ * number, card authorization and IP address. None of it is mapped: it is
+ * customer PII and the portal has no operational use for it. Do not widen
+ * this without revisiting the spec's §5.3 decision.
+ */
+export function mapPayment(
+  payment: {
+    provider_id?: string | null
+    captured_at?: string | Date | null
+    data?: Record<string, any> | null
+  } | null,
+  collection: {
+    status?: string | null
+    authorized_amount?: unknown
+    captured_amount?: unknown
+    refunded_amount?: unknown
+  } | null
+): PaymentInfo | null {
+  if (!payment) return null
+
+  const data = payment.data ?? {}
+  const tx = (data.paystackTxData ?? {}) as Record<string, any>
+  const domain = typeof tx.domain === "string" ? tx.domain : null
+
+  return {
+    status: collection?.status ?? null,
+    provider: payment.provider_id ?? null,
+    authorized: num(collection?.authorized_amount),
+    captured: num(collection?.captured_amount),
+    refunded: num(collection?.refunded_amount),
+    channel: typeof tx.channel === "string" ? tx.channel : null,
+    reference:
+      (typeof data.paystackTxRef === "string" ? data.paystackTxRef : null) ??
+      (typeof tx.reference === "string" ? tx.reference : null),
+    transaction_id:
+      data.paystackTxId != null ? String(data.paystackTxId) : null,
+    paid_at:
+      typeof tx.paid_at === "string"
+        ? tx.paid_at
+        : payment.captured_at
+          ? new Date(payment.captured_at).toISOString()
+          : null,
+    fee: typeof tx.fees === "number" ? tx.fees / 100 : null,
+    mode: domain ? (domain === "test" ? "test" : "live") : null,
+  }
+}

@@ -1,0 +1,123 @@
+import { mapPayment, resolveCustomization } from "../order-detail"
+
+describe("resolveCustomization", () => {
+  it("reads labelled options from the joined variant", () => {
+    const result = resolveCustomization({
+      variant_title: '10" / Brown Kraft',
+      variant: {
+        options: [
+          { option: { title: "Size" }, value: '10"' },
+          { option: { title: "Material" }, value: "Brown Kraft" },
+        ],
+      },
+    })
+    expect(result.size).toBe('10"')
+    expect(result.material).toBe("Brown Kraft")
+    expect(result.printing).toBeNull()
+    expect(result.fallback).toBeNull()
+  })
+
+  it("matches option titles case-insensitively", () => {
+    const result = resolveCustomization({
+      variant_title: "Small",
+      variant: { options: [{ option: { title: "SIZE" }, value: "Small" }] },
+    })
+    expect(result.size).toBe("Small")
+  })
+
+  it("falls back to variant_title when the variant is gone", () => {
+    const result = resolveCustomization({
+      variant_title: '10" / Brown Kraft',
+      variant: null,
+    })
+    expect(result.size).toBeNull()
+    expect(result.material).toBeNull()
+    expect(result.printing).toBeNull()
+    expect(result.fallback).toBe('10" / Brown Kraft')
+  })
+
+  it("falls back when the variant exists but carries no options", () => {
+    const result = resolveCustomization({
+      variant_title: "Roll",
+      variant: { options: [] },
+    })
+    expect(result.fallback).toBe("Roll")
+  })
+
+  it("returns all-null with no variant and no title", () => {
+    const result = resolveCustomization({ variant_title: null, variant: null })
+    expect(result).toEqual({
+      size: null,
+      material: null,
+      printing: null,
+      fallback: null,
+    })
+  })
+})
+
+describe("mapPayment", () => {
+  const payment = {
+    id: "pay_1",
+    amount: 563.7875,
+    currency_code: "ghs",
+    provider_id: "pp_paystack",
+    captured_at: "2026-07-16T01:25:55.882Z",
+    canceled_at: null,
+    data: {
+      paystackTxId: 6361641447,
+      paystackTxRef: "3xsbc9106a",
+      paystackTxData: {
+        domain: "test",
+        channel: "mobile_money",
+        fees: 1100,
+        paid_at: "2026-07-16T01:25:48.000Z",
+      },
+    },
+  }
+  const collection = {
+    status: "completed",
+    authorized_amount: 563.7875,
+    captured_amount: 563.7875,
+    refunded_amount: 0,
+  }
+
+  it("maps the Paystack reference, channel, fee and mode", () => {
+    const result = mapPayment(payment, collection)!
+    expect(result.reference).toBe("3xsbc9106a")
+    expect(result.transaction_id).toBe("6361641447")
+    expect(result.channel).toBe("mobile_money")
+    // Paystack reports fees in MINOR units; GH¢11.00, not GH¢1100.
+    expect(result.fee).toBeCloseTo(11)
+    expect(result.mode).toBe("test")
+    expect(result.captured).toBeCloseTo(563.7875)
+    expect(result.refunded).toBe(0)
+  })
+
+  it("reports live mode when the Paystack domain is not test", () => {
+    const result = mapPayment(
+      { ...payment, data: { ...payment.data, paystackTxData: { domain: "live" } } },
+      collection
+    )!
+    expect(result.mode).toBe("live")
+  })
+
+  it("returns null when there is no payment at all", () => {
+    expect(mapPayment(null, null)).toBeNull()
+  })
+
+  it("never exposes payer PII from the Paystack blob", () => {
+    const result = mapPayment(
+      {
+        ...payment,
+        data: {
+          ...payment.data,
+          metadata: { momo_number: "+233203770957" },
+          paystackTxData: { ip_address: "154.161.185.239", domain: "test" },
+        },
+      },
+      collection
+    )!
+    expect(JSON.stringify(result)).not.toContain("233203770957")
+    expect(JSON.stringify(result)).not.toContain("154.161.185.239")
+  })
+})
