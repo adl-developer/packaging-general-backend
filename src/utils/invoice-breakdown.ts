@@ -19,9 +19,17 @@
  * the two in step, or the emailed invoice will disagree with the on-screen one.
  */
 
-/** VAT 15 + NHIL 2.5 + GETFund 2.5 = the 20-point bundle. */
+/** VAT 15 + NHIL 2.5 + GETFund 2.5 = the 20-point bundle (Act 1151).
+ *
+ *  ⚠ This is now only the DEFAULT. The split is configurable from the admin
+ *  portal (Settings → Platform) and stored on the Ghana tax rate's metadata;
+ *  callers that can read it should pass it to `invoiceBreakdown` so the
+ *  itemised lines match what the store is actually configured to charge.
+ *  See `api/admin/pg/settings/levies.ts`. */
 export const LEVY_POINTS = { vat: 15, nhil: 2.5, getfund: 2.5 } as const
 export const LEVY_TOTAL_POINTS = 20
+
+export type LevyPoints = { vat: number; nhil: number; getfund: number }
 
 const round2 = (n: number) => Math.round(n * 100) / 100
 
@@ -52,15 +60,29 @@ export type InvoiceBreakdown = {
   total: number
 }
 
-export function invoiceBreakdown(input: InvoiceTotalsInput): InvoiceBreakdown {
+export function invoiceBreakdown(
+  input: InvoiceTotalsInput,
+  /** The levy split to itemise by. Defaults to the statutory Act 1151 one. */
+  points: LevyPoints = LEVY_POINTS
+): InvoiceBreakdown {
   const subtotal = round2(Number(input.itemTotal) || 0)
   const deliveryFee = round2(Number(input.shippingTotal) || 0)
   const discount = round2(Number(input.discountTotal) || 0)
   const taxTotal = round2(Number(input.taxTotal) || 0)
   const total = round2(Number(input.total) || 0)
 
-  const vat = round2((taxTotal * LEVY_POINTS.vat) / LEVY_TOTAL_POINTS)
-  const nhil = round2((taxTotal * LEVY_POINTS.nhil) / LEVY_TOTAL_POINTS)
+  // Proportional to each levy's share of the configured bundle — NOT of a
+  // fixed 20. A store configured at 16/2/2 splits by 20ths of 20; one at
+  // 15/2.5/2.5 by 20ths of 20. Using a hard-coded denominator would mis-split
+  // the moment the configured total stopped being 20.
+  //
+  // The lines still always sum to the tax ACTUALLY charged on the order, so a
+  // historical order charged at a different rate is itemised correctly for its
+  // own total — only the distribution between the three lines follows today's
+  // configuration.
+  const totalPoints = points.vat + points.nhil + points.getfund || LEVY_TOTAL_POINTS
+  const vat = round2((taxTotal * points.vat) / totalPoints)
+  const nhil = round2((taxTotal * points.nhil) / totalPoints)
   // Remainder, so the three levy lines always sum to exactly `taxTotal`.
   const getfund = round2(taxTotal - vat - nhil)
 

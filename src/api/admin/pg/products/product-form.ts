@@ -1,0 +1,532 @@
+import { CATALOG_PRODUCTS } from "../../../../scripts/catalog-data"
+
+/**
+ * Pure mapping between the admin portal's product form and Medusa's product
+ * shape. No container, no query.graph — every rule here is unit-testable, same
+ * pattern as `inventory/aggregate.ts` and `roles.ts`.
+ *
+ * ⚠ THE POINT OF THIS FILE is the metadata contract. The storefront does not
+ * read a Medusa product directly — `storefront/src/lib/products.ts` builds its
+ * `Product` from a specific set of metadata keys, and a product missing them
+ * renders a broken customizer rather than an error. `import-catalog.ts` writes
+ * that contract for the 11 client products; this writes the identical contract
+ * for anything staff create in the portal, so the two cannot drift.
+ *
+ * The contract (see `storefront/src/lib/products.ts`):
+ *   - Option TITLES are fixed as "Size" / "Material" / "Printing". The
+ *     storefront's combo lookup matches on those literal titles; display names
+ *     live in `metadata.option_labels`. Renaming an option title breaks the
+ *     customizer silently.
+ *   - `metadata.moq`, `.features`, `.materials`, `.material_facets`,
+ *     `.printing`, `.option_labels`, `.starts_at`, `.tiers`.
+ *   - `starts_at` is the MINIMUM variant price and is what the Settings list
+ *     and storefront browse cards show. It is DERIVED here, never sent by the
+ *     client — a hand-supplied one drifts the moment a price changes.
+ */
+
+/** Fixed Medusa option titles. See the contract note above. */
+export const OPTION_TITLE = {
+  size: "Size",
+  material: "Material",
+  printing: "Printing",
+} as const
+
+export type LengthUnit = "mm" | "cm" | "m"
+
+export type SizeInput = {
+  value: string
+  length?: number | null
+  width?: number | null
+  height?: number | null
+  unit?: LengthUnit
+}
+
+export type MaterialInput = { value: string; description?: string }
+
+export type PrintInput = {
+  value: string
+  description?: string
+  setupFee?: number
+  perUnit?: number
+}
+
+export type VariantInput = {
+  size: string
+  material?: string | null
+  printing?: string | null
+  sku: string
+  /** GHS, major units — what the operator typed. */
+  price: number
+}
+
+export type ProductFormPayload = {
+  title: string
+  handle?: string
+  description?: string
+  category: string
+  status?: "draft" | "published"
+  moq?: number
+  weight?: number
+  features?: string[]
+  optionLabels?: { size?: string; material?: string }
+  sizes: SizeInput[]
+  materials?: MaterialInput[]
+  prints?: PrintInput[]
+  variants: VariantInput[]
+}
+
+const TO_MM: Record<LengthUnit, number> = { mm: 1, cm: 10, m: 1000 }
+
+/** `Pizza Box` → `pizza-box`. Medusa requires a unique handle; a blank one
+ *  here is derived rather than rejected so the operator isn't asked for a
+ *  slug they have no opinion about. */
+export function slugify(input: string): string {
+  return input
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+}
+
+/** Handles owned by `import-catalog.ts`.
+ *
+ *  ⚠ Reusing one is a DATA-LOSS trap, not a naming quibble. That script
+ *  deletes every product whose handle is in its list and whose
+ *  `metadata.catalog_version` is below the current one — so a portal-created
+ *  "pizza-box" would be silently destroyed on the next catalog import, taking
+ *  its variants and inventory with it. Rejected up front instead. */
+export function isReservedHandle(handle: string): boolean {
+  return CATALOG_PRODUCTS.some((p) => p.handle === handle)
+}
+
+export type ValidationError = { field: string; message: string }
+
+/**
+ * Everything that must hold before we touch the database. Returns ALL
+ * failures rather than the first, so an operator fixes the form once instead
+ * of submitting five times.
+ *
+ * ⚠ `mode` exists for exactly one rule: the reserved-handle check. It must
+ * fire on CREATE (a new "pizza-box" would be destroyed by the next catalog
+ * import) and must NOT fire on UPDATE (the real Pizza Box legitimately has
+ * that handle — applying the create rule there would make all 11 imported
+ * client products uneditable).
+ */
+export function validateProductForm(
+  form: ProductFormPayload,
+  mode: "create" | "update" = "create"
+): ValidationError[] {
+  const errors: ValidationError[] = []
+  const push = (field: string, message: string) =>
+    errors.push({ field, message })
+
+  if (!form.title?.trim()) push("title", "Product name is required.")
+  if (!form.category?.trim()) push("category", "Category is required.")
+
+  const handle = form.handle?.trim() || slugify(form.title ?? "")
+  if (!handle) {
+    push("handle", "Could not derive a URL slug from this name — enter one.")
+  } else if (mode === "create" && isReservedHandle(handle)) {
+    push(
+      "handle",
+      `"${handle}" belongs to the imported client catalog. Choose a different name or slug.`
+    )
+  }
+
+  const sizes = form.sizes ?? []
+  // ⚠ NO axis is mandatory. The catalog contains products with none at all —
+  // Shredded Paper is a unit-only accessory with neither Size nor Material,
+  // and Wrap has Material without Size. `storefront/src/lib/products.ts`
+  // handles exactly that ("Unit-only accessories … fall back to one
+  // pseudo-size per variant"). Requiring a size made every such product
+  // uneditable: the form loaded it fine and then refused to save it. What IS
+  // required is at least one variant — a product with nothing to sell.
+  if (sizes.some((s) => !s.value?.trim())) {
+    push("sizes", "Every size needs a label.")
+  }
+  if (hasDuplicate(sizes.map((s) => s.value?.trim().toLowerCase()))) {
+    push("sizes", "Two sizes have the same label.")
+  }
+  if (hasDuplicate((form.materials ?? []).map((m) => m.value?.trim().toLowerCase()))) {
+    push("materials", "Two materials have the same label.")
+  }
+  if (hasDuplicate((form.prints ?? []).map((p) => p.value?.trim().toLowerCase()))) {
+    push("prints", "Two print options have the same label.")
+  }
+
+  const variants = form.variants ?? []
+  if (!variants.length) {
+    push("variants", "At least one variant is required.")
+  }
+  if (variants.some((v) => !v.sku?.trim())) {
+    push("variants", "Every variant needs a SKU.")
+  }
+  if (hasDuplicate(variants.map((v) => v.sku?.trim().toLowerCase()))) {
+    push("variants", "Two variants have the same SKU.")
+  }
+  // A price of 0 is refused, not accepted as free: every price in this
+  // catalog is a real charge, so a 0 here is an empty field the operator
+  // never filled in. `import-catalog` has no zero prices either.
+  if (variants.some((v) => !Number.isFinite(v.price) || v.price <= 0)) {
+    push("variants", "Every variant needs a price greater than zero.")
+  }
+
+  // A variant must name option values that actually exist, or Medusa creates
+  // it with a dangling option and the storefront's combo lookup never matches
+  // it — the variant is then invisible and unbuyable, with no error anywhere.
+  const sizeValues = new Set(sizes.map((s) => s.value?.trim()))
+  const materialValues = new Set((form.materials ?? []).map((m) => m.value?.trim()))
+  const printValues = new Set((form.prints ?? []).map((p) => p.value?.trim()))
+  for (const v of variants) {
+    // An empty size is legitimate when the product has no Size axis; it is
+    // only an error to name a size that ISN'T on the list, or to omit one
+    // when the product does have sizes.
+    if (v.size?.trim() && !sizeValues.has(v.size.trim())) {
+      push("variants", `Variant "${v.sku}" names a size that isn't listed.`)
+    }
+    if (!v.size?.trim() && sizes.length) {
+      push("variants", `Variant "${v.sku}" needs a size.`)
+    }
+    if (v.material && !materialValues.has(v.material.trim())) {
+      push("variants", `Variant "${v.sku}" names a material that isn't listed.`)
+    }
+    if (v.printing && !printValues.has(v.printing.trim())) {
+      push("variants", `Variant "${v.sku}" names a print option that isn't listed.`)
+    }
+  }
+
+  if (form.moq !== undefined && (!Number.isInteger(form.moq) || form.moq < 1)) {
+    push("moq", "Minimum order quantity must be a whole number of 1 or more.")
+  }
+
+  return errors
+}
+
+function hasDuplicate(values: (string | undefined)[]): boolean {
+  const seen = new Set<string>()
+  for (const v of values) {
+    if (!v) continue
+    if (seen.has(v)) return true
+    seen.add(v)
+  }
+  return false
+}
+
+export type BuiltProduct = {
+  title: string
+  handle: string
+  description: string
+  status: "draft" | "published"
+  weight?: number
+  metadata: Record<string, unknown>
+  options: { title: string; values: string[] }[]
+  variants: {
+    title: string
+    sku: string
+    options: Record<string, string>
+    prices: { currency_code: string; amount: number }[]
+    length?: number
+    width?: number
+    height?: number
+  }[]
+}
+
+/**
+ * Form → the product shape `createProductsWorkflow` takes (minus the ids the
+ * route resolves: category, shipping profile, sales channel).
+ *
+ * Currency is hard-coded "ghs" to match `import-catalog.ts`. This is a
+ * single-region Ghana store; a second currency is a pricing decision, not a
+ * form field.
+ */
+export function buildProduct(
+  form: ProductFormPayload,
+  currencyCode = "ghs"
+): BuiltProduct {
+  const handle = form.handle?.trim() || slugify(form.title)
+  const sizes = form.sizes ?? []
+  const materials = form.materials ?? []
+  const prints = form.prints ?? []
+
+  // Only axes that actually have values become options. A product with one
+  // material and no printing must NOT carry empty option arrays — Medusa
+  // would demand a value for them on every variant.
+  const options: { title: string; values: string[] }[] = [
+    { title: OPTION_TITLE.size, values: sizes.map((s) => s.value.trim()) },
+  ]
+  if (materials.length) {
+    options.push({
+      title: OPTION_TITLE.material,
+      values: materials.map((m) => m.value.trim()),
+    })
+  }
+  if (prints.length) {
+    options.push({
+      title: OPTION_TITLE.printing,
+      values: prints.map((p) => p.value.trim()),
+    })
+  }
+
+  const dimsBySize = new Map(sizes.map((s) => [s.value.trim(), s]))
+
+  const variants = (form.variants ?? []).map((v) => {
+    const size = v.size.trim()
+    const opts: Record<string, string> = { [OPTION_TITLE.size]: size }
+    if (materials.length && v.material) {
+      opts[OPTION_TITLE.material] = v.material.trim()
+    }
+    if (prints.length && v.printing) {
+      opts[OPTION_TITLE.printing] = v.printing.trim()
+    }
+
+    const dims = toMillimetres(dimsBySize.get(size))
+
+    return {
+      // Matches import-catalog's variant titles: the option values joined,
+      // which is what the Orders screen and emails show for a line item.
+      title: Object.values(opts).join(" / "),
+      sku: v.sku.trim(),
+      options: opts,
+      prices: [{ currency_code: currencyCode, amount: v.price }],
+      ...dims,
+    }
+  })
+
+  return {
+    title: form.title.trim(),
+    handle,
+    description: form.description?.trim() ?? "",
+    status: form.status ?? "draft",
+    ...(form.weight ? { weight: form.weight } : {}),
+    options,
+    variants,
+    metadata: buildMetadata(form, variants),
+  }
+}
+
+// ── Medusa → form (the edit path) ─────────────────────────────────────────
+
+export type RawProductVariant = {
+  id: string
+  title?: string | null
+  sku?: string | null
+  length?: number | null
+  width?: number | null
+  height?: number | null
+  options?: { option?: { title?: string | null } | null; value?: string | null }[] | null
+  prices?: { currency_code?: string | null; amount?: number | null }[] | null
+}
+
+export type RawProduct = {
+  id: string
+  title?: string | null
+  handle?: string | null
+  description?: string | null
+  status?: string | null
+  weight?: number | null
+  metadata?: Record<string, unknown> | null
+  categories?: { name?: string | null }[] | null
+  options?: { title?: string | null; values?: { value?: string | null }[] | null }[] | null
+  variants?: RawVariantWithPrices[] | null
+}
+
+/** A variant as `query.graph` returns it, where prices arrive under
+ *  `price_set.prices` rather than a flat `prices` array. */
+export type RawVariantWithPrices = RawProductVariant & {
+  price_set?: { prices?: { currency_code?: string | null; amount?: number | null }[] | null } | null
+}
+
+/**
+ * Live product → the shape the form edits.
+ *
+ * ⚠ Option VALUES are read back from `product.options`, not from the distinct
+ * values present on variants. A product can legitimately carry an option value
+ * no variant uses (a size that sold out and was unlinked), and deriving the
+ * list from variants would silently drop it — the operator would then save the
+ * form and destroy a value they never chose to remove.
+ *
+ * Descriptions, setup fees and per-unit charges live only in metadata (Medusa
+ * option values are bare strings), so they are re-joined here by value. A
+ * value with no metadata entry comes back with empty descriptors rather than
+ * being dropped.
+ */
+export function toProductForm(product: RawProduct): ProductFormPayload & {
+  id: string
+  variantIds: Record<string, string>
+} {
+  const metadata = product.metadata ?? {}
+  const optionValues = (title: string): string[] => {
+    const opt = (product.options ?? []).find((o) => o.title === title)
+    return (opt?.values ?? [])
+      .map((v) => v?.value)
+      .filter((v): v is string => !!v)
+  }
+
+  const materialsMeta = asRecordArray(metadata.materials)
+  const printingMeta = asRecordArray(metadata.printing)
+  const labels = (metadata.option_labels ?? {}) as Record<string, unknown>
+
+  // Dimensions live on VARIANTS in Medusa but belong to the Size axis in this
+  // form. The first variant carrying dimensions for a given size defines them;
+  // variants of the same size always share dimensions by construction
+  // (`buildProduct` writes them from the size).
+  const dimsBySize = new Map<string, { length: number; width: number; height: number }>()
+  for (const v of product.variants ?? []) {
+    const size = optionValueOf(v, OPTION_TITLE.size)
+    if (!size || dimsBySize.has(size)) continue
+    if (v.length && v.width && v.height) {
+      dimsBySize.set(size, { length: v.length, width: v.width, height: v.height })
+    }
+  }
+
+  const variantIds: Record<string, string> = {}
+
+  return {
+    id: product.id,
+    title: product.title ?? "",
+    handle: product.handle ?? "",
+    description: product.description ?? "",
+    category: product.categories?.[0]?.name ?? "",
+    status: product.status === "published" ? "published" : "draft",
+    moq: Number(metadata.moq ?? 1) || 1,
+    weight: product.weight ?? undefined,
+    features: (Array.isArray(metadata.features) ? metadata.features : []).map(String),
+    optionLabels: {
+      // Capitalised first — that is what the catalog and the storefront use.
+      // The lowercase fallback recovers labels written by the brief window in
+      // which this file had the casing wrong.
+      size: pickLabel(labels, "Size", "size") ?? OPTION_TITLE.size,
+      material: pickLabel(labels, "Material", "material") ?? OPTION_TITLE.material,
+    },
+    sizes: optionValues(OPTION_TITLE.size).map((value) => ({
+      value,
+      // Stored in mm (see `toMillimetres`), so the form opens in mm and a
+      // round trip cannot rescale a dimension by 10×.
+      unit: "mm" as LengthUnit,
+      ...(dimsBySize.get(value) ?? {}),
+    })),
+    materials: optionValues(OPTION_TITLE.material).map((value) => ({
+      value,
+      description: String(
+        materialsMeta.find((m) => m.value === value)?.description ?? ""
+      ),
+    })),
+    prints: optionValues(OPTION_TITLE.printing).map((value) => {
+      const meta = printingMeta.find((p) => p.value === value)
+      return {
+        value,
+        description: String(meta?.description ?? ""),
+        setupFee: Number(meta?.setupFee ?? 0) || 0,
+        perUnit: Number(meta?.perUnit ?? 0) || 0,
+      }
+    }),
+    variants: (product.variants ?? []).map((v) => {
+      const sku = v.sku ?? ""
+      if (sku) variantIds[sku] = v.id
+      return {
+        size: optionValueOf(v, OPTION_TITLE.size) ?? "",
+        material: optionValueOf(v, OPTION_TITLE.material),
+        printing: optionValueOf(v, OPTION_TITLE.printing),
+        sku,
+        price: priceOf(v),
+      }
+    }),
+    variantIds,
+  }
+}
+
+function pickLabel(
+  labels: Record<string, unknown>,
+  ...keys: string[]
+): string | null {
+  for (const k of keys) {
+    const v = labels[k]
+    if (typeof v === "string" && v.trim()) return v
+  }
+  return null
+}
+
+function optionValueOf(v: RawProductVariant, title: string): string | null {
+  return (
+    (v.options ?? []).find((o) => o.option?.title === title)?.value ?? null
+  )
+}
+
+/** GHS price in major units. `query.graph` nests prices under `price_set`;
+ *  the REST admin API returns a flat `prices` array. Both are accepted so the
+ *  mapper works whichever the caller used. */
+function priceOf(v: RawVariantWithPrices): number {
+  const list = v.price_set?.prices ?? v.prices ?? []
+  const ghs = list.find((p) => p?.currency_code === "ghs") ?? list[0]
+  return Number(ghs?.amount ?? 0) || 0
+}
+
+function asRecordArray(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value)
+    ? value.filter((v): v is Record<string, unknown> => !!v && typeof v === "object")
+    : []
+}
+
+/** cm/m converted to mm — the unit `import-catalog` stores and the storefront
+ *  renders ("300 × 200 × 150 mm"). A size with no dimensions (tape, stuffing)
+ *  contributes nothing rather than three zeroes, which would render as
+ *  "0 × 0 × 0 mm". */
+function toMillimetres(size: SizeInput | undefined) {
+  if (!size) return {}
+  const factor = TO_MM[size.unit ?? "mm"]
+  const l = size.length ? Math.round(size.length * factor) : 0
+  const w = size.width ? Math.round(size.width * factor) : 0
+  const h = size.height ? Math.round(size.height * factor) : 0
+  return l && w && h ? { length: l, width: w, height: h } : {}
+}
+
+function buildMetadata(
+  form: ProductFormPayload,
+  variants: BuiltProduct["variants"]
+): Record<string, unknown> {
+  const prices = variants.map((v) => v.prices[0]?.amount ?? 0).filter((n) => n > 0)
+
+  return {
+    // ⚠ NO `catalog_version`. That key marks a product as owned by
+    // `import-catalog.ts`, which DELETES anything carrying a version below
+    // the current one. A portal-created product must never claim to be part
+    // of that managed set — `isReservedHandle` keeps it out of the script's
+    // handle filter, and omitting this keeps it out of the version sweep too.
+    //
+    // Not a placeholder either: unlike the imported catalog (whose prices
+    // arrived without client sheets), these numbers were typed by a person
+    // who meant them, so the Settings list shows no "not final" badge.
+    pricing_placeholder: false,
+    moq: form.moq ?? 1,
+    starts_at: prices.length ? Math.min(...prices) : 0,
+    features: form.features?.filter((f) => f.trim()) ?? [],
+    materials: (form.materials ?? []).map((m) => ({
+      value: m.value.trim(),
+      description: m.description?.trim() ?? "",
+    })),
+    // Facets split ONE Material axis into several customizer sections (RSC's
+    // Board Grade / Colour / Flute Type). That is a per-product editorial
+    // decision with no form control, so portal products always use the plain
+    // single-section Material rendering.
+    material_facets: [],
+    printing: (form.prints ?? []).map((p) => ({
+      value: p.value.trim(),
+      description: p.description?.trim() ?? "",
+      setupFee: p.setupFee ?? 0,
+      perUnit: p.perUnit ?? 0,
+    })),
+    // ⚠ CAPITALISED keys. `storefront/src/lib/products.ts` reads
+    // `metaLabels.Size` / `metaLabels.Material`, and `import-catalog.ts`
+    // writes `{ Size: "Capacity", Material: "Colour" }`. Lowercase keys are
+    // accepted by nothing and ignored silently — the label simply never
+    // reaches the storefront, with no error to notice.
+    option_labels: {
+      Size: form.optionLabels?.size?.trim() || OPTION_TITLE.size,
+      Material: form.optionLabels?.material?.trim() || OPTION_TITLE.material,
+    },
+    // Empty for the same reason import-catalog writes it empty: quantity
+    // price tiers were removed on 2026-07-24 as never client-approved. Kept
+    // as a key so older readers see a list rather than undefined.
+    tiers: [],
+  }
+}

@@ -13,6 +13,7 @@ import {
   verifyOrderTrackingToken,
 } from "../../../utils/order-tracking-token";
 import { formatOrderNumber } from "../../../utils/order-number";
+import { getConfiguredLevies } from "../../../utils/levy-config";
 import {
   ORDER_ITEM_DETAIL_FIELDS,
   orderItemQuantity,
@@ -44,6 +45,11 @@ export async function GET(
   res: MedusaResponse
 ) {
   const { t, order_number, email } = req.validatedQuery as OrderLookupSchema;
+
+  const query = req.scope.resolve("query") as {
+    graph: (cfg: Record<string, unknown>) => Promise<{ data: unknown[] }>
+  };
+  const levies = await getConfiguredLevies(query);
 
   const fields = [
     "id",
@@ -165,6 +171,12 @@ export async function GET(
         discount_total: order.discount_total ?? 0,
         total: order.total ?? 0,
       },
+      // The configured VAT/NHIL/GETFund split, so the storefront's invoice
+      // dialog itemises the SAME way the emailed invoice does. It used to
+      // hard-code 15/2.5/2.5; once the split became editable from the admin
+      // portal, a hard-coded copy would silently disagree with the email for
+      // the same order. See `utils/levy-config.ts`.
+      levies,
       carrier: carrier
         ? {
             provider_id: carrier.provider_id ?? null,

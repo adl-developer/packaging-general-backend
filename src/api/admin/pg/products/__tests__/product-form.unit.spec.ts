@@ -1,0 +1,372 @@
+import {
+  OPTION_TITLE,
+  buildProduct,
+  isReservedHandle,
+  slugify,
+  toProductForm,
+  validateProductForm,
+  type ProductFormPayload,
+} from "../product-form"
+
+const base = (over: Partial<ProductFormPayload> = {}): ProductFormPayload => ({
+  title: "Test Carton",
+  category: "Die Cut Boxes",
+  sizes: [{ value: "Small", length: 30, width: 20, height: 15, unit: "cm" }],
+  variants: [{ size: "Small", sku: "PG-T-001", price: 12.5 }],
+  ...over,
+})
+
+describe("slugify", () => {
+  it("derives a handle from a product name", () => {
+    expect(slugify("Standard Shipping Carton")).toBe("standard-shipping-carton")
+  })
+
+  it("strips punctuation and collapses separators", () => {
+    expect(slugify('  16" Pizza — Box!  ')).toBe("16-pizza-box")
+  })
+})
+
+describe("validateProductForm", () => {
+  it("accepts a minimal valid product", () => {
+    expect(validateProductForm(base())).toEqual([])
+  })
+
+  // ⚠ Regression guard. Shredded Paper is a real catalog product with NO
+  // options at all (sold per pack); Wrap has Material with no Size. Requiring
+  // a size made both uneditable — the form loaded them and then refused to
+  // save. `storefront/src/lib/products.ts` explicitly supports option-less
+  // products, so the portal must too.
+  it("accepts a product with NO options at all", () => {
+    expect(
+      validateProductForm({
+        title: "Test Void Fill",
+        category: "Packaging Accessories",
+        sizes: [],
+        variants: [{ size: "", sku: "PG-ACC-010", price: 30 }],
+      })
+    ).toEqual([])
+  })
+
+  it("accepts a product with Material but no Size", () => {
+    expect(
+      validateProductForm({
+        title: "Test Wrap Roll",
+        category: "Packaging Accessories",
+        sizes: [],
+        materials: [{ value: "Bubble" }],
+        variants: [{ size: "", material: "Bubble", sku: "PG-ACC-011", price: 35 }],
+      })
+    ).toEqual([])
+  })
+
+  it("still rejects a variant with no size when the product HAS sizes", () => {
+    const errors = validateProductForm(
+      base({ variants: [{ size: "", sku: "A", price: 5 }] })
+    )
+    expect(errors.map((e) => e.field)).toContain("variants")
+  })
+
+  it("requires a name, a category and a variant", () => {
+    const errors = validateProductForm({
+      title: "",
+      category: "",
+      sizes: [],
+      variants: [],
+    })
+    const fields = errors.map((e) => e.field)
+    expect(fields).toEqual(
+      expect.arrayContaining(["title", "category", "variants"])
+    )
+  })
+
+  it("returns EVERY failure, not just the first", () => {
+    const errors = validateProductForm({
+      title: "",
+      category: "",
+      sizes: [],
+      variants: [],
+    })
+    expect(errors.length).toBeGreaterThan(3)
+  })
+
+  // The data-loss guard: a portal product on a catalog handle would be
+  // deleted by the next `import-catalog` run.
+  it("refuses a handle owned by the imported catalog on CREATE", () => {
+    const errors = validateProductForm(base({ handle: "pizza-box" }))
+    expect(errors.map((e) => e.field)).toContain("handle")
+  })
+
+  it("refuses a catalog handle derived from the NAME, not just typed", () => {
+    // Guards the derive-then-check order: an operator who types "Pizza Box"
+    // and leaves the slug blank must hit the same wall.
+    const derived = slugify("Pizza Box")
+    expect(isReservedHandle(derived)).toBe(true)
+    expect(
+      validateProductForm(base({ title: "Pizza Box", handle: "" })).map(
+        (e) => e.field
+      )
+    ).toContain("handle")
+  })
+
+  // …but the real Pizza Box must stay editable, or all 11 imported products
+  // become read-only.
+  it("ALLOWS a catalog handle on UPDATE", () => {
+    const errors = validateProductForm(
+      base({ handle: "pizza-box", title: "Pizza Box" }),
+      "update"
+    )
+    expect(errors).toEqual([])
+  })
+
+  it("rejects duplicate SKUs", () => {
+    const errors = validateProductForm(
+      base({
+        sizes: [{ value: "S" }, { value: "M" }],
+        variants: [
+          { size: "S", sku: "DUP", price: 1 },
+          { size: "M", sku: "dup", price: 2 },
+        ],
+      })
+    )
+    expect(errors.map((e) => e.message)).toContain("Two variants have the same SKU.")
+  })
+
+  it("rejects duplicate size labels", () => {
+    const errors = validateProductForm(
+      base({
+        sizes: [{ value: "Small" }, { value: " small " }],
+        variants: [{ size: "Small", sku: "A", price: 1 }],
+      })
+    )
+    expect(errors.map((e) => e.message)).toContain("Two sizes have the same label.")
+  })
+
+  it.each([0, -1, NaN])("rejects a price of %p", (price) => {
+    const errors = validateProductForm(
+      base({ variants: [{ size: "Small", sku: "A", price }] })
+    )
+    expect(errors.map((e) => e.field)).toContain("variants")
+  })
+
+  // A variant naming a value that isn't on the axis produces a variant the
+  // storefront's combo lookup can never match — invisible and unbuyable.
+  it("rejects a variant naming an option value that isn't listed", () => {
+    const errors = validateProductForm(
+      base({ variants: [{ size: "Enormous", sku: "A", price: 5 }] })
+    )
+    expect(errors.map((e) => e.message)).toContain(
+      'Variant "A" names a size that isn\'t listed.'
+    )
+  })
+
+  it("rejects a fractional MOQ", () => {
+    expect(validateProductForm(base({ moq: 2.5 })).map((e) => e.field)).toContain(
+      "moq"
+    )
+  })
+})
+
+describe("buildProduct", () => {
+  it("derives the handle when none is given", () => {
+    expect(buildProduct(base()).handle).toBe("test-carton")
+  })
+
+  it("defaults to DRAFT, so nothing reaches the storefront unintentionally", () => {
+    expect(buildProduct(base()).status).toBe("draft")
+  })
+
+  it("only creates option axes that have values", () => {
+    const built = buildProduct(base())
+    expect(built.options.map((o) => o.title)).toEqual([OPTION_TITLE.size])
+  })
+
+  it("adds Material and Printing axes when those are used", () => {
+    const built = buildProduct(
+      base({
+        materials: [{ value: "Kraft" }],
+        prints: [{ value: "None" }],
+        variants: [
+          { size: "Small", material: "Kraft", printing: "None", sku: "A", price: 3 },
+        ],
+      })
+    )
+    expect(built.options.map((o) => o.title)).toEqual([
+      OPTION_TITLE.size,
+      OPTION_TITLE.material,
+      OPTION_TITLE.printing,
+    ])
+    expect(built.variants[0].options).toEqual({
+      Size: "Small",
+      Material: "Kraft",
+      Printing: "None",
+    })
+  })
+
+  it("converts dimensions to millimetres", () => {
+    // 30cm → 300mm. A round trip that rescaled by 10 would silently resize
+    // every box in the storefront.
+    const built = buildProduct(base())
+    expect(built.variants[0]).toMatchObject({ length: 300, width: 200, height: 150 })
+  })
+
+  it("omits dimensions entirely when a size has none", () => {
+    const built = buildProduct(base({ sizes: [{ value: "Small" }] }))
+    expect(built.variants[0]).not.toHaveProperty("length")
+  })
+
+  it("prices in GHS major units", () => {
+    expect(buildProduct(base()).variants[0].prices).toEqual([
+      { currency_code: "ghs", amount: 12.5 },
+    ])
+  })
+
+  describe("metadata contract", () => {
+    it("derives starts_at as the MINIMUM variant price", () => {
+      const built = buildProduct(
+        base({
+          sizes: [{ value: "S" }, { value: "M" }],
+          variants: [
+            { size: "S", sku: "A", price: 40 },
+            { size: "M", sku: "B", price: 12 },
+          ],
+        })
+      )
+      expect(built.metadata.starts_at).toBe(12)
+    })
+
+    // The trap this file exists for: claiming catalog ownership would put the
+    // product in `import-catalog`'s deletion sweep.
+    it("NEVER writes catalog_version", () => {
+      expect(buildProduct(base()).metadata).not.toHaveProperty("catalog_version")
+    })
+
+    it("marks prices as real, not placeholders", () => {
+      expect(buildProduct(base()).metadata.pricing_placeholder).toBe(false)
+    })
+
+    it("writes tiers as an empty array (removed 2026-07-24, never approved)", () => {
+      expect(buildProduct(base()).metadata.tiers).toEqual([])
+    })
+
+    // ⚠ CAPITALISED keys — `storefront/src/lib/products.ts` reads
+    // `metaLabels.Size`/`.Material`. Lowercase keys are silently ignored, so
+    // this assertion is the whole point of the test.
+    it("falls back to the option titles when no display labels are given", () => {
+      expect(buildProduct(base()).metadata.option_labels).toEqual({
+        Size: "Size",
+        Material: "Material",
+      })
+    })
+
+    it("writes the operator's display labels under the keys the storefront reads", () => {
+      const built = buildProduct(
+        base({ optionLabels: { size: "Width", material: "Colour" } })
+      )
+      expect(built.metadata.option_labels).toEqual({
+        Size: "Width",
+        Material: "Colour",
+      })
+    })
+
+    it("mirrors print setup fees and per-unit charges", () => {
+      const built = buildProduct(
+        base({
+          prints: [{ value: "1-Colour", setupFee: 150, perUnit: 0.4 }],
+          variants: [{ size: "Small", printing: "1-Colour", sku: "A", price: 5 }],
+        })
+      )
+      expect(built.metadata.printing).toEqual([
+        { value: "1-Colour", description: "", setupFee: 150, perUnit: 0.4 },
+      ])
+    })
+  })
+})
+
+describe("toProductForm", () => {
+  const raw = {
+    id: "prod_1",
+    title: "Pizza Box",
+    handle: "pizza-box",
+    description: "A box",
+    status: "published",
+    metadata: {
+      moq: 100,
+      features: ["Food-grade"],
+      materials: [{ value: "Kraft", description: "Brown board" }],
+      option_labels: { Size: "Diameter", Material: "Finish" },
+    },
+    categories: [{ name: "Food Packaging" }],
+    options: [
+      { title: "Size", values: [{ value: '10"' }, { value: '16"' }] },
+      { title: "Material", values: [{ value: "Kraft" }] },
+    ],
+    variants: [
+      {
+        id: "var_1",
+        sku: "PG-FPK-001",
+        length: 250,
+        width: 250,
+        height: 40,
+        options: [
+          { option: { title: "Size" }, value: '10"' },
+          { option: { title: "Material" }, value: "Kraft" },
+        ],
+        price_set: { prices: [{ currency_code: "ghs", amount: 5.5 }] },
+      },
+    ],
+  }
+
+  it("round-trips the basics", () => {
+    const form = toProductForm(raw)
+    expect(form).toMatchObject({
+      id: "prod_1",
+      title: "Pizza Box",
+      category: "Food Packaging",
+      status: "published",
+      moq: 100,
+    })
+    expect(form.optionLabels).toEqual({ size: "Diameter", material: "Finish" })
+  })
+
+  // The subtle one: a size with no variant must survive, or opening and
+  // saving the form would silently delete it.
+  it("reads option values from the PRODUCT, not from the variants", () => {
+    const form = toProductForm(raw)
+    expect(form.sizes.map((s) => s.value)).toEqual(['10"', '16"'])
+  })
+
+  it("recovers lowercase labels written before the casing was fixed", () => {
+    const form = toProductForm({
+      ...raw,
+      metadata: { ...raw.metadata, option_labels: { size: "Legacy" } },
+    })
+    expect(form.optionLabels?.size).toBe("Legacy")
+  })
+
+  it("re-joins material descriptions from metadata by value", () => {
+    expect(toProductForm(raw).materials).toEqual([
+      { value: "Kraft", description: "Brown board" },
+    ])
+  })
+
+  it("reads prices out of price_set and reports them in mm", () => {
+    const form = toProductForm(raw)
+    expect(form.variants[0].price).toBe(5.5)
+    expect(form.sizes[0]).toMatchObject({ length: 250, unit: "mm" })
+  })
+
+  it("maps sku → variant id so the update route can match rows", () => {
+    expect(toProductForm(raw).variantIds).toEqual({ "PG-FPK-001": "var_1" })
+  })
+
+  it("treats any non-published status as draft", () => {
+    expect(toProductForm({ ...raw, status: "proposed" }).status).toBe("draft")
+  })
+
+  it("survives a product with no metadata at all", () => {
+    const form = toProductForm({ id: "p", title: "Bare", metadata: null })
+    expect(form.moq).toBe(1)
+    expect(form.features).toEqual([])
+    expect(form.sizes).toEqual([])
+  })
+})

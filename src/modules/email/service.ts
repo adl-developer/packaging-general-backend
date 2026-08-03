@@ -21,6 +21,7 @@ import {
 import { orderStatusEmail, OrderStatusEmailOptions } from "./templates/order-status"
 import { passwordResetEmail } from "./templates/password-reset"
 import { renderStockAlertEmail } from "./templates/stock-alert"
+import { userInviteEmail } from "./templates/user-invite"
 import { verifyEmailEmail } from "./templates/verify-email"
 
 type Deps = { logger?: Logger }
@@ -264,6 +265,29 @@ class EmailModuleService {
       html,
       text,
       tag: "password-reset",
+    })
+  }
+
+  /**
+   * Admin-portal invitation. ⚠ `acceptUrl` carries the invite TOKEN — anyone
+   * holding it can create an admin account. Never log it (this method passes
+   * it straight to the template and nowhere else) and never return it from an
+   * API route.
+   */
+  async sendUserInvite(opts: {
+    email: string
+    acceptUrl: string
+    roleLabel: string
+    expiresLabel?: string | null
+    resent?: boolean
+  }) {
+    const { subject, html, text } = userInviteEmail(opts)
+    return this.send({
+      to: opts.email,
+      subject,
+      html,
+      text,
+      tag: opts.resent ? "user-invite-resent" : "user-invite",
     })
   }
 

@@ -7,6 +7,7 @@ import { OrderInvoiceEmailSchema } from "../middlewares";
 import { findOrderForLookup, LookupOrderItem } from "../helpers";
 import { formatOrderNumber } from "../../../../utils/order-number";
 import { invoiceBreakdown } from "../../../../utils/invoice-breakdown";
+import { getConfiguredLevies } from "../../../../utils/levy-config";
 import { invoiceQrPng } from "../../../../utils/invoice-qr";
 import {
   buildInvoiceUrl,
@@ -132,13 +133,24 @@ export async function POST(
     thumbnail: i.thumbnail || null,
   }));
 
-  const breakdown = invoiceBreakdown({
-    itemTotal: Number(order.item_total ?? 0),
-    shippingTotal: Number(order.shipping_total ?? 0),
-    taxTotal: Number(order.tax_total ?? 0),
-    discountTotal: Number(order.discount_total ?? 0),
-    total: Number(order.total ?? 0),
-  });
+  // Itemise by the CONFIGURED split, not the statutory default — the
+  // storefront's invoice dialog reads the same value off /store/order-lookup,
+  // so the emailed and on-screen invoices for one order cannot disagree.
+  const levies = await getConfiguredLevies(
+    req.scope.resolve("query") as {
+      graph: (cfg: Record<string, unknown>) => Promise<{ data: unknown[] }>
+    }
+  );
+  const breakdown = invoiceBreakdown(
+    {
+      itemTotal: Number(order.item_total ?? 0),
+      shippingTotal: Number(order.shipping_total ?? 0),
+      taxTotal: Number(order.tax_total ?? 0),
+      discountTotal: Number(order.discount_total ?? 0),
+      total: Number(order.total ?? 0),
+    },
+    levies
+  );
 
   const trackUrl = buildTrackUrl(order.id!);
   const invoiceUrl = buildInvoiceUrl(order.id!);

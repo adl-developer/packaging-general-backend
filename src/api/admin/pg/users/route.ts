@@ -48,6 +48,11 @@ export async function GET(
     return {
       id: u.id,
       name,
+      // The parts as well as the joined form: the edit dialog has to prefill
+      // two fields, and splitting `name` back apart guesses wrong on anyone
+      // with a two-word first name or no surname.
+      first_name: u.first_name ?? null,
+      last_name: u.last_name ?? null,
       email: u.email ?? null,
       role: resolveRole(
         u.email ?? null,
@@ -71,6 +76,12 @@ export async function GET(
       role: resolveRole(null, metadata, []),
       status: "pending" as const,
       joined_at: i.created_at,
+      // Surfaced so the portal can mark an invite that has lapsed. Without
+      // it, an expired invite is indistinguishable from a live one and staff
+      // wait on somebody whose link stopped working. ⚠ `invite.token` is
+      // NEVER included here — it is a credential; only the invitation email
+      // may carry it.
+      expires_at: i.expires_at ?? null,
     }
   })
 

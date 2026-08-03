@@ -90,7 +90,25 @@ export async function GET(
     res.status(400).json({ message: `"end" must be a date in YYYY-MM-DD format, got "${rawEnd}".` })
     return
   }
-  const { totals: orderedInRange, sampled } = await sumOrderedUnits(query, rawStart, rawEnd)
+
+  // ⚠ `?ordered=none` SKIPS the scan above entirely. The admin portal removed
+  // the "Ordered in range" column (2026-08-02) and now always sends it.
+  //
+  // This is not a micro-optimisation. `sumOrderedUnits` reads up to
+  // ORDER_SCAN_CAP orders WITH their line items on every request, and the
+  // caller dropping start/end would have made that scan UNBOUNDED by date
+  // rather than free — the most expensive query on the screen, for a figure
+  // nothing renders. Opt-out rather than opt-in so no other caller silently
+  // loses the figure.
+  //
+  // Every variant then reports `ordered_in_range: 0` and `stats.sampled:
+  // false`, which is why the portal's read seam documents the field as
+  // meaningless under this param — a real zero and "not computed" look
+  // identical, so a UI must not show one believing it is the other.
+  const skipOrdered = req.query.ordered === "none"
+  const { totals: orderedInRange, sampled } = skipOrdered
+    ? { totals: new Map<string, number>(), sampled: false }
+    : await sumOrderedUnits(query, rawStart, rawEnd)
 
   res.json(
     buildInventoryPayload({

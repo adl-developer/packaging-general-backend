@@ -34,6 +34,24 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
  * "Orders: 3", indistinguishable from 3 genuine orders — the same kind of
  * plausible-looking wrong number the missing-count case guards against, just
  * via over-count instead of under-count.
+ *
+ * Per-customer detail (addresses, lifetime stats, order history) lives in the
+ * sibling `[id]/route.ts`, fetched on demand when a row is opened — it is not
+ * folded in here, where it would be paid for on every row of every load.
+ *
+ * ── The date range (`?start=`/`?end=`, YYYY-MM-DD) ────────────────────────
+ * Scopes the LIST to customers CREATED in that window — "who joined between
+ * these dates" — which is what the admin's date-filter bar drives. It is
+ * applied to all three whole-dataset figures (`total_customers`,
+ * `registered_customers`, and the scan behind `customers`) so the caption can
+ * never describe a different scope from the rows underneath it.
+ *
+ * ⚠ It deliberately does NOT scope the `orders` column, which stays a LIFETIME
+ * count. Two reasons: an operator asking "who joined last month" still wants
+ * to know whether those people have ever bought anything, and a range-scoped
+ * count would read identically to a lifetime one while meaning something
+ * completely different. The admin screen labels the column accordingly — if
+ * that ever changes, change it in both places or the number starts lying.
  */
 const CUSTOMER_SCAN_CAP = 1000
 const ORDER_SCAN_CAP = 5000
@@ -44,14 +62,70 @@ export async function GET(
 ) {
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
 
+  // start/end live in the admin's URL, so an operator can hand-edit them —
+  // validate before they reach the DB layer, or a typo surfaces as "Could not
+  // reach the commerce backend", wrongly blaming the backend for a bad URL.
+  // Same contract and same wording as `../inventory/route.ts`.
+  const rawStart = typeof req.query.start === "string" ? req.query.start : undefined
+  const rawEnd = typeof req.query.end === "string" ? req.query.end : undefined
+  if (rawStart !== undefined && !isIsoDate(rawStart)) {
+    res.status(400).json({
+      message: `"start" must be a date in YYYY-MM-DD format, got "${rawStart}".`,
+    })
+    return
+  }
+  if (rawEnd !== undefined && !isIsoDate(rawEnd)) {
+    res.status(400).json({
+      message: `"end" must be a date in YYYY-MM-DD format, got "${rawEnd}".`,
+    })
+    return
+  }
+
+  // One filter object, reused by all three customer queries below — building
+  // it twice is how the caption ends up describing a different window from
+  // the rows.
+  const rangeFilter: Record<string, unknown> = {}
+  if (rawStart || rawEnd) {
+    const createdAt: Record<string, string> = {}
+    // End is INCLUSIVE of its whole day: an operator picking 30 Sep expects
+    // customers who joined that afternoon to be in the window.
+    if (rawStart) createdAt.$gte = `${rawStart}T00:00:00.000Z`
+    if (rawEnd) createdAt.$lte = `${rawEnd}T23:59:59.999Z`
+    rangeFilter.created_at = createdAt
+  }
+
   const { data: customers, metadata: customerMeta } = await query.graph({
     entity: "customer",
-    fields: ["id", "email", "first_name", "last_name", "phone", "company_name"],
+    ...(Object.keys(rangeFilter).length ? { filters: rangeFilter } : {}),
+    fields: [
+      "id",
+      "email",
+      "first_name",
+      "last_name",
+      "phone",
+      "company_name",
+      // Medusa sets this false for a customer record created by a guest
+      // checkout and true once that person registers — the Account column.
+      "has_account",
+    ],
     pagination: {
       skip: 0,
       take: CUSTOMER_SCAN_CAP,
       order: { created_at: "DESC" },
     },
+  })
+
+  // A COUNT, not a second row fetch: `take: 1` loads one row and reads the
+  // metadata total. Needed because the caption can no longer say "N
+  // registered customers" — this list has always contained guest-checkout
+  // records too (a customer row is created for a guest order), and now that
+  // the Account column makes that visible the header has to be honest about
+  // the split rather than labelling the whole total "registered".
+  const { metadata: registeredMeta } = await query.graph({
+    entity: "customer",
+    fields: ["id"],
+    filters: { ...rangeFilter, has_account: true },
+    pagination: { skip: 0, take: 1 },
   })
 
   const { data: orders, metadata: orderMeta } = customers.length
@@ -98,6 +172,7 @@ export async function GET(
       email: c.email ?? null,
       phone: c.phone ?? null,
       company: c.company_name ?? null,
+      has_account: Boolean(c.has_account),
       orders: orderCounts.get(c.id) ?? 0,
     }
   })
@@ -105,6 +180,10 @@ export async function GET(
   res.json({
     customers: rows,
     total_customers: totalCustomers,
+    // Whole-dataset count, not a tally over `rows` — `rows` is capped at
+    // CUSTOMER_SCAN_CAP, so counting it would understate the split on any
+    // store past that cap.
+    registered_customers: registeredMeta?.count ?? 0,
     // More customers exist than this page returned — the LIST is incomplete.
     truncated: totalCustomers > CUSTOMER_SCAN_CAP,
     // The order counts for the customers ABOVE may be undercounts — the
@@ -113,4 +192,15 @@ export async function GET(
     // while still having unreliable counts, or vice versa.
     counts_sampled: ordersForPage > ORDER_SCAN_CAP,
   })
+}
+
+/** `YYYY-MM-DD` only — the exact shape concatenated into an ISO instant above.
+ *  Deliberately not a full calendar check (so "2026-02-30" passes): the goal
+ *  is to reject the URL-typo case ("lastweek", "07/30/2026") before it reaches
+ *  the DB as a malformed ISO string. Identical to `../inventory/route.ts`'s;
+ *  kept local rather than shared because the two routes are otherwise
+ *  unrelated and a shared date-utils module would be a bigger commitment than
+ *  one regex justifies. */
+function isIsoDate(v: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(v)
 }

@@ -8,6 +8,18 @@
 export const PORTAL_ROLES = ["super-admin", "admin", "order-manager"] as const
 export type PortalRole = (typeof PORTAL_ROLES)[number]
 
+/**
+ * Human labels, for backend-composed copy an operator or invitee reads (the
+ * invitation email). Mirrors `ROLE_LABEL` in the portal's
+ * `admin/src/lib/data/types.ts` — keep the two in step, or an invitee is told
+ * a different role from the one the Users screen shows beside their invite.
+ */
+export const PORTAL_ROLE_LABEL: Record<PortalRole, string> = {
+  "super-admin": "Super Admin",
+  admin: "Admin",
+  "order-manager": "Order Manager",
+}
+
 /** Highest first — index doubles as the privilege rank. */
 const RANK: PortalRole[] = ["super-admin", "admin", "order-manager"]
 
@@ -100,4 +112,38 @@ export function wouldRemoveLastSuperAdmin(
     nextRole !== "super-admin" &&
     otherSuperAdminCount <= 0
   )
+}
+
+/**
+ * How many super admins would remain if `excludeId` were removed, counted by
+ * EFFECTIVE role — metadata OR the `SUPER_ADMIN_EMAILS` bootstrap.
+ *
+ * ⚠ Deliberately a different (stricter) question from the one
+ * `wouldRemoveLastSuperAdmin` answers for a ROLE CHANGE, and the difference is
+ * the point. Demoting an env-listed super admin by metadata is recoverable:
+ * `resolveRole` promotes them straight back on their next request, which is
+ * exactly why that guard can afford to look at metadata only. DELETING their
+ * account is not recoverable — the row is gone, the auth identity is unlinked,
+ * and no env list can resurrect either. So deletion has to count the bootstrap
+ * accounts as the super admins they really are, or "remove the last one" would
+ * pass the metadata-only check and lock the portal's role management out for
+ * good.
+ *
+ * Pure by design (takes the already-fetched rows, no container) so the rule is
+ * unit-testable — same reasoning as the helpers above.
+ */
+export function countOtherSuperAdmins(
+  users: { id: string; email?: string | null; metadata?: unknown }[],
+  excludeId: string,
+  superAdminEmails: string[]
+): number {
+  return users.filter(
+    (u) =>
+      u.id !== excludeId &&
+      resolveRole(
+        u.email ?? null,
+        (u.metadata as Record<string, unknown> | null) ?? null,
+        superAdminEmails
+      ) === "super-admin"
+  ).length
 }

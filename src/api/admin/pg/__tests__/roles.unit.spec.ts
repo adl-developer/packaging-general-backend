@@ -1,4 +1,5 @@
 import {
+  countOtherSuperAdmins,
   isSelfDemotion,
   parseSuperAdminEmails,
   resolveRole,
@@ -93,5 +94,51 @@ describe("wouldRemoveLastSuperAdmin", () => {
 
   it("allows re-affirming super-admin regardless of the other-admin count", () => {
     expect(wouldRemoveLastSuperAdmin(true, "super-admin", 0)).toBe(false)
+  })
+})
+
+describe("countOtherSuperAdmins", () => {
+  const metaSuper = { role: "super-admin" }
+
+  it("excludes the user being removed", () => {
+    const users = [
+      { id: "user_1", email: "a@x.com", metadata: metaSuper },
+      { id: "user_2", email: "b@x.com", metadata: metaSuper },
+    ]
+    expect(countOtherSuperAdmins(users, "user_1", [])).toBe(1)
+  })
+
+  it("returns 0 when the target is the only super admin", () => {
+    const users = [
+      { id: "user_1", email: "a@x.com", metadata: metaSuper },
+      { id: "user_2", email: "b@x.com", metadata: { role: "admin" } },
+    ]
+    expect(countOtherSuperAdmins(users, "user_1", [])).toBe(0)
+  })
+
+  it("counts an env-listed account as a super admin even with no metadata", () => {
+    // The whole reason this helper exists rather than reusing the role
+    // route's metadata-only check: deleting an env-listed super admin is
+    // NOT recoverable the way demoting one is.
+    const users = [
+      { id: "user_1", email: "a@x.com", metadata: metaSuper },
+      { id: "user_2", email: "boss@x.com", metadata: null },
+    ]
+    expect(countOtherSuperAdmins(users, "user_1", ["boss@x.com"])).toBe(1)
+    expect(countOtherSuperAdmins(users, "user_1", [])).toBe(0)
+  })
+
+  it("matches env-listed emails case-insensitively", () => {
+    const users = [{ id: "user_2", email: "BOSS@x.com", metadata: null }]
+    expect(countOtherSuperAdmins(users, "user_1", ["boss@x.com"])).toBe(1)
+  })
+
+  it("treats a blank or unknown metadata role as not a super admin", () => {
+    const users = [
+      { id: "user_2", email: "b@x.com", metadata: { role: "   " } },
+      { id: "user_3", email: "c@x.com", metadata: { role: "owner" } },
+      { id: "user_4", email: null, metadata: null },
+    ]
+    expect(countOtherSuperAdmins(users, "user_1", [])).toBe(0)
   })
 })
