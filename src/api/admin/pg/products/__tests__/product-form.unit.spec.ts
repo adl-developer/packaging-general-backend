@@ -164,9 +164,39 @@ describe("validateProductForm", () => {
       "moq"
     )
   })
+
+  it("rejects a thumbnail that is not one of the product images", () => {
+    const errors = validateProductForm(
+      base({
+        images: ["https://media.packaginggeneral.com/products/carton.jpg"],
+        thumbnail: "https://untrusted.example/carton.jpg",
+      })
+    )
+    expect(errors.map((e) => e.field)).toContain("thumbnail")
+  })
 })
 
 describe("buildProduct", () => {
+  it("carries ordered public media and its selected thumbnail into the Medusa product", () => {
+    const built = buildProduct(
+      base({
+        images: [
+          "https://media.packaginggeneral.com/products/carton-front.jpg",
+          "https://media.packaginggeneral.com/products/carton-side.jpg",
+        ],
+        thumbnail: "https://media.packaginggeneral.com/products/carton-side.jpg",
+      })
+    )
+
+    expect(built.images).toEqual([
+      { url: "https://media.packaginggeneral.com/products/carton-front.jpg" },
+      { url: "https://media.packaginggeneral.com/products/carton-side.jpg" },
+    ])
+    expect(built.thumbnail).toBe(
+      "https://media.packaginggeneral.com/products/carton-side.jpg"
+    )
+  })
+
   it("derives the handle when none is given", () => {
     expect(buildProduct(base()).handle).toBe("test-carton")
   })

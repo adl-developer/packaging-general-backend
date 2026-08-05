@@ -72,6 +72,10 @@ export type ProductFormPayload = {
   sizes: SizeInput[]
   materials?: MaterialInput[]
   prints?: PrintInput[]
+  /** Ordered public media URLs returned by Medusa's file provider. */
+  images?: string[]
+  /** One of \`images\`, used by cards and transactional-email thumbnails. */
+  thumbnail?: string | null
   variants: VariantInput[]
 }
 
@@ -199,6 +203,13 @@ export function validateProductForm(
     push("moq", "Minimum order quantity must be a whole number of 1 or more.")
   }
 
+  // The thumbnail must be one of this product's uploaded media URLs. Letting
+  // a client supply an unrelated URL would make cards and receipt emails
+  // render unreviewed third-party content.
+  if (form.thumbnail && !(form.images ?? []).includes(form.thumbnail)) {
+    push("thumbnail", "Choose a thumbnail from this product's images.")
+  }
+
   return errors
 }
 
@@ -218,6 +229,8 @@ export type BuiltProduct = {
   description: string
   status: "draft" | "published"
   weight?: number
+  images: { url: string }[]
+  thumbnail?: string
   metadata: Record<string, unknown>
   options: { title: string; values: string[] }[]
   variants: {
@@ -298,6 +311,8 @@ export function buildProduct(
     description: form.description?.trim() ?? "",
     status: form.status ?? "draft",
     ...(form.weight ? { weight: form.weight } : {}),
+    images: (form.images ?? []).map((url) => ({ url })),
+    ...(form.thumbnail ? { thumbnail: form.thumbnail } : {}),
     options,
     variants,
     metadata: buildMetadata(form, variants),
@@ -324,6 +339,8 @@ export type RawProduct = {
   description?: string | null
   status?: string | null
   weight?: number | null
+  thumbnail?: string | null
+  images?: { url?: string | null }[] | null
   metadata?: Record<string, unknown> | null
   categories?: { name?: string | null }[] | null
   options?: { title?: string | null; values?: { value?: string | null }[] | null }[] | null
@@ -390,6 +407,10 @@ export function toProductForm(product: RawProduct): ProductFormPayload & {
     status: product.status === "published" ? "published" : "draft",
     moq: Number(metadata.moq ?? 1) || 1,
     weight: product.weight ?? undefined,
+    images: (product.images ?? [])
+      .map((image) => image.url)
+      .filter((url): url is string => !!url),
+    thumbnail: product.thumbnail ?? null,
     features: (Array.isArray(metadata.features) ? metadata.features : []).map(String),
     optionLabels: {
       // Capitalised first — that is what the catalog and the storefront use.

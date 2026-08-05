@@ -65,6 +65,31 @@ module.exports = defineConfig({
     },
   },
   modules: [
+    // Public product media: Cloudflare R2 via its S3-compatible API.
+    // Credentials live only in the backend environment. The public custom
+    // domain is returned to browsers; the S3 API endpoint is never exposed.
+    {
+      resolve: "@medusajs/medusa/file",
+      options: {
+        providers: [
+          {
+            resolve: "@medusajs/medusa/file-s3",
+            id: "s3",
+            options: {
+              file_url: process.env.R2_PUBLIC_URL,
+              access_key_id: process.env.R2_ACCESS_KEY_ID,
+              secret_access_key: process.env.R2_SECRET_ACCESS_KEY,
+              region: "auto",
+              bucket: process.env.R2_BUCKET,
+              endpoint: process.env.R2_ENDPOINT,
+              prefix: "products",
+              cache_control: "public, max-age=31536000, immutable",
+            },
+          },
+        ],
+      },
+    },
+
     // ── Payments: Paystack ───────────────────────────────────────────────
     // GHS pricing; Mobile Money (MTN/Vodafone/AirtelTigo) + Card handled by
     // Paystack's Ghana channels. Provider id resolves to `pp_paystack`
