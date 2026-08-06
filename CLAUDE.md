@@ -18,6 +18,16 @@ See the root `../CLAUDE.md` for project-wide rules. **The user runs `medusa deve
 - **⚠ Amount-rounding plugin bug (patched):** `initiatePayment` computes `Number(amount)*100` with **no rounding** → Ghana tax totals produce floats (`40.78*100 = 4078.0000000005`) → Paystack rejects `"amount" must be an integer` → Pay fails. Fix is a **build-time source patch** (`scripts/patch-paystack-rounding.mjs`, idempotent) → `Math.round(...)`. It patches BOTH `node_modules/...` and `.medusa/server/node_modules/...`. **Render Build Command must append** `&& cd ../.. && node scripts/patch-paystack-rounding.mjs` after the `.medusa/server` install. `refundPayment` is deliberately NOT patched — watch the refund test.
 - See `storefront/CLAUDE.md` and the `paystack-checkout-flow` memory for the full call sequence.
 
+## Product media — Cloudflare R2 (`src/modules/file-r2`)
+
+- **⚠ Do NOT swap back to `@medusajs/medusa/file-s3`.** It always sends `ACL: "public-read"` (Medusa's `POST /admin/uploads` hard-codes `access: "public"`), R2 answers `501 … 'x-amz-acl' … not implemented`, and there is **no option to suppress it**. `src/modules/file-r2` is that provider minus the ACL; keep it in step if you upgrade Medusa. Full reasoning in its `service.ts` header.
+- Two more R2 facts live in the provider, not the config: SDK ≥ 3.729 sends `x-amz-checksum-crc32` (R2 rejects it → pinned to `WHEN_REQUIRED`), and **nothing in code makes an object public** — that's the bucket's Custom Domain setting.
+- **`prefix` needs its trailing slash** (`"products/"`). Keys are `${prefix}${name}-${ulid}${ext}` with no separator of their own. The ULID is what makes `cache_control: immutable` safe.
+- **All five `R2_*` vars are required to boot** — the provider validates at startup.
+- `/admin/pg/products` refuses image URLs outside `R2_PUBLIC_URL`'s origin (`mediaOrigin`/`isAllowedMediaUrl` in `product-form.ts`) — those URLs are rendered by the storefront *and* embedded in outgoing emails.
+- `src/scripts/backfill-product-images.ts` moves the storefront's static `public/products/*` into R2 and attaches them to the catalog. **Must run locally** (the source images are in the storefront repo, not on Render). Ran against the LOCAL db 2026-08-06: 11 products, 16 images. **Preview is the default; writing needs `-- apply`** (also `force`, `dir=`).
+- **⚠ `medusa exec` DOES NOT RELIABLY FORWARD FLAGS.** On 2026-08-06 `... -- --dry-run` reached the script as an EMPTY `args` — its yargs ate the flag despite the bare `--` — so the "dry run" performed a real backfill. Any `medusa exec` script taking flags must read `process.argv` as well as `ExecArgs.args`, and must make the destructive path opt-in so a swallowed flag fails to a no-op.
+
 ## Notifications (Twilio + SendGrid) — code done, set creds on Render
 
 - **SMS**: `SMS_ENABLED=true`, `SMS_PROVIDER=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM` (E.164 / approved alphanumeric) **or** `TWILIO_MESSAGING_SERVICE_SID`.

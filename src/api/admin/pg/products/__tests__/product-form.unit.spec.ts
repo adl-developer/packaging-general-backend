@@ -2,10 +2,12 @@ import {
   OPTION_TITLE,
   buildProduct,
   isReservedHandle,
+  matchVariants,
   slugify,
   toProductForm,
   validateProductForm,
   type ProductFormPayload,
+  type VariantInput,
 } from "../product-form"
 
 const base = (over: Partial<ProductFormPayload> = {}): ProductFormPayload => ({
@@ -173,6 +175,73 @@ describe("validateProductForm", () => {
       })
     )
     expect(errors.map((e) => e.field)).toContain("thumbnail")
+  })
+})
+
+describe("product media host allowlist", () => {
+  const PUBLIC_URL = "https://media.packaginggeneral.com"
+  const previous = process.env.R2_PUBLIC_URL
+
+  beforeEach(() => {
+    process.env.R2_PUBLIC_URL = PUBLIC_URL
+  })
+  afterAll(() => {
+    if (previous === undefined) delete process.env.R2_PUBLIC_URL
+    else process.env.R2_PUBLIC_URL = previous
+  })
+
+  it("accepts media served from our own R2 domain", () => {
+    const errors = validateProductForm(
+      base({ images: [`${PUBLIC_URL}/products/carton-01J.jpg`] })
+    )
+    expect(errors.map((e) => e.field)).not.toContain("images")
+  })
+
+  it("rejects an image hosted anywhere else", () => {
+    const errors = validateProductForm(
+      base({ images: ["https://untrusted.example/products/carton.jpg"] })
+    )
+    expect(errors.map((e) => e.field)).toContain("images")
+  })
+
+  it("rejects a lookalike host that merely starts with ours", () => {
+    const errors = validateProductForm(
+      base({ images: ["https://media.packaginggeneral.com.evil.test/x.jpg"] })
+    )
+    expect(errors.map((e) => e.field)).toContain("images")
+  })
+
+  it("rejects a plain-HTTP variant of our own host", () => {
+    const errors = validateProductForm(
+      base({ images: ["http://media.packaginggeneral.com/products/x.jpg"] })
+    )
+    expect(errors.map((e) => e.field)).toContain("images")
+  })
+
+  it("rejects a value that is not a URL at all", () => {
+    const errors = validateProductForm(base({ images: ["/products/x.jpg"] }))
+    expect(errors.map((e) => e.field)).toContain("images")
+  })
+
+  it("reports every bad image, not just the first", () => {
+    const errors = validateProductForm(
+      base({
+        images: [
+          `${PUBLIC_URL}/products/ok.jpg`,
+          "https://a.example/x.jpg",
+          "https://b.example/y.jpg",
+        ],
+      })
+    )
+    expect(errors.filter((e) => e.field === "images")).toHaveLength(2)
+  })
+
+  it("does not fire when R2_PUBLIC_URL is unset — see mediaOrigin's note", () => {
+    delete process.env.R2_PUBLIC_URL
+    const errors = validateProductForm(
+      base({ images: ["https://untrusted.example/x.jpg"] })
+    )
+    expect(errors.map((e) => e.field)).not.toContain("images")
   })
 })
 
@@ -398,5 +467,104 @@ describe("toProductForm", () => {
     expect(form.moq).toBe(1)
     expect(form.features).toEqual([])
     expect(form.sizes).toEqual([])
+  })
+})
+
+describe("matchVariants", () => {
+  // Packaging Tape, exactly as it exists: the portal renders one row per
+  // option COMBINATION (size outer, material inner) while `query.graph`
+  // returns the variants in database order — here the exact reverse. Pairing
+  // by array index wrote PG-ACC-004's SKU onto PG-ACC-001's row, and Postgres
+  // rejected it with "Product variant with sku: PG-ACC-004, already exists."
+  const stored = {
+    variants: [
+      { size: "48mm", material: "Brown", printing: null, sku: "PG-ACC-001", price: 12.5 },
+      { size: "48mm", material: "Clear", printing: null, sku: "PG-ACC-002", price: 15 },
+      { size: "24mm", material: "Brown", printing: null, sku: "PG-ACC-003", price: 8 },
+      { size: "24mm", material: "Clear", printing: null, sku: "PG-ACC-004", price: 9 },
+    ] as VariantInput[],
+    variantIds: {
+      "PG-ACC-001": "var_1",
+      "PG-ACC-002": "var_2",
+      "PG-ACC-003": "var_3",
+      "PG-ACC-004": "var_4",
+    },
+  }
+
+  const submitted: VariantInput[] = [
+    { size: "24mm", material: "Clear", printing: null, sku: "PG-ACC-004", price: 9 },
+    { size: "24mm", material: "Brown", printing: null, sku: "PG-ACC-003", price: 8 },
+    { size: "48mm", material: "Clear", printing: null, sku: "PG-ACC-002", price: 15 },
+    { size: "48mm", material: "Brown", printing: null, sku: "PG-ACC-001", price: 12.5 },
+  ]
+
+  it("pairs on the option combination, not the row order", () => {
+    const match = matchVariants(submitted, stored)
+    expect(match.updates).toEqual([
+      { id: "var_4", sku: "PG-ACC-004", price: 9 },
+      { id: "var_3", sku: "PG-ACC-003", price: 8 },
+      { id: "var_2", sku: "PG-ACC-002", price: 15 },
+      { id: "var_1", sku: "PG-ACC-001", price: 12.5 },
+    ])
+    expect(match.added).toEqual([])
+    expect(match.removed).toEqual([])
+  })
+
+  // The whole point of matching on the combination: a corrected typo must
+  // still land on the variant the operator was looking at.
+  it("follows an edited SKU onto its own variant", () => {
+    const [first, ...rest] = submitted
+    const match = matchVariants([{ ...first, sku: "PG-ACC-404" }, ...rest], stored)
+    expect(match.updates[0]).toEqual({ id: "var_4", sku: "PG-ACC-404", price: 9 })
+  })
+
+  // RSC Cartons is 8 sizes × 3 materials with only 11 variants. A form that
+  // submitted the full 24-cell grid would be asking for 13 new variants.
+  it("reports combinations the product does not have", () => {
+    const match = matchVariants(
+      [...submitted, { size: "72mm", material: "Clear", printing: null, sku: "PG-ACC-009", price: 20 }],
+      stored
+    )
+    expect(match.added).toEqual(["72mm / Clear"])
+    expect(match.updates).toHaveLength(4)
+  })
+
+  it("reports stored variants the form left out", () => {
+    const match = matchVariants(submitted.slice(0, 2), stored)
+    expect(match.removed.sort()).toEqual(["48mm / Brown", "48mm / Clear"])
+  })
+
+  it("does not let two submitted rows consume the same variant", () => {
+    const match = matchVariants([submitted[0], { ...submitted[0], sku: "PG-ACC-999" }], stored)
+    expect(match.updates).toHaveLength(1)
+    expect(match.added).toEqual(["24mm / Clear"])
+  })
+
+  // Shredded Paper: no Size and no Material, one sellable variant.
+  it("matches an option-less product's single variant", () => {
+    const bare = {
+      variants: [{ size: "", material: null, printing: null, sku: "PG-ACC-007", price: 30 }],
+      variantIds: { "PG-ACC-007": "var_9" },
+    }
+    const match = matchVariants(
+      [{ size: "", material: null, printing: null, sku: "PG-ACC-007", price: 32 }],
+      bare
+    )
+    expect(match.updates).toEqual([{ id: "var_9", sku: "PG-ACC-007", price: 32 }])
+  })
+
+  // A stored variant with no SKU has no entry in `variantIds`, so its id
+  // cannot be resolved. Reported rather than skipped — the route refuses the
+  // save instead of writing some rows and not others.
+  it("reports a stored variant whose id cannot be resolved", () => {
+    const match = matchVariants(
+      [{ size: "24mm", material: "Clear", printing: null, sku: "PG-ACC-004", price: 9 }],
+      {
+        variants: [{ size: "24mm", material: "Clear", printing: null, sku: "", price: 9 }],
+        variantIds: {},
+      }
+    )
+    expect(match.updates).toEqual([])
+    expect(match.unresolved).toEqual(["24mm / Clear"])
   })
 })

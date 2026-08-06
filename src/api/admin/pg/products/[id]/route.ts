@@ -11,6 +11,7 @@ import { resolveActorRole } from "../../helpers"
 import { roleAtLeast } from "../../roles"
 import {
   buildProduct,
+  matchVariants,
   toProductForm,
   validateProductForm,
   type ProductFormPayload,
@@ -108,16 +109,28 @@ export async function POST(
     return
   }
 
-  // Variants are matched POSITIONALLY against what GET returned — which is
-  // what lets the SKU itself be edited (matching on the submitted SKU would
-  // lose the row the moment someone corrected a typo). A different count means
-  // the axes were restructured, which this route does not do: refuse rather
-  // than write half of it.
+  // Variants are matched on their OPTION COMBINATION, not on position and not
+  // on the submitted SKU — see `variantComboKey`. Position is not an identity
+  // (the portal orders rows by combination, this query by database order), and
+  // matching on the SKU would lose the row the moment someone corrected a
+  // typo. A combination on one side and not the other means the axes were
+  // restructured, which this route does not do: refuse rather than write half
+  // of it.
   const current = toProductForm(existing)
-  if (form.variants.length !== current.variants.length) {
+  const match = matchVariants(form.variants, current)
+  if (match.added.length || match.removed.length) {
+    const detail = match.added.length
+      ? `This product has no "${match.added[0]}" variant.`
+      : `"${match.removed[0]}" is missing from the form.`
     res.status(400).json({
+      message: `${detail} Adding or removing variants isn't supported here — do it in the Medusa dashboard, where the effect on stock and open carts is visible.`,
+    })
+    return
+  }
+  if (match.unresolved.length) {
+    res.status(409).json({
       message:
-        "Adding or removing variants isn't supported here — do it in the Medusa dashboard, where the effect on stock and open carts is visible.",
+        "This product changed since the form was opened. Reload and try again.",
     })
     return
   }
@@ -199,29 +212,13 @@ export async function POST(
     },
   })
 
-  const updates = form.variants
-    .map((v, i) => {
-      const original = current.variants[i]
-      const id = original ? current.variantIds[original.sku] : undefined
-      if (!id) return null
-      return { id, sku: v.sku.trim(), price: v.price }
-    })
-    .filter((u): u is { id: string; sku: string; price: number } => !!u)
-
-  if (updates.length !== form.variants.length) {
-    res.status(409).json({
-      message:
-        "This product changed since the form was opened. Reload and try again.",
-    })
-    return
-  }
   // ONE workflow run for all variants, not one per variant: a loop of runs
   // is a loop of independent transactions, so a failure partway through
   // leaves some variants repriced and others not, with no way to tell which
   // from the error the operator sees.
   await updateProductVariantsWorkflow(req.scope).run({
     input: {
-      product_variants: updates.map((u) => ({
+      product_variants: match.updates.map((u) => ({
         id: u.id,
         sku: u.sku,
         prices: [{ currency_code: "ghs", amount: u.price }],

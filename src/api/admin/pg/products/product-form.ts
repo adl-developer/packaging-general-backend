@@ -203,6 +203,21 @@ export function validateProductForm(
     push("moq", "Minimum order quantity must be a whole number of 1 or more.")
   }
 
+  // Media must live on our own R2 domain. The portal only ever submits URLs
+  // the file provider just returned, but this route is a plain authenticated
+  // endpoint — without the check, anything holding an admin session could
+  // point the catalog at a third-party host, and those URLs are then rendered
+  // by the storefront AND embedded in outgoing invoice/confirmation emails.
+  // A hostile host would get a hit-by-hit read on customer opens.
+  const origin = mediaOrigin()
+  if (origin) {
+    for (const url of form.images ?? []) {
+      if (!isAllowedMediaUrl(url, origin)) {
+        push("images", `"${url}" is not a Packaging General media URL.`)
+      }
+    }
+  }
+
   // The thumbnail must be one of this product's uploaded media URLs. Letting
   // a client supply an unrelated URL would make cards and receipt emails
   // render unreviewed third-party content.
@@ -211,6 +226,35 @@ export function validateProductForm(
   }
 
   return errors
+}
+
+/** Origin of the public media domain, taken from the same env var the file
+ *  provider serves URLs from so the two can never disagree.
+ *
+ *  ⚠ Returns null — and the host rule then does not fire — when
+ *  `R2_PUBLIC_URL` is unset. That is unreachable in a running backend: the
+ *  file provider's `validateOptions` refuses to boot without it. It exists so
+ *  the validator stays a pure function that unit tests can call without
+ *  standing up the module. Do NOT "harden" this into a hard-coded domain;
+ *  staging and production serve media from different hosts. */
+export function mediaOrigin(): string | null {
+  const raw = process.env.R2_PUBLIC_URL
+  if (!raw) return null
+  try {
+    return new URL(raw).origin
+  } catch {
+    return null
+  }
+}
+
+/** Exact-origin match. ⚠ A `startsWith` on the base URL would accept
+ *  `https://media.packaginggeneral.com.evil.test/x.jpg`. */
+export function isAllowedMediaUrl(url: string, origin: string): boolean {
+  try {
+    return new URL(url).origin === origin
+  } catch {
+    return false
+  }
 }
 
 function hasDuplicate(values: (string | undefined)[]): boolean {
@@ -453,6 +497,118 @@ export function toProductForm(product: RawProduct): ProductFormPayload & {
       }
     }),
     variantIds,
+  }
+}
+
+// ── Matching a submitted form back onto stored variants ───────────────────
+
+type VariantAxes = {
+  size?: string | null
+  material?: string | null
+  printing?: string | null
+}
+
+/**
+ * A variant's identity within its product: the option values it carries.
+ *
+ * ⚠ THIS EXISTS BECAUSE POSITION IS NOT AN IDENTITY. The update route used to
+ * pair `form.variants[i]` with `stored.variants[i]`, which assumed the portal
+ * submits rows in the order `query.graph` returns them. It does not — and
+ * neither order is guaranteed in the first place. The portal renders one row
+ * per option COMBINATION (size outer, then material, then printing, each axis
+ * in the order its values come back on `product.options`), while the query
+ * returns variants in database order, which an UPDATE can move.
+ *
+ * For Packaging Tape the two are exact reverses, so saving the form wrote
+ * PG-ACC-004's SKU onto PG-ACC-001's row and Postgres rejected the whole
+ * update with "Product variant with sku: PG-ACC-004, already exists." The
+ * unique index was the only thing standing between a reordered read and four
+ * silently swapped prices.
+ *
+ * The combination is stable for as long as the form is open: option values
+ * cannot be added, removed or renamed while editing (the portal locks them,
+ * and this route refuses a submission that changes the set anyway).
+ */
+export function variantComboKey(v: VariantAxes): string {
+  return JSON.stringify([
+    (v.size ?? "").trim(),
+    (v.material ?? "").trim(),
+    (v.printing ?? "").trim(),
+  ])
+}
+
+/** "24mm / Clear" — how the portal labels the row, so an error names what the
+ *  operator is looking at. An option-less product has no label to give. */
+export function comboLabel(v: VariantAxes): string {
+  return (
+    [v.size, v.material, v.printing]
+      .map((part) => part?.trim())
+      .filter(Boolean)
+      .join(" / ") || "the single variant"
+  )
+}
+
+export type VariantUpdate = { id: string; sku: string; price: number }
+
+export type VariantMatch = {
+  /** Submitted rows paired with the stored variant they belong to. */
+  updates: VariantUpdate[]
+  /** Submitted combinations no stored variant has — an ADD. */
+  added: string[]
+  /** Stored combinations the form didn't submit — a REMOVE. */
+  removed: string[]
+  /** Stored combinations whose variant id couldn't be resolved. */
+  unresolved: string[]
+}
+
+/**
+ * Pair every submitted variant with the stored variant that carries the same
+ * option values.
+ *
+ * Reports rather than decides: adds, removals and unresolvable rows come back
+ * for the route to refuse with its own wording. Nothing is silently dropped —
+ * a row this cannot place must fail the save, not write some variants and
+ * leave others behind.
+ */
+export function matchVariants(
+  submitted: VariantInput[],
+  stored: { variants: VariantInput[]; variantIds: Record<string, string> }
+): VariantMatch {
+  // Consumed as it matches, so what's left at the end is exactly the set the
+  // form dropped — and two rows on the same combination can't both claim it.
+  const pending = new Map<string, { id?: string; label: string }>()
+  for (const v of stored.variants) {
+    const key = variantComboKey(v)
+    if (pending.has(key)) continue
+    pending.set(key, {
+      id: v.sku ? stored.variantIds[v.sku] : undefined,
+      label: comboLabel(v),
+    })
+  }
+
+  const updates: VariantUpdate[] = []
+  const added: string[] = []
+  const unresolved: string[] = []
+
+  for (const v of submitted) {
+    const match = pending.get(variantComboKey(v))
+    if (!match) {
+      added.push(comboLabel(v))
+      continue
+    }
+    pending.delete(variantComboKey(v))
+    if (!match.id) {
+      unresolved.push(match.label)
+      continue
+    }
+    updates.push({ id: match.id, sku: v.sku.trim(), price: v.price })
+  }
+
+  return {
+    updates,
+    added,
+    unresolved,
+    removed: [...pending.values()].map((p) => p.label),
   }
 }
 

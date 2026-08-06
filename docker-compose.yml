@@ -15,12 +15,23 @@ services:
       POSTGRES_PASSWORD: medusa
       POSTGRES_DB: packaging_general
     ports:
-      # Host 6543 (not 5432) to coexist with Ink2Screen's Postgres. 6432 was
-      # abandoned 2026-07-22 — a WinNAT/Hyper-V reboot reserved 6428-6527,
-      # blocking the bind ("socket forbidden"). 6543 sits in the free 6528-6627
-      # gap. If a future reboot reserves this too, run
-      # `netsh int ipv4 show excludedportrange protocol=tcp` and pick a free gap.
-      - "6543:5432"
+      # Host 7543 (not 5432) to coexist with Ink2Screen's Postgres.
+      #
+      # ⚠ THIRD PORT MOVE — this keeps happening. WinNAT/Hyper-V re-rolls its
+      # dynamic TCP reservations on reboot and has now eaten all of 6036-6635:
+      #   6432 abandoned 2026-07-22 (6428-6527 reserved)
+      #   6543 abandoned 2026-08-06 (6536-6635 reserved)
+      # 7543 sits in the wide free 6636-8883 gap.
+      #
+      # ⚠ THE SYMPTOM IS SILENT. Docker starts the container and reports
+      # "Up (healthy)" — the healthcheck runs INSIDE the container — but drops
+      # the host mapping, so `docker ps` shows a bare "5432/tcp" with no
+      # "0.0.0.0:PORT->" and Medusa dies with KnexTimeoutError instead of a
+      # connection-refused. Diagnose with:
+      #   docker ps --format "{{.Names}} {{.Ports}}"       # mapping present?
+      #   netsh int ipv4 show excludedportrange protocol=tcp
+      # then pick a port outside every listed range and recreate.
+      - "7543:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -34,9 +45,10 @@ services:
     container_name: redis-packaging-general
     restart: unless-stopped
     ports:
-      # Host 6544 (not 6379) to coexist with the Ink2Screen project's Redis.
-      # 6380 abandoned 2026-07-22 — WinNAT reserved 6328-6427 after a reboot.
-      - "6544:6379"
+      # Host 7544 (not 6379) to coexist with the Ink2Screen project's Redis.
+      # 6380 abandoned 2026-07-22 (6328-6427 reserved); 6544 abandoned
+      # 2026-08-06 alongside Postgres — see the note above.
+      - "7544:6379"
     volumes:
       - redisdata:/data
     healthcheck:
