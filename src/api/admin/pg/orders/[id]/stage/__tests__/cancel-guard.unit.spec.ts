@@ -2,83 +2,50 @@ import {
   CANCEL_BLOCKED_CAPTURED,
   CANCEL_BLOCKED_UNREADABLE,
   checkOrderCancelAllowed,
-  orderRefundsEnabled,
 } from "../cancel-guard"
 
-describe("orderRefundsEnabled", () => {
-  it("is on ONLY for the exact string 'true'", () => {
-    expect(orderRefundsEnabled("true")).toBe(true)
-  })
-
-  it.each([undefined, "", "false", "TRUE", "True", "1", "yes", " true"])(
-    "stays off for %p",
-    (raw) => {
-      expect(orderRefundsEnabled(raw as string | undefined)).toBe(false)
-    }
-  )
-})
-
-describe("checkOrderCancelAllowed — flag OFF (the parked state)", () => {
-  const off = { refundsEnabled: false }
-
+/**
+ * The guard's rule: a bare STAGE MOVE may never be the thing that decides what
+ * happens to a paid order's money. It is no longer keyed off an env flag —
+ * `PG_ENABLE_ORDER_REFUNDS` is gone now the three money-path defects are
+ * fixed. The /cancel route gets past it by passing `refundSettled` to
+ * `syncMedusaToStage`, which is a decision made at the call site, not here.
+ */
+describe("checkOrderCancelAllowed", () => {
   it("allows cancelling an order with no payment at all", () => {
     // The real regression risk: one order in this database has no payment.
     expect(
-      checkOrderCancelAllowed({
-        ...off,
-        capturedAmount: 0,
-        refundedAmount: 0,
-      })
+      checkOrderCancelAllowed({ capturedAmount: 0, refundedAmount: 0 })
     ).toEqual({ allowed: true })
   })
 
   it("blocks cancelling an order with a captured payment", () => {
     expect(
-      checkOrderCancelAllowed({
-        ...off,
-        capturedAmount: 120.5,
-        refundedAmount: 0,
-      })
+      checkOrderCancelAllowed({ capturedAmount: 120.5, refundedAmount: 0 })
     ).toEqual({ allowed: false, reason: CANCEL_BLOCKED_CAPTURED })
   })
 
   it("blocks while ANY captured money is still outstanding", () => {
     expect(
-      checkOrderCancelAllowed({
-        ...off,
-        capturedAmount: 120.5,
-        refundedAmount: 100,
-      })
+      checkOrderCancelAllowed({ capturedAmount: 120.5, refundedAmount: 100 })
     ).toEqual({ allowed: false, reason: CANCEL_BLOCKED_CAPTURED })
   })
 
   it("allows once the capture has been fully refunded elsewhere", () => {
     expect(
-      checkOrderCancelAllowed({
-        ...off,
-        capturedAmount: 120.5,
-        refundedAmount: 120.5,
-      })
+      checkOrderCancelAllowed({ capturedAmount: 120.5, refundedAmount: 120.5 })
     ).toEqual({ allowed: true })
   })
 
   it("treats sub-cent rounding noise as fully refunded, not outstanding", () => {
     expect(
-      checkOrderCancelAllowed({
-        ...off,
-        capturedAmount: 40.78,
-        refundedAmount: 40.777,
-      })
+      checkOrderCancelAllowed({ capturedAmount: 40.78, refundedAmount: 40.777 })
     ).toEqual({ allowed: true })
   })
 
   it("does not let a cent slip through the epsilon", () => {
     expect(
-      checkOrderCancelAllowed({
-        ...off,
-        capturedAmount: 40.78,
-        refundedAmount: 40.77,
-      })
+      checkOrderCancelAllowed({ capturedAmount: 40.78, refundedAmount: 40.77 })
     ).toEqual({ allowed: false, reason: CANCEL_BLOCKED_CAPTURED })
   })
 
@@ -87,7 +54,7 @@ describe("checkOrderCancelAllowed — flag OFF (the parked state)", () => {
     ["refunded", { capturedAmount: 10, refundedAmount: Number.NaN }],
     ["infinite captured", { capturedAmount: Infinity, refundedAmount: 0 }],
   ])("fails CLOSED when %s is unreadable", (_label, amounts) => {
-    expect(checkOrderCancelAllowed({ ...off, ...amounts })).toEqual({
+    expect(checkOrderCancelAllowed(amounts)).toEqual({
       allowed: false,
       reason: CANCEL_BLOCKED_UNREADABLE,
     })
@@ -97,33 +64,16 @@ describe("checkOrderCancelAllowed — flag OFF (the parked state)", () => {
     // Over-refunded is a data problem for the /cancel route's planRefund to
     // report; there is no money left to move, so cancelling is not a refund.
     expect(
-      checkOrderCancelAllowed({
-        ...off,
-        capturedAmount: 10,
-        refundedAmount: 25,
-      })
-    ).toEqual({ allowed: true })
-  })
-})
-
-describe("checkOrderCancelAllowed — flag ON (refunds un-parked)", () => {
-  it("steps out of the way entirely, captured payment or not", () => {
-    expect(
-      checkOrderCancelAllowed({
-        capturedAmount: 500,
-        refundedAmount: 0,
-        refundsEnabled: true,
-      })
+      checkOrderCancelAllowed({ capturedAmount: 10, refundedAmount: 25 })
     ).toEqual({ allowed: true })
   })
 
-  it("does not even inspect unreadable figures once enabled", () => {
-    expect(
-      checkOrderCancelAllowed({
-        capturedAmount: Number.NaN,
-        refundedAmount: Number.NaN,
-        refundsEnabled: true,
-      })
-    ).toEqual({ allowed: true })
+  it("never mentions the payment provider or another dashboard", () => {
+    // The portal is the only admin surface the client sees — a refusal must
+    // point at the Cancel Order dialog, not somewhere else.
+    for (const message of [CANCEL_BLOCKED_CAPTURED, CANCEL_BLOCKED_UNREADABLE]) {
+      expect(message).not.toMatch(/medusa/i)
+    }
+    expect(CANCEL_BLOCKED_CAPTURED).toMatch(/Cancel Order/)
   })
 })

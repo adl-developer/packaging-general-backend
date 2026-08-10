@@ -15,7 +15,9 @@ See the root `../CLAUDE.md` for project-wide rules. **The user runs `medusa deve
 ## Payments — Paystack (`medusa-payment-paystack` 2.1.0)
 
 - Provider id resolves to **`pp_paystack`**. Medusa builds `pp_${identifier}${id?'_'+id:''}` and the plugin's `identifier="paystack"` → **do NOT pass `id`** in the provider config (would become `pp_paystack_paystack`).
-- **⚠ Amount-rounding plugin bug (patched):** `initiatePayment` computes `Number(amount)*100` with **no rounding** → Ghana tax totals produce floats (`40.78*100 = 4078.0000000005`) → Paystack rejects `"amount" must be an integer` → Pay fails. Fix is a **build-time source patch** (`scripts/patch-paystack-rounding.mjs`, idempotent) → `Math.round(...)`. It patches BOTH `node_modules/...` and `.medusa/server/node_modules/...`. **Render Build Command must append** `&& cd ../.. && node scripts/patch-paystack-rounding.mjs` after the `.medusa/server` install. `refundPayment` is deliberately NOT patched — watch the refund test.
+- **⚠ Amount plugin bugs (both patched):** `scripts/patch-paystack-rounding.mjs` (idempotent) fixes TWO call sites, and it patches BOTH `node_modules/...` and `.medusa/server/node_modules/...`. **Render Build Command must append** `&& cd ../.. && node scripts/patch-paystack-rounding.mjs` after the `.medusa/server` install.
+  - **Charge:** `initiatePayment` computes `Number(amount)*100` with **no rounding** → Ghana tax totals produce floats (`40.78*100 = 4078.0000000005`) → Paystack rejects `"amount" must be an integer` → Pay fails. → `Math.round(...)`.
+  - **Refund (added 2026-08-10):** `refundPayment` sent `Number(input.amount)` with **no ×100 at all**, paying out ~1% of the intended refund while recording the full figure. → `Math.round(Number(input.amount) * 100)`. ⚠ This is what `POST /admin/pg/orders/:id/cancel` depends on; `src/api/admin/pg/orders/[id]/cancel/__tests__/paystack-amount-patch.unit.spec.ts` fails if the patch stops applying. Treat that failure as release-blocking.
 - See `storefront/CLAUDE.md` and the `paystack-checkout-flow` memory for the full call sequence.
 
 ## Product media — Cloudflare R2 (`src/modules/file-r2`)

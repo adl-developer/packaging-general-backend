@@ -26,14 +26,15 @@ const bodySchema = z.object({
  * transition (e.g. cancelling a shipped order), the stage is left unchanged
  * and the operator gets the reason back as a 400.
  *
- * ⚠ `stage: "cancelled"` is a MONEY ACTION, not just a label change — it
- * reaches `cancelOrderWorkflow`, which refunds every captured payment. It is
+ * ⚠ `stage: "cancelled"` touches the MONEY PATH, not just a label. It is
  * therefore gated twice, and neither gate is redundant:
- *   - here, on ROLE: cancelling requires `admin` or above, matching the parked
+ *   - here, on ROLE: cancelling requires `admin` or above, matching the
  *     `orders/[id]/cancel` route. Every other stage stays open to any
  *     authenticated portal user (including `order-manager`).
- *   - in `medusa-sync.ts` via `cancel-guard.ts`, on MONEY: a captured payment
- *     blocks the cancel entirely while `PG_ENABLE_ORDER_REFUNDS` is unset.
+ *   - in `medusa-sync.ts` via `cancel-guard.ts`, on MONEY: an order that still
+ *     holds captured money cannot be cancelled from a one-click stage chip at
+ *     all. It has to go through the Cancel Order dialog → `[id]/cancel`, which
+ *     asks for a refund choice and a reason and records both.
  * Do not remove either as duplicated by the other — one bounds WHO, the other
  * bounds WHAT, and the guard also covers callers that never pass through here.
  */

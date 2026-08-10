@@ -5,13 +5,13 @@ import {
 } from "@medusajs/framework/utils"
 import {
   cancelOrderFulfillmentWorkflow,
-  cancelOrderWorkflow,
   createOrderFulfillmentWorkflow,
   createOrderShipmentWorkflow,
   markOrderFulfillmentAsDeliveredWorkflow,
 } from "@medusajs/medusa/core-flows"
 import type { OrderStage } from "../../../../../../modules/order-ops/models/order-assignment"
-import { checkOrderCancelAllowed, orderRefundsEnabled } from "./cancel-guard"
+import { cancelOrderNoRefundWorkflow } from "../../../../../../workflows/cancel-order-no-refund"
+import { checkOrderCancelAllowed } from "./cancel-guard"
 
 /**
  * Drive Medusa's NATIVE order/fulfillment state from an order-ops stage move,
@@ -40,12 +40,17 @@ import { checkOrderCancelAllowed, orderRefundsEnabled } from "./cancel-guard"
  *
  * Throws MedusaError on impossible transitions (e.g. cancelling a shipped
  * order) — the route surfaces that as a 400 and leaves the stage unchanged.
+ *
+ * `opts.refundSettled` is the /cancel route saying "I have already decided and
+ * recorded what happens to the money on this order". It skips the money guard
+ * below and NOTHING else. No other caller may pass it — see `cancel-guard.ts`.
  */
 export async function syncMedusaToStage(
   container: MedusaContainer,
   orderId: string,
   stage: OrderStage,
-  actorId: string | null
+  actorId: string | null,
+  opts: { refundSettled?: boolean } = {}
 ): Promise<void> {
   if (stage === "new") {
     return
@@ -171,53 +176,50 @@ export async function syncMedusaToStage(
         return
       }
 
-      // ⚠ MONEY GATE — see cancel-guard.ts for the full reasoning. In short:
-      // `cancelOrderWorkflow` below runs `refundCapturedPaymentsWorkflow`
-      // internally, so cancelling a PAID order here reaches the exact Paystack
-      // refund path that `orders/[id]/cancel/route.ts` is parked behind
-      // `PG_ENABLE_ORDER_REFUNDS`. Without this check the stage route is a
-      // second, ungated door onto it. Placed in the sync (not the route) so
-      // every caller — the stage route, the /cancel route, and anything added
-      // later — is covered. Unpaid orders are unaffected and still cancel.
-      const {
-        data: [money],
-      } = await query.graph({
-        entity: "order",
-        filters: { id: orderId },
-        fields: [
-          "id",
-          "payment_collections.captured_amount",
-          "payment_collections.refunded_amount",
-        ],
-      })
-      // Summed across ALL collections: any captured money anywhere on the
-      // order is enough to make cancelling a refund action.
-      const collections = (money?.payment_collections ?? []) as {
-        captured_amount?: number | string | null
-        refunded_amount?: number | string | null
-      }[]
-      const decision = checkOrderCancelAllowed({
-        capturedAmount: collections.reduce(
-          (sum, c) => sum + Number(c?.captured_amount ?? 0),
-          0
-        ),
-        refundedAmount: collections.reduce(
-          (sum, c) => sum + Number(c?.refunded_amount ?? 0),
-          0
-        ),
-        refundsEnabled: orderRefundsEnabled(
-          process.env.PG_ENABLE_ORDER_REFUNDS
-        ),
-      })
-      if (!decision.allowed) {
-        // NOT_ALLOWED → the stage route's `respondSyncError` turns this into a
-        // 400 carrying the reason, exactly like Medusa's own refusals.
-        throw new MedusaError(MedusaError.Types.NOT_ALLOWED, decision.reason)
+      // ⚠ MONEY GATE — see cancel-guard.ts for the full reasoning. In short: a
+      // bare stage chip must never be the thing that decides what happens to a
+      // paid order's money. Skipped only for the /cancel route, which has
+      // already made and recorded that decision. Placed in the sync (not the
+      // route) so every caller — the stage route and anything added later — is
+      // covered by default. Unpaid orders are unaffected and still cancel.
+      if (!opts.refundSettled) {
+        const {
+          data: [money],
+        } = await query.graph({
+          entity: "order",
+          filters: { id: orderId },
+          fields: [
+            "id",
+            "payment_collections.captured_amount",
+            "payment_collections.refunded_amount",
+          ],
+        })
+        // Summed across ALL collections: any captured money anywhere on the
+        // order is enough to make cancelling a refund action.
+        const collections = (money?.payment_collections ?? []) as {
+          captured_amount?: number | string | null
+          refunded_amount?: number | string | null
+        }[]
+        const decision = checkOrderCancelAllowed({
+          capturedAmount: collections.reduce(
+            (sum, c) => sum + Number(c?.captured_amount ?? 0),
+            0
+          ),
+          refundedAmount: collections.reduce(
+            (sum, c) => sum + Number(c?.refunded_amount ?? 0),
+            0
+          ),
+        })
+        if (!decision.allowed) {
+          // NOT_ALLOWED → the stage route's `respondSyncError` turns this into
+          // a 400 carrying the reason, exactly like Medusa's own refusals.
+          throw new MedusaError(MedusaError.Types.NOT_ALLOWED, decision.reason)
+        }
       }
 
-      // Medusa refuses to cancel an order with live fulfillments, and refuses
-      // to cancel a SHIPPED fulfillment at all — so un-shipped ones are
-      // cancelled here, and a shipped one makes cancelOrderWorkflow throw
+      // Cancelling refuses an order with live fulfillments, and a SHIPPED
+      // fulfillment cannot be cancelled at all — so un-shipped ones are
+      // cancelled here, and a shipped one makes the cancel workflow throw
       // NOT_ALLOWED, which the route reports back to the operator.
       for (const f of active) {
         if (f.shipped_at) continue
@@ -229,7 +231,10 @@ export async function syncMedusaToStage(
           },
         })
       }
-      await cancelOrderWorkflow(container).run({
+      // ⚠ NOT Medusa's `cancelOrderWorkflow` — that one refunds every captured
+      // payment as a side effect, overriding whatever the operator chose. See
+      // the header of `workflows/cancel-order-no-refund.ts`.
+      await cancelOrderNoRefundWorkflow(container).run({
         input: { order_id: order.id, canceled_by: actorId ?? undefined },
       })
       return

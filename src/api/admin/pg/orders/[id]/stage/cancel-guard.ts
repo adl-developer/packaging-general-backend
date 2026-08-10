@@ -1,30 +1,34 @@
 /**
- * Pure decision: may a "cancelled" stage move actually reach
- * `cancelOrderWorkflow` for THIS order right now?
+ * Pure decision: may a bare "cancelled" STAGE MOVE cancel THIS order right now?
  *
  * ⚠ WHY THIS EXISTS — DO NOT REMOVE AS REDUNDANT WITH THE /cancel ROUTE.
  *
- * `POST /admin/pg/orders/:id/cancel` is deliberately parked behind
- * `PG_ENABLE_ORDER_REFUNDS` (see that route's SAFETY GATE comment) because of
- * three verified defects on the money path:
- *   1. Medusa's `cancelOrderWorkflow` runs `refundCapturedPaymentsWorkflow`
- *      internally, so cancelling ALWAYS refunds every captured payment —
- *      whatever the caller asked for, and with no activity row recording it.
- *   2. The Paystack plugin sends refunds in MAJOR units while charges use
- *      MINOR units (~100× under-refund), and `refundPayment` is deliberately
- *      not covered by the build-time rounding patch.
- *   3. There is no idempotency — concurrent requests can each issue a refund.
+ * Cancelling an order that still holds captured money is a money decision:
+ * someone has to choose full refund, partial refund, or none, and say why. The
+ * Cancel Order dialog asks exactly that and posts to
+ * `POST /admin/pg/orders/:id/cancel`, which refunds explicitly, writes the
+ * audit trail, and holds a single-writer claim while it does.
  *
- * `syncMedusaToStage("cancelled")` calls the SAME `cancelOrderWorkflow`, so
- * the stage route was a second, ungated door onto exactly the money path the
- * /cancel route was parked for. This guard closes it for every current and
- * future caller of `syncMedusaToStage`, which is why it lives beside the sync
- * rather than in one route handler.
+ * `POST /admin/pg/orders/:id/stage` asks none of it — it is a one-click stage
+ * chip. Letting it cancel a PAID order would move (or strand) money with no
+ * amount, no note and no idempotency, so it is refused here and the operator
+ * is sent to the dialog. UNPAID orders are unaffected: cancelling those
+ * touches no payment provider, and at least one real order in this database
+ * has no payment at all.
  *
- * Scope is deliberately narrow: only orders that actually hold captured money
- * are blocked. Cancelling an UNPAID order touches no payment provider, so it
- * keeps working exactly as before — at least one real order in this database
- * has no payment at all, and blocking that would be a regression.
+ * This guard lives beside `syncMedusaToStage` rather than in one route handler
+ * so every current and future caller of the sync inherits it. The /cancel
+ * route opts out explicitly (`refundSettled`) once it has dealt with the money
+ * itself — that opt-out is the ONLY sanctioned way past this.
+ *
+ * ⚠ Historical note: this used to be an off-switch keyed off
+ * `PG_ENABLE_ORDER_REFUNDS`, because the refund path had three verified
+ * defects (Medusa's implicit refund inside `cancelOrderWorkflow`, the Paystack
+ * major/minor unit bug, and no idempotency). All three are fixed — see
+ * `src/workflows/cancel-order-no-refund.ts`, `scripts/patch-paystack-rounding.mjs`
+ * and `modules/order-ops/models/order-cancellation.ts` respectively — so the
+ * env flag is gone. The guard itself is not a leftover of that: it is the
+ * standing rule that a stage chip is not a refund control.
  */
 
 export type CancelGuardInput = {
@@ -32,8 +36,6 @@ export type CancelGuardInput = {
   capturedAmount: number
   /** Total already refunded across those collections, in major units. */
   refundedAmount: number
-  /** `PG_ENABLE_ORDER_REFUNDS === "true"` — see `orderRefundsEnabled`. */
-  refundsEnabled: boolean
 }
 
 export type CancelDecision =
@@ -44,36 +46,18 @@ export type CancelDecision =
 const EPSILON = 0.005
 
 export const CANCEL_BLOCKED_CAPTURED =
-  "This order has a captured payment. Cancelling it here would make Medusa " +
-  "refund that payment automatically, through a Paystack path with a known " +
-  "amount bug and no audit trail, so it is disabled until PG_ENABLE_ORDER_REFUNDS " +
-  "is switched on. Cancel and refund this order from the Medusa admin instead, " +
-  "then move the stage here to match."
+  "This order has been paid, so cancelling it is a refund decision. Open the " +
+  "order and use Cancel Order — it lets you choose a full, partial or no " +
+  "refund, records the reason, and moves the stage for you."
 
 export const CANCEL_BLOCKED_UNREADABLE =
   "This order's payment figures could not be read, so we cannot tell whether " +
-  "cancelling would trigger a refund. Cancelling is blocked rather than " +
-  "guessed. Cancel this order from the Medusa admin and check its payments " +
-  "there."
-
-/**
- * The off-switch is opt-IN and exact-match: any value other than the literal
- * "true" (including "1", "TRUE", "yes" and unset) leaves refunds disabled.
- * Same contract as the /cancel route's gate — keep them identical.
- */
-export function orderRefundsEnabled(raw: string | undefined): boolean {
-  return raw === "true"
-}
+  "cancelling would move money. Cancelling is blocked rather than guessed — " +
+  "open the order and check its payment details."
 
 export function checkOrderCancelAllowed(
   input: CancelGuardInput
 ): CancelDecision {
-  // Once the three refund defects are fixed and the flag is on, the /cancel
-  // route governs refunds properly and this guard steps out of the way.
-  if (input.refundsEnabled) {
-    return { allowed: true }
-  }
-
   const captured = Number(input.capturedAmount)
   const refunded = Number(input.refundedAmount)
 
