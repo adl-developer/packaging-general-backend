@@ -4,6 +4,7 @@ import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { PORTAL_ROLE_LABEL, resolveRole } from "../api/admin/pg/roles"
 import { EMAIL_MODULE } from "../modules/email"
 import EmailModuleService from "../modules/email/service"
+import { inviteAcceptUrl } from "../utils/admin-url"
 
 /**
  * Delivers the admin-portal invitation email.
@@ -71,14 +72,17 @@ export default async function inviteEmailHandler({
       []
     )
 
-    const backendUrl = (
-      process.env.MEDUSA_BACKEND_URL || "http://localhost:9000"
-    ).replace(/\/+$/, "")
-    // Medusa's own admin invite page — the standalone portal (`ADMIN_URL`)
-    // has no signup screen, and the account being created is a Medusa user.
-    const acceptUrl = `${backendUrl}/app/invite?token=${encodeURIComponent(
-      invite.token
-    )}`
+    // The standalone admin portal's own invite screen (`ADMIN_URL/invite`).
+    // ⚠ NOT Medusa's `/app/invite` — see `utils/invite-accept-url.ts` for why
+    // that changed and why an unset ADMIN_URL skips the send instead of
+    // falling back to the backend URL.
+    const acceptUrl = inviteAcceptUrl(process.env.ADMIN_URL, invite.token)
+    if (!acceptUrl) {
+      logger.warn?.(
+        `[invite-email] ADMIN_URL is not set — invitation to ${invite.email} NOT delivered. Set ADMIN_URL to the admin portal's base URL and resend it from the portal.`
+      )
+      return
+    }
 
     await emailSvc.sendUserInvite({
       email: invite.email,

@@ -14,6 +14,12 @@ import {
  * Sent when a customer requests a password reset. The link carries a
  * short-lived reset token (validated by Medusa's auth module on submit).
  * Figma: Account Emails → "Reset Password" (3385:1857).
+ *
+ * ⚠ FIFTEEN minutes. This said "30 minutes" in both bodies until 2026-08-10,
+ * which was simply wrong: `generateResetPasswordTokenWorkflow` hard-codes
+ * `expiresIn: "15m"` and offers no way to change it. Customers clicking at
+ * minute 20 got a dead link having been told they had time to spare. If the
+ * upstream workflow ever becomes configurable, this number moves with it.
  */
 export function passwordResetEmail(opts: {
   email: string
@@ -22,7 +28,7 @@ export function passwordResetEmail(opts: {
 }) {
   const subject = "Reset your password"
   const preheader =
-    "We received a request to reset your Packaging General password. This link expires in 30 minutes."
+    "We received a request to reset your Packaging General password. This link expires in 15 minutes."
 
   const bodyHtml = `
     ${eyebrow(opts.firstName ? `Hello, ${opts.firstName}` : "Hello")}
@@ -33,7 +39,7 @@ export function passwordResetEmail(opts: {
     )}
     ${ctaButtons({ label: "Reset Password", url: opts.resetUrl })}
     ${infoBox(
-      `This link expires in <strong style="color:#3d3428;">30 minutes</strong>. Never share this link with anyone.`
+      `This link expires in <strong style="color:#3d3428;">15 minutes</strong>. Never share this link with anyone.`
     )}
     ${contactLine()}`
 
@@ -42,7 +48,7 @@ export function passwordResetEmail(opts: {
     "We received a request to reset the password for your Packaging General " +
     "account. Use the link below to choose a new password. If you didn't " +
     "make this request, you can safely ignore this email.\n\n" +
-    "This link expires in 30 minutes. Never share this link with anyone."
+    "This link expires in 15 minutes. Never share this link with anyone."
 
   return {
     subject,

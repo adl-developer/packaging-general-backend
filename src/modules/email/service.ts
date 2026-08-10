@@ -20,6 +20,7 @@ import {
 } from "./templates/order-invoice"
 import { orderStatusEmail, OrderStatusEmailOptions } from "./templates/order-status"
 import { passwordResetEmail } from "./templates/password-reset"
+import { staffPasswordResetEmail } from "./templates/staff-password-reset"
 import { renderStockAlertEmail } from "./templates/stock-alert"
 import { userInviteEmail } from "./templates/user-invite"
 import { verifyEmailEmail } from "./templates/verify-email"
@@ -265,6 +266,30 @@ class EmailModuleService {
       html,
       text,
       tag: "password-reset",
+    })
+  }
+
+  /**
+   * Staff (admin user) password reset. ⚠ `resetUrl` carries the reset TOKEN —
+   * whoever holds it can set this admin account's password for the next 15
+   * minutes. It is passed straight to the template and nowhere else; never log
+   * it.
+   *
+   * Tagged separately from the customer reset so the two are distinguishable
+   * in delivery logs — an admin-credential email is worth being able to find.
+   */
+  async sendStaffPasswordReset(opts: {
+    email: string
+    resetUrl: string
+    firstName?: string | null
+  }) {
+    const { subject, html, text } = staffPasswordResetEmail(opts)
+    return this.send({
+      to: opts.email,
+      subject,
+      html,
+      text,
+      tag: "staff-password-reset",
     })
   }
 

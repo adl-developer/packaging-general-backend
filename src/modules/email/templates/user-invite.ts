@@ -20,10 +20,11 @@ import {
  * shown in the portal UI. The email is the only place it legitimately
  * appears, which is the whole point of this template existing.
  *
- * The link points at Medusa's own admin invite page
- * (`${MEDUSA_BACKEND_URL}/app/invite`), not at the standalone portal — the
- * portal has no signup screen, and the account being created is a Medusa user.
- * Once accepted, that account signs into both.
+ * The link points at the standalone admin portal's own invite screen
+ * (`${ADMIN_URL}/invite`). It used to point at Medusa's `/app/invite` — see
+ * `utils/invite-accept-url.ts` for why that changed. The account being created
+ * is still a Medusa user and signs into both; only the screen it is created on
+ * belongs to the portal now.
  */
 export function userInviteEmail(opts: {
   email: string
