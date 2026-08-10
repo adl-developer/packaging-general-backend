@@ -99,6 +99,26 @@ module.exports = defineConfig({
       },
     },
 
+    // Portal invite links last a WEEK, not Medusa's default 24 hours (client
+    // request, 2026-08-10). `valid_duration` drives BOTH the invite JWT's
+    // expiry and the `expires_at` column — see
+    // node_modules/@medusajs/user/dist/services/user-module.js.
+    //
+    // ⚠⚠ `transformModules()` REPLACES a module's options WHOLESALE — it does
+    // NOT deep-merge with the defaults `defineConfig` supplies
+    // (@medusajs/utils/dist/common/define-config.js: `acc[serviceName] =
+    // moduleConfig`). So `jwt_secret` MUST be re-supplied here. Omit it and the
+    // UserModuleService constructor throws "No jwt_secret was provided" and THE
+    // BACKEND WILL NOT BOOT. It must stay the same value as
+    // projectConfig.http.jwtSecret or existing invite tokens stop verifying.
+    {
+      resolve: "@medusajs/medusa/user",
+      options: {
+        jwt_secret: requireEnv("JWT_SECRET"),
+        valid_duration: 60 * 60 * 24 * 7, // 7 days
+      },
+    },
+
     // ── Payments: Paystack ───────────────────────────────────────────────
     // GHS pricing; Mobile Money (MTN/Vodafone/AirtelTigo) + Card handled by
     // Paystack's Ghana channels. Provider id resolves to `pp_paystack`
