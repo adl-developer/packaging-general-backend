@@ -29,6 +29,11 @@ import {
   resolveAssignmentIdFilter,
   type WorkerFilter,
 } from "./query-plan"
+import {
+  createdAtPredicate,
+  intersectIds,
+  parseDateWindow,
+} from "./date-window"
 
 /**
  * Orders joined with their ops assignment for the Team Orders admin page
@@ -121,6 +126,8 @@ export async function GET(
     ["stage", req.query.stage],
     ["worker", req.query.worker],
     ["q", req.query.q],
+    ["start", req.query.start],
+    ["end", req.query.end],
   ] as const
   const text: Record<string, string> = {}
   for (const [name, raw] of single) {
@@ -150,6 +157,16 @@ export async function GET(
     return
   }
 
+  // A malformed date is the operator's own hand-edited URL, not an outage —
+  // 400 so the portal's "Invalid filter" panel is reachable and truthful, the
+  // same rule `stage` already follows.
+  const parsedWindow = parseDateWindow(text.start, text.end)
+  if (!parsedWindow.ok) {
+    res.status(400).json({ message: parsedWindow.message })
+    return
+  }
+  const dateWindow = parsedWindow.value
+
   const page = parsePageParams(req.query.limit, req.query.offset)
   if (!page.ok) {
     res.status(400).json({ message: page.message })
@@ -167,6 +184,41 @@ export async function GET(
   let searchIds: string[] | null = null
   if (q) {
     searchIds = await resolveSearchIds(orderModule, q)
+    if (searchIds.length === 0) {
+      res.json({
+        orders: [],
+        count: 0,
+        limit,
+        offset,
+        has_more: false,
+        stage_counts: zeroStageCounts(),
+      })
+      return
+    }
+  }
+
+  // ── 1b. A date window scopes the SAME way `q` does — as an id set ────────
+  //
+  // ⚠ NOT as a `created_at` filter on the order query alone. The stage chip
+  // counts are counted off `order_assignment`, which carries no order date, so
+  // a filter applied only to the page would leave the chips reporting ALL-TIME
+  // numbers above a windowed table — a filtered-looking UI over unfiltered
+  // figures, exactly the defect the `stage` validation above exists to stop.
+  //
+  // Folding the window into `searchIds` makes the page, `count`,
+  // `computeStageCounts` and the orphan subtraction all date-correct at once,
+  // because every one of them already scopes off `searchIds`.
+  if (dateWindow) {
+    const inWindow = await orderModule.listOrders(
+      createdAtPredicate(dateWindow) as unknown as Parameters<
+        IOrderModuleService["listOrders"]
+      >[0],
+      { select: ["id"], take: NO_LIMIT }
+    )
+    searchIds = intersectIds(
+      searchIds,
+      inWindow.map((o) => o.id)
+    )
     if (searchIds.length === 0) {
       res.json({
         orders: [],
