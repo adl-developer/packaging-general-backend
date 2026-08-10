@@ -172,10 +172,10 @@ const TeamOrdersPage = () => {
         <div className="w-full md:w-44">
           <Select size="small" value={worker} onValueChange={setWorker}>
             <Select.Trigger>
-              <Select.Value placeholder="All Workers" />
+              <Select.Value placeholder="All Employees" />
             </Select.Trigger>
             <Select.Content>
-              <Select.Item value={ALL}>All Workers</Select.Item>
+              <Select.Item value={ALL}>All Employees</Select.Item>
               <Select.Item value="unassigned">Unassigned</Select.Item>
               {(usersData?.users ?? []).map((u) => (
                 <Select.Item key={u.id} value={u.id}>
