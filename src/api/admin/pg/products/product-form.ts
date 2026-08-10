@@ -59,7 +59,14 @@ export type VariantInput = {
   price: number
 }
 
+/**
+ * ⚠ `confirm_destructive` is permission to WRITE OFF STOCK on variants this
+ * save would delete, and nothing else. It can never authorise emptying a
+ * customer's cart or voiding a staff reservation — `resolveVariantImpact`
+ * re-checks those server-side and refuses regardless of this flag.
+ */
 export type ProductFormPayload = {
+  confirm_destructive?: boolean
   title: string
   handle?: string
   description?: string
@@ -387,7 +394,15 @@ export type RawProduct = {
   images?: { url?: string | null }[] | null
   metadata?: Record<string, unknown> | null
   categories?: { name?: string | null }[] | null
-  options?: { title?: string | null; values?: { value?: string | null }[] | null }[] | null
+  /** `id` is selected only by the UPDATE path, which needs it to target an
+   *  individual option with `updateProductOptionsWorkflow`. */
+  options?:
+    | {
+        id?: string | null
+        title?: string | null
+        values?: { value?: string | null }[] | null
+      }[]
+    | null
   variants?: RawVariantWithPrices[] | null
 }
 
@@ -553,12 +568,28 @@ export type VariantUpdate = { id: string; sku: string; price: number }
 export type VariantMatch = {
   /** Submitted rows paired with the stored variant they belong to. */
   updates: VariantUpdate[]
-  /** Submitted combinations no stored variant has — an ADD. */
+  /** Submitted combinations no stored variant has — an ADD. Labels only. */
   added: string[]
-  /** Stored combinations the form didn't submit — a REMOVE. */
+  /** Stored combinations the form didn't submit — a REMOVE. Labels only. */
   removed: string[]
   /** Stored combinations whose variant id couldn't be resolved. */
   unresolved: string[]
+  /**
+   * The same ADDs, carrying the submitted row so the caller can actually
+   * create them. Parallel to `added` — same order, same length.
+   */
+  addedVariants: VariantInput[]
+  /**
+   * The same REMOVEs, carrying the stored variant id so the caller can look up
+   * what destroying it would cost (stock, reservations, live carts) and then
+   * delete it. Parallel to `removed`.
+   *
+   * ⚠ `id` is optional for the same reason `unresolved` exists: a stored
+   * variant with no SKU cannot be resolved to an id. A removal with no id must
+   * never be treated as "nothing to delete" — it is a removal that CANNOT be
+   * performed safely, and the route refuses the save.
+   */
+  removedVariants: { id?: string; label: string }[]
 }
 
 /**
@@ -588,12 +619,14 @@ export function matchVariants(
 
   const updates: VariantUpdate[] = []
   const added: string[] = []
+  const addedVariants: VariantInput[] = []
   const unresolved: string[] = []
 
   for (const v of submitted) {
     const match = pending.get(variantComboKey(v))
     if (!match) {
       added.push(comboLabel(v))
+      addedVariants.push(v)
       continue
     }
     pending.delete(variantComboKey(v))
@@ -604,11 +637,18 @@ export function matchVariants(
     updates.push({ id: match.id, sku: v.sku.trim(), price: v.price })
   }
 
+  const removedVariants = [...pending.values()].map((p) => ({
+    id: p.id,
+    label: p.label,
+  }))
+
   return {
     updates,
     added,
+    addedVariants,
     unresolved,
-    removed: [...pending.values()].map((p) => p.label),
+    removed: removedVariants.map((p) => p.label),
+    removedVariants,
   }
 }
 

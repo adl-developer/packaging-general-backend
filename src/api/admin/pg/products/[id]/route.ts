@@ -4,6 +4,11 @@ import type {
 } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import {
+  createProductOptionsWorkflow,
+  createProductVariantsWorkflow,
+  deleteProductOptionsWorkflow,
+  deleteProductVariantsWorkflow,
+  updateProductOptionsWorkflow,
   updateProductsWorkflow,
   updateProductVariantsWorkflow,
 } from "@medusajs/medusa/core-flows"
@@ -14,9 +19,15 @@ import {
   matchVariants,
   toProductForm,
   validateProductForm,
+  variantComboKey,
+  OPTION_TITLE,
   type ProductFormPayload,
   type RawProduct,
 } from "../product-form"
+import {
+  resolveVariantImpact,
+  type ImpactReport,
+} from "./variant-impact"
 
 const PRODUCT_FIELDS = [
   "id",
@@ -29,6 +40,9 @@ const PRODUCT_FIELDS = [
   "images.url",
   "metadata",
   "categories.name",
+  // `options.id` is what lets the UPDATE path target one axis with
+  // `updateProductOptionsWorkflow` instead of replacing the whole set.
+  "options.id",
   "options.title",
   "options.values.value",
   "variants.id",
@@ -67,18 +81,33 @@ export async function GET(
 /**
  * Update a product from the form.
  *
- * ⚠ SCOPE: product fields, plus the SKU and price of variants that already
- * exist. This route deliberately does NOT add, remove or re-key option values
- * or variants.
+ * SCOPE: product fields, variant SKU/price, AND the option axes themselves —
+ * values and whole axes can be added or removed, which creates and deletes
+ * variants.
  *
- * That is not laziness — removing a variant is destructive in a way the form
- * cannot make safe. Order lines snapshot their data so history survives, but
- * live carts holding the variant break, its inventory item (with real stocked
- * quantity and any staff holds) is destroyed, and a mistyped size label would
- * silently take a variant's stock with it. Restructuring the option axes of a
- * product that has already sold belongs in Medusa's own dashboard, which
- * shows the consequences. The portal's form disables those controls when
- * editing and says why.
+ * ⚠ Removing is genuinely destructive: `deleteProductVariantsWorkflow` takes
+ * the variant's inventory item and its stocked quantity with it. Order lines
+ * snapshot their data so history survives, but nothing else does. Two rules
+ * make that safe enough to expose, and both live in `./variant-impact.ts`:
+ *
+ *   - a variant in a LIVE CART or under an open RESERVATION is refused
+ *     outright, whatever the client sends. Those are other people's claims and
+ *     are invisible from this form.
+ *   - a variant merely holding STOCK is allowed, but only when the request
+ *     carries `confirm_destructive` — the portal shows the exact unit count
+ *     first.
+ *
+ * ⚠ The pre-check runs SERVER-SIDE on every save. Never trust a client-side
+ * one: the figures the dialog rendered are already old by the time it posts.
+ *
+ * ⚠⚠ RENAMING AN OPTION VALUE IS A REMOVE PLUS AN ADD, not an edit. Variants
+ * are identified by their option COMBINATION (`variantComboKey`), so changing
+ * "24mm" to "24 mm" does not rename anything — it deletes every variant built
+ * on "24mm", stock included, and creates fresh ones on "24 mm" with zero
+ * stock. That is unavoidable without a value-level identity the form does not
+ * carry, and it is precisely why the confirmation dialog lists the affected
+ * variants by name and their unit counts rather than just asking "are you
+ * sure": an operator fixing a typo has to be shown that it is not a typo fix.
  */
 export async function POST(
   req: AuthenticatedMedusaRequest,
@@ -113,26 +142,46 @@ export async function POST(
   // on the submitted SKU — see `variantComboKey`. Position is not an identity
   // (the portal orders rows by combination, this query by database order), and
   // matching on the SKU would lose the row the moment someone corrected a
-  // typo. A combination on one side and not the other means the axes were
-  // restructured, which this route does not do: refuse rather than write half
-  // of it.
+  // typo.
   const current = toProductForm(existing)
   const match = matchVariants(form.variants, current)
-  if (match.added.length || match.removed.length) {
-    const detail = match.added.length
-      ? `This product has no "${match.added[0]}" variant.`
-      : `"${match.removed[0]}" is missing from the form.`
-    res.status(400).json({
-      message: `${detail} Adding or removing variants isn't supported here — do it in the Medusa dashboard, where the effect on stock and open carts is visible.`,
-    })
-    return
-  }
   if (match.unresolved.length) {
     res.status(409).json({
       message:
         "This product changed since the form was opened. Reload and try again.",
     })
     return
+  }
+
+  // ── The destructive pre-check ──────────────────────────────────────────
+  // ⚠ ALWAYS RUN SERVER-SIDE, even when the client says it already confirmed.
+  // `confirm_destructive` is permission to write off STOCK; it is not, and can
+  // never be, permission to empty a customer's cart or void a staff hold —
+  // those are re-checked here and refused regardless of what was sent. The
+  // client's copy of this report is for showing the operator, nothing more.
+  //
+  // Re-read immediately before applying, for the same reason the refund path
+  // re-reads captured amounts: the figures the dialog rendered are already old.
+  let impact: ImpactReport | null = null
+  if (match.removedVariants.length) {
+    impact = await resolveVariantImpact(req.scope, match.removedVariants)
+
+    if (impact.blockers.length) {
+      res.status(409).json({
+        message: impact.blockers[0],
+        code: "variant_removal_blocked",
+        impact,
+      })
+      return
+    }
+    if (impact.requires_confirmation && form.confirm_destructive !== true) {
+      res.status(409).json({
+        message: `Removing ${match.removed.length === 1 ? "this option would delete 1 variant" : `these options would delete ${match.removed.length} variants`}, writing off ${impact.stock_at_risk} ${impact.stock_at_risk === 1 ? "unit" : "units"} of stock. Confirm to continue.`,
+        code: "variant_removal_needs_confirmation",
+        impact,
+      })
+      return
+    }
   }
 
   let categoryId: string | undefined
@@ -212,19 +261,132 @@ export async function POST(
     },
   })
 
+  // ── Restructure the option axes ────────────────────────────────────────
+  //
+  // ⚠⚠ THE ORDER OF THE NEXT FOUR BLOCKS IS LOAD-BEARING. Do not reorder them
+  // for tidiness.
+  //
+  // Medusa's `updateProductOptions` runs `upsertWithReplace(..., {relations:
+  // ["values"]})`, so a value missing from the submitted list is DELETED —
+  // and any variant still referencing it is left behind WITHOUT that axis
+  // rather than being deleted with it. Medusa's own admin ships that
+  // behaviour; here it is silent corruption, because the storefront reads the
+  // literal keys `opts.Size` / `.Material` / `.Printing` off each variant and
+  // a variant missing one collapses the customizer with no error.
+  //
+  // So: delete the doomed variants FIRST, then drop their values. And ADD new
+  // values BEFORE creating variants that reference them, or the create fails
+  // on an option value that doesn't exist yet.
+  const { options: desiredOptions, variants: builtVariants } = buildProduct(form)
+  const storedOptions = existing.options ?? []
+  const optionIdByTitle = new Map(
+    storedOptions
+      .filter((o) => o?.id && o?.title)
+      .map((o) => [o.title as string, o.id as string])
+  )
+
+  // 1 ── Delete variants the form dropped. Pre-checked above; by here we know
+  //      nothing else is holding them and the operator accepted the stock loss.
+  //      `deleteProductVariantsWorkflow` also deletes each variant's inventory
+  //      item, which is why the pre-check had to run before it.
+  const removedIds = match.removedVariants
+    .map((r) => r.id)
+    .filter((id): id is string => Boolean(id))
+  if (removedIds.length) {
+    await deleteProductVariantsWorkflow(req.scope).run({
+      input: { ids: removedIds },
+    })
+  }
+
+  // 2 ── Bring each surviving axis to its final value set. Values that remain
+  //      keep their ids (the module matches on `value`), so untouched variants
+  //      keep their links.
+  for (const option of desiredOptions) {
+    const optionId = optionIdByTitle.get(option.title)
+    if (!optionId) continue // new axis — created in step 3
+    await updateProductOptionsWorkflow(req.scope).run({
+      input: {
+        selector: { id: optionId },
+        update: { title: option.title, values: option.values },
+      },
+    })
+  }
+
+  // 3 ── Whole axes that didn't exist before (a product that gains Printing).
+  const newAxes = desiredOptions.filter((o) => !optionIdByTitle.has(o.title))
+  if (newAxes.length) {
+    await createProductOptionsWorkflow(req.scope).run({
+      input: {
+        product_options: newAxes.map((o) => ({
+          product_id: req.params.id,
+          title: o.title,
+          values: o.values,
+        })),
+      },
+    })
+  }
+
+  // 4 ── Whole axes the form dropped. Their variants are already gone (step 1
+  //      removed every combination that used them), so this only clears the
+  //      now-unreferenced option row.
+  const desiredTitles = new Set(desiredOptions.map((o) => o.title))
+  const droppedAxisIds = storedOptions
+    .filter((o) => o?.id && o?.title && !desiredTitles.has(o.title as string))
+    .map((o) => o.id as string)
+  if (droppedAxisIds.length) {
+    await deleteProductOptionsWorkflow(req.scope).run({
+      input: { ids: droppedAxisIds },
+    })
+  }
+
+  // ── Variants ───────────────────────────────────────────────────────────
   // ONE workflow run for all variants, not one per variant: a loop of runs
   // is a loop of independent transactions, so a failure partway through
   // leaves some variants repriced and others not, with no way to tell which
   // from the error the operator sees.
-  await updateProductVariantsWorkflow(req.scope).run({
-    input: {
-      product_variants: match.updates.map((u) => ({
-        id: u.id,
-        sku: u.sku,
-        prices: [{ currency_code: "ghs", amount: u.price }],
-      })),
-    },
-  })
+  if (match.updates.length) {
+    await updateProductVariantsWorkflow(req.scope).run({
+      input: {
+        product_variants: match.updates.map((u) => ({
+          id: u.id,
+          sku: u.sku,
+          prices: [{ currency_code: "ghs", amount: u.price }],
+        })),
+      },
+    })
+  }
 
-  res.json({ id: req.params.id })
+  // Created LAST, once every option value they reference exists. `buildProduct`
+  // is re-used rather than hand-rolling the shape, so a variant created here is
+  // identical to one created by the create route — same title convention, same
+  // dimension mapping, same currency.
+  if (match.addedVariants.length) {
+    const addedKeys = new Set(match.addedVariants.map((v) => variantComboKey(v)))
+    const toCreate = builtVariants.filter((v) =>
+      addedKeys.has(
+        variantComboKey({
+          size: v.options[OPTION_TITLE.size] ?? "",
+          material: v.options[OPTION_TITLE.material],
+          printing: v.options[OPTION_TITLE.printing],
+        })
+      )
+    )
+    if (toCreate.length) {
+      await createProductVariantsWorkflow(req.scope).run({
+        input: {
+          product_variants: toCreate.map((v) => ({
+            ...v,
+            product_id: req.params.id,
+          })),
+        },
+      })
+    }
+  }
+
+  res.json({
+    id: req.params.id,
+    variants_created: match.addedVariants.length,
+    variants_deleted: removedIds.length,
+    stock_written_off: impact?.stock_at_risk ?? 0,
+  })
 }
