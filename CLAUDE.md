@@ -29,11 +29,17 @@ home as the promo banner, read via `src/utils/platform-fee-config.ts`.
   moment where a missed sync costs money. There is deliberately **no** cart-completion
   guard: refusing to complete a stale cart would turn any arithmetic slip into an order
   that fails *after* the customer paid.
-- ⚠ **It is inside `item_total`, not additional to it.** Anything reporting a goods
-  subtotal must subtract it — `invoiceBreakdown` does, and the emailed invoice + the
-  storefront's `buildInvoice` both drop the fee line from their item lists so the lines
-  still foot to Subtotal. `orderPlatformFeeTotal` reads what an order was **actually
-  charged**; never recompute a placed order's fee from today's config.
+- ⚠⚠ **It is a CHARGE, never a product** (client, 2026-08-11) — it belongs beside VAT and
+  delivery, not in any item list or item count. Every document that renders it as a row
+  must ALSO drop the fee line from its items and subtract it from Subtotal: the invoice
+  (`invoiceBreakdown` + the email route's item filter), the **order-confirmation email**
+  (`subscribers/order-placed-email.ts` filters the line and passes `platform_fee`), and
+  `utils/order-receipt.ts`. Doing one without the other bills it twice.
+- ⚠ **It is inside `item_total`, not additional to it.** `orderPlatformFeeTotal` reads
+  what an order was **actually charged**; never recompute a placed order's fee from
+  today's config.
+- ⚠ Any query feeding those readers needs **`items.metadata`** in its field list — that
+  is where the flag lives, and without it the fee silently reverts to being a product.
 - ⚠ Default is **0% + GH₵0.00**, and a malformed stored value falls back to zero (fail
   toward not charging). Don't give it a non-zero default.
 

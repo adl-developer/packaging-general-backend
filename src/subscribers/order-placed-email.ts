@@ -9,6 +9,10 @@ import {
   orderItemQuantity,
   orderItemUnitPrice,
 } from "../utils/order-items"
+import {
+  isPlatformFeeLine,
+  orderPlatformFeeTotal,
+} from "../utils/platform-fee-config"
 
 export default async function orderPlacedEmailHandler({
   event: { data },
@@ -43,6 +47,9 @@ export default async function orderPlacedEmailHandler({
       "items.variant_title",
       "items.unit_price",
       "items.thumbnail",
+      // Carries the platform-fee flag — without it the fee is emailed as a
+      // product AND left inside Subtotal, i.e. billed twice on the document.
+      "items.metadata",
       ...ORDER_ITEM_DETAIL_FIELDS,
       "shipping_methods.name",
       "shipping_address.first_name",
@@ -64,13 +71,21 @@ export default async function orderPlacedEmailHandler({
     return
   }
 
-  const items = (order.items || []).map((i: any) => ({
-    title: i.product_title || i.title || "Item",
-    variant: i.variant_title || null,
-    quantity: orderItemQuantity(i),
-    unit_price: orderItemUnitPrice(i),
-    thumbnail: i.thumbnail || null,
-  }))
+  // ⚠ The platform fee is a cart line item (Medusa has no order-level fee) but
+  // it is a CHARGE, not a product — it is pulled out of the item table here
+  // and passed separately so the template renders it beside VAT and delivery.
+  // Its amount is still inside `order.subtotal`, so that has to come out too
+  // or the fee is billed twice on the same email.
+  const platformFee = orderPlatformFeeTotal(order.items as any)
+  const items = (order.items || [])
+    .filter((i: any) => !isPlatformFeeLine(i))
+    .map((i: any) => ({
+      title: i.product_title || i.title || "Item",
+      variant: i.variant_title || null,
+      quantity: orderItemQuantity(i),
+      unit_price: orderItemUnitPrice(i),
+      thumbnail: i.thumbnail || null,
+    }))
 
   const firstName =
     order.shipping_address?.first_name || order.customer?.first_name || ""
@@ -84,7 +99,9 @@ export default async function orderPlacedEmailHandler({
     order_date: order.created_at,
     delivery_method: order.shipping_methods?.[0]?.name || null,
     items,
-    subtotal: Number(order.subtotal || 0),
+    subtotal:
+      Math.round((Number(order.subtotal || 0) - platformFee) * 100) / 100,
+    platform_fee: platformFee,
     shipping_total: Number(order.shipping_subtotal || 0),
     tax_total: Number(order.tax_total || 0),
     discount_total: Number(order.discount_total || 0),

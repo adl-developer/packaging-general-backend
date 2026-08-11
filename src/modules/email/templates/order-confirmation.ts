@@ -52,8 +52,14 @@ export function orderConfirmationEmail(opts: {
   order_date?: string | Date | null
   /** Shipping method name, e.g. "Standard · 5–7 days". */
   delivery_method?: string | null
+  /** GOODS only. ⚠ The platform fee must NOT be in here — it is charged as a
+   *  cart line item (Medusa has no order-level fee) but it is a charge, not
+   *  something the customer chose, so it gets its own totals row below. */
   items: OrderItemLine[]
+  /** Goods subtotal, with the platform fee already taken out. */
   subtotal: number
+  /** The store's platform fee (0 or omitted when none was charged). */
+  platform_fee?: number
   shipping_total?: number
   tax_total?: number
   discount_total?: number
@@ -94,6 +100,11 @@ export function orderConfirmationEmail(opts: {
   }
 
   const totalsLines: TotalsLine[] = [{ label: "Subtotal", value: fmt(opts.subtotal) }]
+  // Beside the levies and delivery — the family it belongs to — never among
+  // the product rows above.
+  if (opts.platform_fee != null && opts.platform_fee > 0) {
+    totalsLines.push({ label: "Platform Fee", value: fmt(opts.platform_fee) })
+  }
   if (opts.discount_total != null && opts.discount_total > 0) {
     totalsLines.push({ label: "Discount", value: `−${fmt(opts.discount_total)}` })
   }
@@ -182,6 +193,7 @@ export function orderConfirmationEmail(opts: {
       )
       .join("\n") +
     `\nSubtotal: ${fmt(opts.subtotal)}` +
+    (opts.platform_fee ? `\nPlatform Fee: ${fmt(opts.platform_fee)}` : "") +
     (opts.discount_total ? `\nDiscount: −${fmt(opts.discount_total)}` : "") +
     taxLines.map((l) => `\n${l.label}: ${l.value}`).join("") +
     (opts.shipping_total != null

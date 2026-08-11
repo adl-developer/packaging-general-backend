@@ -324,8 +324,12 @@ class EmailModuleService {
     order_date?: string | Date | null
     /** Shipping method name, e.g. "Standard · 5–7 days". */
     delivery_method?: string | null
+    /** GOODS only — the platform fee is passed separately, not as an item. */
     items: OrderItemLine[]
+    /** Goods subtotal, with the platform fee already taken out. */
     subtotal: number
+    /** The store's platform fee (0 or omitted when none was charged). */
+    platform_fee?: number
     shipping_total?: number
     tax_total?: number
     discount_total?: number
