@@ -34,8 +34,21 @@ export type LevyPoints = { vat: number; nhil: number; getfund: number }
 const round2 = (n: number) => Math.round(n * 100) / 100
 
 export type InvoiceTotalsInput = {
-  /** Order `item_total` — goods only, before delivery and tax. */
+  /**
+   * Order `item_total`.
+   *
+   * ⚠ This INCLUDES the platform fee when one was charged, because the fee is
+   * a line item — Medusa has no other way to charge it. Pass `platformFee` too
+   * and it is subtracted back out here, so `subtotal` stays what the word
+   * means to a customer: the goods.
+   */
   itemTotal: number
+  /**
+   * The platform fee charged on this order, from the flagged line item (see
+   * `api/admin/pg/settings/platform-fee.ts`). 0 or omitted on the orders —
+   * every order before 2026-08-10 — that predate the fee.
+   */
+  platformFee?: number
   /** Order `shipping_total`. */
   shippingTotal: number
   /** Order `tax_total` — the single flat-rate figure actually charged. */
@@ -47,8 +60,9 @@ export type InvoiceTotalsInput = {
 }
 
 export type InvoiceBreakdown = {
+  /** Goods only — the platform fee has been taken back out. */
   subtotal: number
-  /** Reserved line — no platform fee is charged today. */
+  /** The configured platform fee charged on this order (0 when none). */
   platformFee: number
   deliveryFee: number
   discount: number
@@ -65,7 +79,10 @@ export function invoiceBreakdown(
   /** The levy split to itemise by. Defaults to the statutory Act 1151 one. */
   points: LevyPoints = LEVY_POINTS
 ): InvoiceBreakdown {
-  const subtotal = round2(Number(input.itemTotal) || 0)
+  // The fee rides inside `item_total` because it is a line item; pull it back
+  // out so the two rows don't double-count it and `subtotal` means "goods".
+  const platformFee = round2(Number(input.platformFee) || 0)
+  const subtotal = round2((Number(input.itemTotal) || 0) - platformFee)
   const deliveryFee = round2(Number(input.shippingTotal) || 0)
   const discount = round2(Number(input.discountTotal) || 0)
   const taxTotal = round2(Number(input.taxTotal) || 0)
@@ -88,7 +105,7 @@ export function invoiceBreakdown(
 
   return {
     subtotal,
-    platformFee: 0,
+    platformFee,
     deliveryFee,
     discount,
     totalBeforeTax: round2(total - taxTotal),

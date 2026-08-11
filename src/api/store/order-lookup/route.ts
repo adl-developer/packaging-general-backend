@@ -19,6 +19,10 @@ import {
   orderItemQuantity,
   orderItemUnitPrice,
 } from "../../../utils/order-items";
+import {
+  isPlatformFeeLine,
+  orderPlatformFeeTotal,
+} from "../../../utils/platform-fee-config";
 
 /**
  * GET /store/order-lookup?t=<token>
@@ -162,6 +166,11 @@ export async function GET(
           // (seed-ghana.ts, handle "print-setup") — flag it so the UI doesn't
           // present the fee line as the ordered product.
           is_service: i.product_handle === "print-setup",
+          // The platform fee is ALSO a line here, for the same Medusa reason,
+          // but it is rendered as a charge row rather than a line — flagged so
+          // the storefront can drop it from the goods list without matching on
+          // a title an operator could rename.
+          is_platform_fee: isPlatformFeeLine(i),
         };
       }),
       totals: {
@@ -170,6 +179,11 @@ export async function GET(
         shipping_total: order.shipping_total ?? 0,
         discount_total: order.discount_total ?? 0,
         total: order.total ?? 0,
+        // ⚠ Part of `item_total`, not additional to it — the fee is a line
+        // item because Medusa has no other way to charge one. The storefront
+        // subtracts it to get the goods subtotal; adding the two would
+        // double-count it. 0 on every order placed before the fee existed.
+        platform_fee_total: orderPlatformFeeTotal(order.items),
       },
       // The configured VAT/NHIL/GETFund split, so the storefront's invoice
       // dialog itemises the SAME way the emailed invoice does. It used to

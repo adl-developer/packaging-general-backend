@@ -12,6 +12,31 @@ See the root `../CLAUDE.md` for project-wide rules. **The user runs `medusa deve
 - `api/store`, `api/admin`, `api/middlewares.ts` — custom routes incl. `store/order-lookup` and `store/active-promotion`.
 - `workflows/`, `jobs/`, `links/`, `migration-scripts/`, `scripts/` (seed + build-time patches), `admin/` (dashboard customizations).
 
+## Platform fee — a LINE ITEM, not a rate (2026-08-10)
+
+Medusa has **no order-level fee**. The configurable platform fee (Settings → Platform in
+the admin portal) is therefore charged as a custom-priced **cart line item**, flagged
+`metadata.pg_platform_fee`. Rules + validation: `src/api/admin/pg/settings/platform-fee.ts`
+(33 unit tests). Config lives in **`store.metadata.platform_fee`** — same no-migration
+home as the promo banner, read via `src/utils/platform-fee-config.ts`.
+
+- **`POST /store/carts/:id/platform-fee`** is idempotent: it re-derives the fee and adds,
+  re-prices or removes the line. Returns `changed` so the caller re-fetches only when it
+  moved. Base = goods **after discount**, excluding delivery and excluding the fee line
+  itself (or each sync compounds the last).
+- ⚠⚠ **The storefront calls it from `getCart()`, which is what `initiatePaystack` calls
+  first.** Paystack's amount is fixed at `initiatePaymentSession` — that is the only
+  moment where a missed sync costs money. There is deliberately **no** cart-completion
+  guard: refusing to complete a stale cart would turn any arithmetic slip into an order
+  that fails *after* the customer paid.
+- ⚠ **It is inside `item_total`, not additional to it.** Anything reporting a goods
+  subtotal must subtract it — `invoiceBreakdown` does, and the emailed invoice + the
+  storefront's `buildInvoice` both drop the fee line from their item lists so the lines
+  still foot to Subtotal. `orderPlatformFeeTotal` reads what an order was **actually
+  charged**; never recompute a placed order's fee from today's config.
+- ⚠ Default is **0% + GH₵0.00**, and a malformed stored value falls back to zero (fail
+  toward not charging). Don't give it a non-zero default.
+
 ## Payments — Paystack (`medusa-payment-paystack` 2.1.0)
 
 - Provider id resolves to **`pp_paystack`**. Medusa builds `pp_${identifier}${id?'_'+id:''}` and the plugin's `identifier="paystack"` → **do NOT pass `id`** in the provider config (would become `pp_paystack_paystack`).

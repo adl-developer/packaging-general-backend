@@ -163,7 +163,7 @@ export function orderConfirmationEmail(opts: {
     ])}
     ${ctaButtons(
       { label: "Track My Order", url: trackUrl },
-      { label: "View Invoice", url: toInvoiceUrl(trackUrl) }
+      { label: "View Receipt", url: toInvoiceUrl(trackUrl) }
     )}
     ${contactLine()}`
 

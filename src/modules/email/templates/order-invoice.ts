@@ -17,11 +17,12 @@ import {
 import { InvoiceBreakdown } from "../../../utils/invoice-breakdown"
 
 /**
- * The emailed invoice — the "Email Invoice" button in the storefront's
- * invoice dialog (components/track-order/invoice-dialog.tsx).
+ * The emailed receipt — the "Email Receipt" button in the storefront's
+ * receipt dialog (components/track-order/invoice-dialog.tsx) and the admin
+ * portal's "Email to customer".
  *
  * This is a TAX DOCUMENT, not a re-send of the order confirmation. It mirrors
- * the on-screen dialog section for section: seller/invoice header, Bill To,
+ * the on-screen dialog section for section: seller/receipt header, Bill To,
  * itemized lines, the Ghana levy breakdown, the Total Amount card, and the
  * E-VAT receipt block with its QR code. Anything that changes here should
  * change in the dialog too, and vice versa.
@@ -29,7 +30,12 @@ import { InvoiceBreakdown } from "../../../utils/invoice-breakdown"
  * The QR is attached inline (Content-ID) rather than hot-linked, so it renders
  * without a round-trip to our host and survives offline/forwarded mail. It
  * encodes the opaque `?t=…&invoice=1` tracking link — scanning it on a phone
- * opens this same invoice. No email address or order number is in the code.
+ * opens this same receipt. No email address or order number is in the code.
+ *
+ * ⚠ The customer-facing COPY says "Receipt" (2026-08-11); the identifiers,
+ * the file name and the `?invoice=1` param still say invoice, deliberately.
+ * Every receipt already sent and every QR already printed encodes that param —
+ * renaming it would break links that are in customers' hands.
  */
 
 const C = BRAND_COLORS
@@ -107,7 +113,7 @@ function accentCard(innerHtml: string, marginTop = 24): string {
     </table>`
 }
 
-/** Seller (left) / invoice details (right); stacks on narrow screens. */
+/** Seller (left) / receipt details (right); stacks on narrow screens. */
 function sellerCard(orderNumber: string, invoiceDate: string): string {
   return accentCard(`
           <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
@@ -118,7 +124,7 @@ function sellerCard(orderNumber: string, invoiceDate: string): string {
                 <p style="margin:0;font-family:${FONT};font-size:13px;line-height:20px;color:${C.muted};">Accra, Ghana</p>
               </td>
               <td class="stack" width="50%" align="right" style="vertical-align:top;text-align:right;">
-                <p style="margin:0;font-family:${FONT};font-size:16px;line-height:23px;font-weight:bold;color:${C.dark};">Invoice Details</p>
+                <p style="margin:0;font-family:${FONT};font-size:16px;line-height:23px;font-weight:bold;color:${C.dark};">Receipt Details</p>
                 <p style="margin:4px 0 0 0;font-family:${FONT};font-size:13px;line-height:20px;color:${C.muted};">Order #: ${escapeHtml(orderNumber)}</p>
                 <p style="margin:0;font-family:${FONT};font-size:13px;line-height:20px;color:${C.muted};">Date: ${escapeHtml(invoiceDate || "—")}</p>
               </td>
@@ -189,14 +195,14 @@ function evatCard(
           <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:18px auto 0 auto;">
             <tr>
               <td align="center" bgcolor="#ffffff" style="border:1px solid ${C.line};border-radius:10px;padding:10px;">
-                <img src="cid:${escapeAttr(qrCid)}" alt="QR code — scan to open this invoice" width="150" height="150" style="display:block;width:150px;height:150px;border:0;outline:none;">
+                <img src="cid:${escapeAttr(qrCid)}" alt="QR code — scan to open this receipt" width="150" height="150" style="display:block;width:150px;height:150px;border:0;outline:none;">
               </td>
             </tr>
           </table>
-          <p style="margin:10px 0 0 0;font-family:${FONT};font-size:11px;line-height:17px;color:${C.muted};text-align:center;">Scan to open this invoice on your phone</p>`
+          <p style="margin:10px 0 0 0;font-family:${FONT};font-size:11px;line-height:17px;color:${C.muted};text-align:center;">Scan to open this receipt on your phone</p>`
     : `
           <p style="margin:18px 0 0 0;font-family:${FONT};font-size:11px;line-height:17px;color:${C.muted};text-align:center;">
-            <a href="${escapeAttr(invoiceUrl)}" style="color:${C.rust};text-decoration:underline;">Open this invoice on your phone</a>
+            <a href="${escapeAttr(invoiceUrl)}" style="color:${C.rust};text-decoration:underline;">Open this receipt on your phone</a>
           </p>`
 
   return `
@@ -217,7 +223,7 @@ export function orderInvoiceEmail(opts: OrderInvoiceEmailOptions) {
   const b = opts.breakdown
   const evat = opts.evat ?? EVAT_PENDING
   const fmt = (n: number) => formatMoney(n, opts.currency_code)
-  const subject = `Invoice ${opts.order_number} — Packaging General`
+  const subject = `Receipt ${opts.order_number} — Packaging General`
 
   // Same order and labels as the dialog's charge column.
   const totalsLines: TotalsLine[] = [
@@ -250,11 +256,11 @@ export function orderInvoiceEmail(opts: OrderInvoiceEmailOptions) {
   })
 
   const bodyHtml = `
-    ${eyebrow(`Invoice · ${opts.order_number}`)}
-    ${heading("Your invoice")}
+    ${eyebrow(`Receipt · ${opts.order_number}`)}
+    ${heading("Your receipt")}
     ${divider(20)}
     ${paragraph(
-      `Here's the full invoice for order <strong>${escapeHtml(opts.order_number)}</strong>, including the itemized breakdown and VAT details. Keep it for your records — you can reopen it any time from the tracking page.`
+      `Here's the full receipt for order <strong>${escapeHtml(opts.order_number)}</strong>, including the itemized breakdown and VAT details. Keep it for your records — you can reopen it any time from the tracking page.`
     )}
     ${sellerCard(opts.order_number, opts.invoice_date)}
     ${billToBlock(opts.bill_to)}
@@ -264,13 +270,13 @@ export function orderInvoiceEmail(opts: OrderInvoiceEmailOptions) {
     ${totalCard(fmt(b.total))}
     ${evatCard(evat, opts.invoice_url, opts.qr_cid)}
     ${ctaButtons(
-      { label: "View Invoice", url: opts.invoice_url },
+      { label: "View Receipt", url: opts.invoice_url },
       { label: "Track My Order", url: opts.track_url }
     )}
     ${contactLine()}`
 
   const bodyText =
-    `Invoice for order ${opts.order_number}\n` +
+    `Receipt for order ${opts.order_number}\n` +
     `Date: ${opts.invoice_date || "—"}\n\n` +
     "Packaging General · Digital-first packaging platform · Accra, Ghana\n\n" +
     "BILL TO\n" +
@@ -306,14 +312,14 @@ export function orderInvoiceEmail(opts: OrderInvoiceEmailOptions) {
   return {
     subject,
     html: renderBrandedEmail({
-      preheader: `Invoice ${opts.order_number} · ${fmt(b.total)}`,
+      preheader: `Receipt ${opts.order_number} · ${fmt(b.total)}`,
       title: subject,
       bodyHtml,
     }),
     text: renderPlainText({
       title: subject,
       body: bodyText,
-      ctaLabel: "View Invoice",
+      ctaLabel: "View Receipt",
       ctaUrl: opts.invoice_url,
       secondaryCtaLabel: "Track My Order",
       secondaryCtaUrl: opts.track_url,

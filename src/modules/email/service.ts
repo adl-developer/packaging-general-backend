@@ -346,10 +346,14 @@ class EmailModuleService {
   }
 
   /**
-   * The invoice as a tax document — mirrors the storefront's invoice dialog
+   * The receipt as a tax document — mirrors the storefront's receipt dialog
    * (Bill To, itemized lines, Ghana levy breakdown, E-VAT block, QR).
    * The QR PNG is embedded inline via Content-ID; generating it is the
-   * caller's job (see api/store/order-lookup/email/route.ts).
+   * caller's job (see api/store/order-lookup/email/route.ts and
+   * api/admin/pg/orders/[id]/receipt/email/route.ts).
+   *
+   * ⚠ The method name, its options and the `order-invoice` tag still say
+   * invoice; only the customer-facing copy was renamed (2026-08-11).
    */
   async sendOrderInvoice(
     opts: OrderInvoiceEmailOptions & { to: string; qr_png?: Buffer | null }
@@ -365,7 +369,7 @@ class EmailModuleService {
         opts.qr_png && qrCid
           ? [
               {
-                filename: `invoice-${opts.order_number}-qr.png`,
+                filename: `receipt-${opts.order_number}-qr.png`,
                 content: opts.qr_png,
                 contentType: "image/png",
                 cid: qrCid,

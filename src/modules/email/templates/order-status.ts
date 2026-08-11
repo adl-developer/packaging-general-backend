@@ -147,7 +147,7 @@ const CONFIG: Record<OrderStatusEmailStatus, StatusConfig> = {
       ],
     },
     primary: (u) => ({ label: "Track My Order", url: u.track }),
-    secondary: (u) => ({ label: "View Invoice", url: u.invoice }),
+    secondary: (u) => ({ label: "View Receipt", url: u.invoice }),
   },
   delayed: {
     subject: "An update on your order",
@@ -204,7 +204,7 @@ const CONFIG: Record<OrderStatusEmailStatus, StatusConfig> = {
       ],
     },
     primary: (u) => ({ label: "View Pickup Details", url: u.track }),
-    secondary: (u) => ({ label: "View Invoice", url: u.invoice }),
+    secondary: (u) => ({ label: "View Receipt", url: u.invoice }),
   },
   shipped: {
     subject: "Your order is on its way",
@@ -247,7 +247,7 @@ const CONFIG: Record<OrderStatusEmailStatus, StatusConfig> = {
     checklist: {
       title: "Need anything else?",
       items: [
-        "Download your invoice anytime",
+        "Download your receipt anytime",
         "Reorder with one click",
         "Contact us if you need support",
       ],

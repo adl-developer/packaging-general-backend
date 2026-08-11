@@ -3,7 +3,10 @@ import type {
   MedusaResponse,
 } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
-import { updateTaxRatesWorkflow } from "@medusajs/medusa/core-flows"
+import {
+  updateStoresWorkflow,
+  updateTaxRatesWorkflow,
+} from "@medusajs/medusa/core-flows"
 import { resolveActorRole } from "../../helpers"
 import { roleAtLeast } from "../../roles"
 import {
@@ -13,6 +16,12 @@ import {
   validateLevies,
   type Levies,
 } from "../levies"
+import {
+  PLATFORM_FEE_KEY,
+  readPlatformFee,
+  validatePlatformFee,
+  type PlatformFee,
+} from "../platform-fee"
 
 const COUNTRY = "gh"
 
@@ -43,7 +52,16 @@ function pickDefaultRate(rates: unknown): RegionTaxRate | undefined {
  * default tax rate of the Ghana tax region. See `../levies.ts` for why three
  * configurable levies map onto a single Medusa rate.
  *
- * Currency and delivery fees are returned READ-ONLY on purpose:
+ * ⚠ The PLATFORM FEE is also writable here, and it lives somewhere completely
+ * different: `store.metadata`, not the tax rate. That is not an inconsistency
+ * to tidy up — a tax rate is a rate Medusa charges, and the platform fee is
+ * not a rate at all, it is a line item we add to the cart. See
+ * `../platform-fee.ts`. The two are saved by the same request because they are
+ * the same screen and an operator thinks of them as one settings form.
+ *
+ * Currency and delivery fees are still returned READ-ONLY, and the portal no
+ * longer renders them (client, 2026-08-10) — but they stay in the response
+ * because they are what makes the read-only-ness verifiable:
  *   - Currency is a property of the region and of every stored price. Changing
  *     it here would relabel prices without converting them.
  *   - Shipping option prices carry region and currency rules that deserve
@@ -87,10 +105,13 @@ export async function GET(
   )
   const chargedRate = Number(rate.rate ?? 0)
 
-  const { data: shippingOptions } = await query.graph({
-    entity: "shipping_option",
-    fields: ["id", "name", "price_type"],
-  })
+  const [{ data: shippingOptions }, { data: stores }] = await Promise.all([
+    query.graph({
+      entity: "shipping_option",
+      fields: ["id", "name", "price_type"],
+    }),
+    query.graph({ entity: "store", fields: ["id", "metadata"] }),
+  ])
 
   res.json({
     currency_code: "GHS",
@@ -106,6 +127,11 @@ export async function GET(
     /** `{ ok: false }` when the split would itemise to something other than
      *  the rate being charged — see `reconcile`. */
     reconciliation: reconcile(chargedRate, levies),
+    /** Percentage + flat amount added to every cart as a line item. Zero on a
+     *  store that has never set one, which is also "charge nothing". */
+    platform_fee: readPlatformFee(
+      (stores[0]?.metadata as Record<string, unknown> | null) ?? null
+    ),
     shipping_options: shippingOptions.map(
       (o: { id: string; name?: string; price_type?: string }) => ({
         id: o.id,
@@ -116,8 +142,13 @@ export async function GET(
   })
 }
 
-/** Write the three levies: their SUM becomes the charged rate, and the split
- *  is stored beside it so invoices itemise exactly what was charged. */
+/** Write the three levies (their SUM becomes the charged rate, and the split is
+ *  stored beside it so invoices itemise exactly what was charged) and, if the
+ *  body carries one, the platform fee.
+ *
+ *  ⚠ `platform_fee` is OPTIONAL and absence means "leave it alone", not "set it
+ *  to zero". A caller that only knows about levies — an older admin build, or
+ *  this route's own history — must not silently switch the fee off. */
 export async function POST(
   req: AuthenticatedMedusaRequest,
   res: MedusaResponse
@@ -130,7 +161,9 @@ export async function POST(
     return
   }
 
-  const body = req.body as Partial<Levies>
+  const body = req.body as Partial<Levies> & {
+    platform_fee?: Partial<PlatformFee>
+  }
   const errors = validateLevies(body)
   if (errors.length) {
     res.status(400).json({ message: errors[0].message, errors })
@@ -140,6 +173,20 @@ export async function POST(
     vat: body.vat as number,
     nhil: body.nhil as number,
     getfund: body.getfund as number,
+  }
+
+  const wantsFeeWrite = body.platform_fee !== undefined
+  let platformFee: PlatformFee | null = null
+  if (wantsFeeWrite) {
+    const feeErrors = validatePlatformFee(body.platform_fee ?? {})
+    if (feeErrors.length) {
+      res.status(400).json({ message: feeErrors[0].message, errors: feeErrors })
+      return
+    }
+    platformFee = {
+      percent: body.platform_fee!.percent as number,
+      fixed: body.platform_fee!.fixed as number,
+    }
   }
 
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
@@ -174,5 +221,41 @@ export async function POST(
     },
   })
 
-  res.json({ levies, effective_rate: effectiveRate(levies) })
+  // The fee is a SEPARATE write to a separate entity, and deliberately runs
+  // second. The two are not one transaction and cannot be made one — they are
+  // different modules — so the order decides which half survives a failure
+  // between them. Levies first: they are what customers are charged today, and
+  // a fee that failed to save leaves the store charging LESS than intended,
+  // never more.
+  if (platformFee) {
+    const { data: stores } = await query.graph({
+      entity: "store",
+      fields: ["id", "metadata"],
+    })
+    const store = stores[0]
+    if (!store) {
+      res.status(503).json({
+        message:
+          "No store is configured — the platform fee has nowhere to be saved.",
+      })
+      return
+    }
+    await updateStoresWorkflow(req.scope).run({
+      input: {
+        selector: { id: store.id },
+        update: {
+          metadata: {
+            ...((store.metadata as Record<string, unknown> | null) ?? {}),
+            [PLATFORM_FEE_KEY]: platformFee,
+          },
+        },
+      },
+    })
+  }
+
+  res.json({
+    levies,
+    effective_rate: effectiveRate(levies),
+    ...(platformFee ? { platform_fee: platformFee } : {}),
+  })
 }
