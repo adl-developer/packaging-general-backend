@@ -1,0 +1,40 @@
+import { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import {
+  readBusinessHours,
+  readLegalDoc,
+} from "../../admin/pg/settings/site-content"
+
+/**
+ * GET /store/site-content
+ *
+ * Public, read-only. Serves the admin-editable site content out of store
+ * metadata: the Terms & Conditions and Privacy Policy documents, and the
+ * store's business hours.
+ *
+ * ⚠ `customized: false` on a legal document means "no admin has saved one" —
+ * the storefront must keep rendering its own built-in /terms or /privacy page,
+ * NOT the body returned here (which is only the editor's prefill text).
+ *
+ * ⚠ `business_hours.configured: false` means the storefront must show no
+ * outside-hours notice at all — hours nobody set are not hours to warn about.
+ *
+ * Same 60s cache as /store/active-promotion: an admin edit can take up to a
+ * minute to show on the storefront; that is not a failed save.
+ */
+export async function GET(req: MedusaRequest, res: MedusaResponse) {
+  const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
+  const { data: stores } = await query.graph({
+    entity: "store",
+    fields: ["id", "metadata"],
+  })
+  const metadata =
+    (stores[0]?.metadata as Record<string, unknown> | null) ?? null
+
+  res.setHeader("Cache-Control", "public, max-age=60")
+  return res.json({
+    terms: readLegalDoc(metadata, "terms"),
+    privacy: readLegalDoc(metadata, "privacy"),
+    business_hours: readBusinessHours(metadata),
+  })
+}
