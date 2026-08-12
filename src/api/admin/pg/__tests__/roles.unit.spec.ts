@@ -1,5 +1,6 @@
 import {
   countOtherSuperAdmins,
+  demotionWouldStripSuperAdmin,
   isSelfDemotion,
   parseSuperAdminEmails,
   resolveRole,
@@ -79,13 +80,63 @@ describe("isSelfDemotion", () => {
   })
 })
 
+describe("demotionWouldStripSuperAdmin", () => {
+  it("is true for a super-admin held by metadata alone", () => {
+    expect(
+      demotionWouldStripSuperAdmin("a@x.com", { role: "super-admin" }, [])
+    ).toBe(true)
+  })
+
+  it("is FALSE for an env-listed account — the write can't take it away", () => {
+    // The bug this closes: an env-listed super admin's metadata says nothing
+    // (or says "admin"), yet `resolveRole` promotes them on every request. A
+    // metadata write to them is not a demotion and must not trip the
+    // last-super-admin guard.
+    expect(
+      demotionWouldStripSuperAdmin("boss@x.com", { role: "super-admin" }, [
+        "boss@x.com",
+      ])
+    ).toBe(false)
+    expect(demotionWouldStripSuperAdmin("BOSS@x.com", null, ["boss@x.com"])).toBe(
+      false
+    )
+  })
+
+  it("is false for someone who was never a super admin", () => {
+    expect(demotionWouldStripSuperAdmin("a@x.com", { role: "admin" }, [])).toBe(
+      false
+    )
+    expect(demotionWouldStripSuperAdmin(null, null, [])).toBe(false)
+  })
+})
+
 describe("wouldRemoveLastSuperAdmin", () => {
-  it("blocks demoting the last metadata super-admin (the mutual-demotion race)", () => {
+  it("blocks demoting the last super-admin (the mutual-demotion race)", () => {
     expect(wouldRemoveLastSuperAdmin(true, "admin", 0)).toBe(true)
   })
 
-  it("allows demoting a super-admin when another metadata super-admin remains", () => {
+  it("allows demoting a super-admin when another super-admin remains", () => {
     expect(wouldRemoveLastSuperAdmin(true, "admin", 1)).toBe(false)
+  })
+
+  it("allows demoting a portal-promoted super-admin while env-listed ones remain", () => {
+    // The reported regression, end to end through the two pure helpers: the
+    // only METADATA super-admin is demoted while two SUPER_ADMIN_EMAILS
+    // accounts are still on the roster. Counting effective role sees them.
+    const roster = [
+      { id: "user_stephen", email: "stephen@x.com", metadata: { role: "super-admin" } },
+      { id: "user_steve", email: "boss@x.com", metadata: null },
+      { id: "user_emmanuel", email: "chief@x.com", metadata: null },
+    ]
+    const env = ["boss@x.com", "chief@x.com"]
+    const target = roster[0]
+
+    const strips = demotionWouldStripSuperAdmin(target.email, target.metadata, env)
+    const others = countOtherSuperAdmins(roster, target.id, env)
+
+    expect(strips).toBe(true)
+    expect(others).toBe(2)
+    expect(wouldRemoveLastSuperAdmin(strips, "order-manager", others)).toBe(false)
   })
 
   it("allows changing a non-super-admin's role even with zero other super-admins", () => {
@@ -117,9 +168,10 @@ describe("countOtherSuperAdmins", () => {
   })
 
   it("counts an env-listed account as a super admin even with no metadata", () => {
-    // The whole reason this helper exists rather than reusing the role
-    // route's metadata-only check: deleting an env-listed super admin is
-    // NOT recoverable the way demoting one is.
+    // Load-bearing on both routes now. For DELETE: removing an env-listed
+    // super admin is not recoverable the way demoting one is. For the role
+    // change: an env-listed account is a real remaining super admin, so
+    // missing it refuses demotions that would leave the pool full.
     const users = [
       { id: "user_1", email: "a@x.com", metadata: metaSuper },
       { id: "user_2", email: "boss@x.com", metadata: null },

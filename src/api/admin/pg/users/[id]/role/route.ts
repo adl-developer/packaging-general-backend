@@ -7,17 +7,19 @@ import { z } from "zod"
 import { resolveActorRole } from "../../../helpers"
 import {
   PORTAL_ROLES,
+  countOtherSuperAdmins,
+  demotionWouldStripSuperAdmin,
   isSelfDemotion,
-  resolveRole,
+  parseSuperAdminEmails,
   roleAtLeast,
   wouldRemoveLastSuperAdmin,
 } from "../../../roles"
 
 const bodySchema = z.object({ role: z.enum(PORTAL_ROLES) })
 
-// Defensive ceiling for the "how many OTHER metadata super-admins remain"
-// scan below — staff counts are small; see `users/route.ts`'s SCAN_CAP for
-// the same reasoning.
+// Defensive ceiling for the "how many OTHER super-admins remain" scan below —
+// staff counts are small; see `users/route.ts`'s SCAN_CAP for the same
+// reasoning.
 const STAFF_SCAN_CAP = 500
 
 /**
@@ -67,48 +69,61 @@ export async function PATCH(
   }
 
   // A change AWAY from super-admin needs to know whether it would zero out
-  // the metadata super-admin pool — `isSelfDemotion` only catches demoting
-  // YOURSELF; this also catches demoting a DIFFERENT super-admin who happens
-  // to be the last one (including the mutual-demotion race — see
+  // the super-admin pool — `isSelfDemotion` only catches demoting YOURSELF;
+  // this also catches demoting a DIFFERENT super-admin who happens to be the
+  // last one (including the mutual-demotion race — see
   // `wouldRemoveLastSuperAdmin`'s doc comment in roles.ts). Skipped entirely
   // for promotions/no-ops (nextRole === "super-admin"), so the extra scan
   // only runs on an actual attempted demotion.
+  //
+  // ⚠ Both halves resolve EFFECTIVE role (metadata OR `SUPER_ADMIN_EMAILS`),
+  // matching what `GET /admin/pg/users` renders on the Team screen and what
+  // the delete route already counted. Fixed 2026-08-12: this scan used to be
+  // metadata-only, so a pool of env-listed super admins plus one promoted
+  // through the portal counted as ZERO others, and demoting that one person
+  // was refused as "the last super-admin" while the screen listed three.
   if (nextRole !== "super-admin") {
+    const superAdminEmails = parseSuperAdminEmails(
+      process.env.SUPER_ADMIN_EMAILS
+    )
+
     const { data: targetUsers } = await query.graph({
       entity: "user",
       filters: { id: req.params.id },
-      fields: ["id", "metadata"],
+      fields: ["id", "email", "metadata"],
     })
     const targetUser = targetUsers?.[0]
-    const targetIsSuperAdmin =
-      resolveRole(
-        null,
-        (targetUser?.metadata as Record<string, unknown> | null) ?? null,
-        []
-      ) === "super-admin"
 
-    if (targetIsSuperAdmin) {
+    // False for an env-listed account: this write cannot take super-admin
+    // away from someone `resolveRole` promotes on every request anyway.
+    const targetWouldLoseSuperAdmin = demotionWouldStripSuperAdmin(
+      targetUser?.email ?? null,
+      (targetUser?.metadata as Record<string, unknown> | null) ?? null,
+      superAdminEmails
+    )
+
+    if (targetWouldLoseSuperAdmin) {
       const { data: allUsers } = await query.graph({
         entity: "user",
-        fields: ["id", "metadata"],
+        fields: ["id", "email", "metadata"],
         pagination: { skip: 0, take: STAFF_SCAN_CAP },
       })
-      const otherSuperAdminCount = allUsers.filter(
-        (u) =>
-          u.id !== req.params.id &&
-          resolveRole(
-            null,
-            (u.metadata as Record<string, unknown> | null) ?? null,
-            []
-          ) === "super-admin"
-      ).length
+      const otherSuperAdminCount = countOtherSuperAdmins(
+        allUsers,
+        req.params.id,
+        superAdminEmails
+      )
 
       if (
-        wouldRemoveLastSuperAdmin(targetIsSuperAdmin, nextRole, otherSuperAdminCount)
+        wouldRemoveLastSuperAdmin(
+          targetWouldLoseSuperAdmin,
+          nextRole,
+          otherSuperAdminCount
+        )
       ) {
         res.status(400).json({
           message:
-            "This is the last super-admin — changing this role would leave none. Promote another user to super-admin first.",
+            "This is the last super admin — changing this role would leave none. Promote another user to super admin first.",
         })
         return
       }

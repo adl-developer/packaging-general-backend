@@ -79,18 +79,48 @@ export function isSelfDemotion(
 }
 
 /**
- * True when changing ONE user's role would leave zero super-admins BY
- * METADATA. `isSelfDemotion` only blocks demoting yourself; this catches the
- * mutual-demotion race it misses: with exactly two metadata super-admins A
- * and B, a concurrent "A demotes B" and "B demotes A" can each pass
- * `isSelfDemotion` (neither request targets its own actor) and, read before
- * either write lands, both succeed — leaving no metadata super-admin by a
- * different route than the one that guard exists to close.
+ * True when a metadata role write actually TAKES super-admin away from this
+ * user — i.e. they hold it by metadata and not by the `SUPER_ADMIN_EMAILS`
+ * bootstrap.
+ *
+ * An env-listed account is promoted by `resolveRole` on every request no
+ * matter what its metadata says, so writing a lower role into that metadata
+ * changes nothing about their access. Treating such a write as a demotion
+ * makes the last-super-admin guard below fire on a change that could never
+ * empty the pool.
+ */
+export function demotionWouldStripSuperAdmin(
+  email: string | null,
+  metadata: Record<string, unknown> | null,
+  superAdminEmails: string[]
+): boolean {
+  if (email && superAdminEmails.includes(email.toLowerCase())) {
+    return false
+  }
+  return resolveRole(null, metadata, []) === "super-admin"
+}
+
+/**
+ * True when changing ONE user's role would leave zero super-admins.
+ * `isSelfDemotion` only blocks demoting yourself; this catches the
+ * mutual-demotion race it misses: with exactly two super-admins A and B, a
+ * concurrent "A demotes B" and "B demotes A" can each pass `isSelfDemotion`
+ * (neither request targets its own actor) and, read before either write
+ * lands, both succeed — leaving no super-admin by a different route than the
+ * one that guard exists to close.
+ *
+ * ⚠ Both inputs must be resolved by EFFECTIVE role (metadata OR the
+ * `SUPER_ADMIN_EMAILS` bootstrap) — `demotionWouldStripSuperAdmin` for the
+ * target, `countOtherSuperAdmins` for the rest. Counting metadata only, as
+ * this route did until 2026-08-12, UNDER-counts the super admins that
+ * actually exist: with the pool made up of env-listed accounts plus one
+ * person promoted through the portal, demoting that one person was refused as
+ * "the last super-admin" while the Team screen listed three of them. The
+ * screen resolves effective role; a guard that answers a different question
+ * from the one the screen displays reads as a bug, because it is one.
  *
  * `otherSuperAdminCount` must be computed EXCLUDING the user being changed,
- * by the caller, from a metadata-only resolution
- * (`resolveRole(null, metadata, [])` — no email/env bootstrap) so this stays
- * pure and doesn't need a container.
+ * by the caller, so this stays pure and doesn't need a container.
  *
  * ⚠ This NARROWS but does not ELIMINATE the race described above — there is
  * no transaction wrapping the read of `otherSuperAdminCount` and the
@@ -103,12 +133,12 @@ export function isSelfDemotion(
  * advisory lock around the read-then-write) wasn't added for this task.
  */
 export function wouldRemoveLastSuperAdmin(
-  targetIsCurrentlySuperAdminByMetadata: boolean,
+  targetWouldLoseSuperAdmin: boolean,
   nextRole: PortalRole,
   otherSuperAdminCount: number
 ): boolean {
   return (
-    targetIsCurrentlySuperAdminByMetadata &&
+    targetWouldLoseSuperAdmin &&
     nextRole !== "super-admin" &&
     otherSuperAdminCount <= 0
   )
@@ -118,16 +148,15 @@ export function wouldRemoveLastSuperAdmin(
  * How many super admins would remain if `excludeId` were removed, counted by
  * EFFECTIVE role — metadata OR the `SUPER_ADMIN_EMAILS` bootstrap.
  *
- * ⚠ Deliberately a different (stricter) question from the one
- * `wouldRemoveLastSuperAdmin` answers for a ROLE CHANGE, and the difference is
- * the point. Demoting an env-listed super admin by metadata is recoverable:
- * `resolveRole` promotes them straight back on their next request, which is
- * exactly why that guard can afford to look at metadata only. DELETING their
- * account is not recoverable — the row is gone, the auth identity is unlinked,
- * and no env list can resurrect either. So deletion has to count the bootstrap
- * accounts as the super admins they really are, or "remove the last one" would
- * pass the metadata-only check and lock the portal's role management out for
- * good.
+ * Used by BOTH the delete route and the role-change route (unified 2026-08-12
+ * — the role route used to ask a metadata-only version of this question and
+ * refused legitimate demotions as a result; see `wouldRemoveLastSuperAdmin`).
+ * Counting the bootstrap accounts is what makes the answer match the roster
+ * the Team screen shows, and for deletion it is load-bearing on its own:
+ * demoting an env-listed super admin is recoverable (`resolveRole` promotes
+ * them straight back on their next request), but DELETING their account is
+ * not — the row is gone, the auth identity is unlinked, and no env list can
+ * resurrect either.
  *
  * Pure by design (takes the already-fetched rows, no container) so the rule is
  * unit-testable — same reasoning as the helpers above.
