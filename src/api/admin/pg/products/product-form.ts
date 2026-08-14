@@ -1,4 +1,5 @@
 import { CATALOG_PRODUCTS } from "../../../../scripts/catalog-data"
+import { parseMoqTiers, type MoqTier } from "../../../../utils/moq-tiers"
 
 /**
  * Pure mapping between the admin portal's product form and Medusa's product
@@ -59,6 +60,16 @@ export type VariantInput = {
   price: number
 }
 
+/** A tier as the form submits it — `label` and `maxQuantity` may be blank;
+ *  `buildMetadata` normalizes through `parseMoqTiers` (sorts, auto-labels,
+ *  `null`s the open end). See `utils/moq-tiers.ts` for the stored shape. */
+export type MoqTierInput = {
+  minQuantity: number
+  maxQuantity?: number | null
+  priceMultiplier: number
+  label?: string
+}
+
 /**
  * ⚠ `confirm_destructive` is permission to WRITE OFF STOCK on variants this
  * save would delete, and nothing else. It can never authorise emptying a
@@ -73,6 +84,8 @@ export type ProductFormPayload = {
   category: string
   status?: "draft" | "published"
   moq?: number
+  /** Quantity-bracket price multipliers. Optional; [] = flat pricing. */
+  tiers?: MoqTierInput[]
   weight?: number
   features?: string[]
   optionLabels?: { size?: string; material?: string }
@@ -210,6 +223,8 @@ export function validateProductForm(
     push("moq", "Minimum order quantity must be a whole number of 1 or more.")
   }
 
+  validateTiers(form.tiers ?? [], push)
+
   // Media must live on our own R2 domain. The portal only ever submits URLs
   // the file provider just returned, but this route is a plain authenticated
   // endpoint — without the check, anything holding an admin session could
@@ -261,6 +276,63 @@ export function isAllowedMediaUrl(url: string, origin: string): boolean {
     return new URL(url).origin === origin
   } catch {
     return false
+  }
+}
+
+/**
+ * MOQ tier rules. Every tier: integer min ≥ 1, max ≥ min (or open-ended),
+ * multiplier in (0, 10] — above 10× is taken for a fat-fingered quantity, not
+ * a price. Across tiers: brackets must not overlap (an overlap would make the
+ * charged price depend on tier order, which the operator never sees) and
+ * nothing may follow an open-ended tier.
+ */
+function validateTiers(
+  tiers: MoqTierInput[],
+  push: (field: string, message: string) => void
+): void {
+  tiers.forEach((t, i) => {
+    const n = i + 1
+    if (!Number.isInteger(t.minQuantity) || t.minQuantity < 1) {
+      push("tiers", `Tier ${n}: min quantity must be a whole number of 1 or more.`)
+    }
+    if (t.maxQuantity !== undefined && t.maxQuantity !== null) {
+      if (!Number.isInteger(t.maxQuantity) || t.maxQuantity < t.minQuantity) {
+        push("tiers", `Tier ${n}: max quantity must be a whole number at or above the min.`)
+      }
+    }
+    if (
+      !Number.isFinite(t.priceMultiplier) ||
+      t.priceMultiplier <= 0 ||
+      t.priceMultiplier > 10
+    ) {
+      push(
+        "tiers",
+        `Tier ${n}: price multiplier must be above 0 and at most 10 (1.0 = base price).`
+      )
+    }
+  })
+
+  // Bracket rules only make sense on individually valid tiers.
+  const valid = tiers.filter(
+    (t) => Number.isInteger(t.minQuantity) && t.minQuantity >= 1
+  )
+  const sorted = [...valid].sort((a, b) => a.minQuantity - b.minQuantity)
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = sorted[i - 1]
+    const next = sorted[i]
+    if (prev.minQuantity === next.minQuantity) {
+      push("tiers", `Two tiers both start at ${prev.minQuantity}.`)
+    } else if (prev.maxQuantity === undefined || prev.maxQuantity === null) {
+      push(
+        "tiers",
+        `The tier starting at ${prev.minQuantity} has no maximum, so no tier can start above it.`
+      )
+    } else if (next.minQuantity <= prev.maxQuantity) {
+      push(
+        "tiers",
+        `Tiers overlap: ${prev.minQuantity}-${prev.maxQuantity} and one starting at ${next.minQuantity}.`
+      )
+    }
   }
 }
 
@@ -465,6 +537,7 @@ export function toProductForm(product: RawProduct): ProductFormPayload & {
     category: product.categories?.[0]?.name ?? "",
     status: product.status === "published" ? "published" : "draft",
     moq: Number(metadata.moq ?? 1) || 1,
+    tiers: parseMoqTiers(metadata.tiers),
     weight: product.weight ?? undefined,
     images: (product.images ?? [])
       .map((image) => image.url)
@@ -741,9 +814,13 @@ function buildMetadata(
       Size: form.optionLabels?.size?.trim() || OPTION_TITLE.size,
       Material: form.optionLabels?.material?.trim() || OPTION_TITLE.material,
     },
-    // Empty for the same reason import-catalog writes it empty: quantity
-    // price tiers were removed on 2026-07-24 as never client-approved. Kept
-    // as a key so older readers see a list rather than undefined.
-    tiers: [],
+    // Live again since 2026-08-14 (client-approved; empty-only between
+    // 2026-07-24 and then). Normalized through `parseMoqTiers` so metadata
+    // only ever holds the canonical shape: sorted, camelCase,
+    // `maxQuantity: null` for open-ended, labels auto-filled. The storefront
+    // reads this key (`storefront/src/lib/moq-tiers.ts`) and
+    // `/store/carts/:id/moq-tiers` CHARGES from it — validation has already
+    // run by the time this executes.
+    tiers: parseMoqTiers(form.tiers ?? []) satisfies MoqTier[],
   }
 }

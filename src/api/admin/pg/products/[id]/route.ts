@@ -224,6 +224,15 @@ export async function POST(
   // final. That is a client decision, not a side effect of opening a form.
   delete owned.pricing_placeholder
 
+  // `tiers` is owned by the form since 2026-08-14 — but only when the request
+  // actually carried the field. A payload from an admin build that predates
+  // tiers (deploy skew) has `form.tiers === undefined`, which `buildProduct`
+  // renders as `[]`; letting that through would wipe a product's tier pricing
+  // on an unrelated description edit.
+  if (form.tiers === undefined) {
+    delete owned.tiers
+  }
+
   // `material_facets` splits ONE Material axis into several customizer
   // sections — RSC Cartons renders Board Grade / Colour / Flute Type from it.
   // `buildProduct` always writes `[]` because the form has no facet editor, so

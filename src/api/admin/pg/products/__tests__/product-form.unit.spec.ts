@@ -167,6 +167,85 @@ describe("validateProductForm", () => {
     )
   })
 
+  describe("MOQ tiers", () => {
+    it("accepts a well-formed tier ladder", () => {
+      const errors = validateProductForm(
+        base({
+          tiers: [
+            { minQuantity: 50, maxQuantity: 199, priceMultiplier: 1.2 },
+            { minQuantity: 200, maxQuantity: 499, priceMultiplier: 1 },
+            { minQuantity: 500, priceMultiplier: 0.9 },
+          ],
+        })
+      )
+      expect(errors).toEqual([])
+    })
+
+    it("accepts an absent or empty tier list — tiers are optional", () => {
+      expect(validateProductForm(base({ tiers: [] }))).toEqual([])
+      expect(validateProductForm(base())).toEqual([])
+    })
+
+    it.each([0, -5, 2.5, NaN])("rejects a min quantity of %p", (minQuantity) => {
+      const errors = validateProductForm(
+        base({ tiers: [{ minQuantity, priceMultiplier: 0.9 }] })
+      )
+      expect(errors.map((e) => e.field)).toContain("tiers")
+    })
+
+    it("rejects a max quantity below the min", () => {
+      const errors = validateProductForm(
+        base({ tiers: [{ minQuantity: 100, maxQuantity: 50, priceMultiplier: 0.9 }] })
+      )
+      expect(errors.map((e) => e.field)).toContain("tiers")
+    })
+
+    it.each([0, -1, NaN, 11])("rejects a price multiplier of %p", (priceMultiplier) => {
+      const errors = validateProductForm(
+        base({ tiers: [{ minQuantity: 50, priceMultiplier }] })
+      )
+      expect(errors.map((e) => e.field)).toContain("tiers")
+    })
+
+    // Overlapping brackets would make the charged price depend on tier ORDER,
+    // which the operator never sees. Refused outright.
+    it("rejects overlapping tiers", () => {
+      const errors = validateProductForm(
+        base({
+          tiers: [
+            { minQuantity: 50, maxQuantity: 250, priceMultiplier: 1.1 },
+            { minQuantity: 200, maxQuantity: 499, priceMultiplier: 1 },
+          ],
+        })
+      )
+      expect(errors.map((e) => e.field)).toContain("tiers")
+    })
+
+    it("rejects a tier after an open-ended one — nothing can follow 'no maximum'", () => {
+      const errors = validateProductForm(
+        base({
+          tiers: [
+            { minQuantity: 50, priceMultiplier: 1.1 },
+            { minQuantity: 500, maxQuantity: 999, priceMultiplier: 0.9 },
+          ],
+        })
+      )
+      expect(errors.map((e) => e.field)).toContain("tiers")
+    })
+
+    it("rejects two tiers starting at the same quantity", () => {
+      const errors = validateProductForm(
+        base({
+          tiers: [
+            { minQuantity: 50, maxQuantity: 99, priceMultiplier: 1.1 },
+            { minQuantity: 50, maxQuantity: 199, priceMultiplier: 1 },
+          ],
+        })
+      )
+      expect(errors.map((e) => e.field)).toContain("tiers")
+    })
+  })
+
   it("rejects a thumbnail that is not one of the product images", () => {
     const errors = validateProductForm(
       base({
@@ -343,8 +422,27 @@ describe("buildProduct", () => {
       expect(buildProduct(base()).metadata.pricing_placeholder).toBe(false)
     })
 
-    it("writes tiers as an empty array (removed 2026-07-24, never approved)", () => {
+    it("writes tiers as an empty array when the form has none", () => {
       expect(buildProduct(base()).metadata.tiers).toEqual([])
+    })
+
+    // Tiers came BACK on 2026-08-14 (client-approved this time; the empty-only
+    // era was 2026-07-24 → 2026-08-14). What the operator typed must land in
+    // metadata normalized: sorted, maxQuantity null for open-ended, labels
+    // auto-filled.
+    it("writes normalized MOQ tiers into metadata", () => {
+      const built = buildProduct(
+        base({
+          tiers: [
+            { minQuantity: 1000, priceMultiplier: 0.8 },
+            { minQuantity: 50, maxQuantity: 199, priceMultiplier: 1.2, label: "Starter" },
+          ],
+        })
+      )
+      expect(built.metadata.tiers).toEqual([
+        { minQuantity: 50, maxQuantity: 199, priceMultiplier: 1.2, label: "Starter" },
+        { minQuantity: 1000, maxQuantity: null, priceMultiplier: 0.8, label: "1000+ units" },
+      ])
     })
 
     // ⚠ CAPITALISED keys — `storefront/src/lib/products.ts` reads
@@ -467,6 +565,27 @@ describe("toProductForm", () => {
     expect(form.moq).toBe(1)
     expect(form.features).toEqual([])
     expect(form.sizes).toEqual([])
+    expect(form.tiers).toEqual([])
+  })
+
+  // Round-trip guard: a product saved with tiers must open with them, or the
+  // next unrelated edit silently wipes the pricing (the metadata merge in
+  // [id]/route.ts is shallow and buildMetadata owns the `tiers` key).
+  it("reads MOQ tiers back out of metadata", () => {
+    const form = toProductForm({
+      ...raw,
+      metadata: {
+        ...raw.metadata,
+        tiers: [
+          { minQuantity: 50, maxQuantity: 199, priceMultiplier: 1.2, label: "50-199 units" },
+          { minQuantity: 200, maxQuantity: null, priceMultiplier: 0.9, label: "200+ units" },
+        ],
+      },
+    })
+    expect(form.tiers).toEqual([
+      { minQuantity: 50, maxQuantity: 199, priceMultiplier: 1.2, label: "50-199 units" },
+      { minQuantity: 200, maxQuantity: null, priceMultiplier: 0.9, label: "200+ units" },
+    ])
   })
 })
 
