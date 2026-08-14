@@ -43,6 +43,30 @@ home as the promo banner, read via `src/utils/platform-fee-config.ts`.
 - ⚠ Default is **0% + GH₵0.00**, and a malformed stored value falls back to zero (fail
   toward not charging). Don't give it a non-zero default.
 
+## MOQ tiers — quantity-bracketed line prices (2026-08-14)
+
+Products can carry price tiers in **`product.metadata.tiers`** (client-approved
+2026-08-14; the key had been forced `[]` since 2026-07-24). Shape and all pure logic:
+`src/utils/moq-tiers.ts` (`parseMoqTiers`, `tieredUnitPrice`, `planTierRepricing`).
+Each tier's multiplier scales the **variant's own flat GHS price** — this is NOT the
+rejected basePrice×size×material model.
+
+- **`POST /store/carts/:id/moq-tiers`** is the platform fee's sibling: idempotent,
+  returns `changed`, re-prices goods lines via `updateLineItemInCartWorkflow` +
+  `unit_price` (→ `is_custom_price`). Base prices come from the variant's flat GHS
+  `price_set` price — valid only while the store is single-region/no-price-lists.
+- ⚠⚠ The storefront runs it **before** the platform-fee sync (fee base =
+  `unit_price × quantity`), both inside `getCart()` → same money guarantee, and the
+  same deliberate no-completion-guard posture.
+- ⚠ Lines it prices are flagged `metadata.pg_moq_tiered`; only flagged lines are ever
+  walked back to base when tiers are removed. Unknown base price → line skipped (fail
+  toward the price already charged).
+- Admin write path: `tiers` on the product-form payload, validated in
+  `product-form.ts` (`validateTiers` — no overlaps, nothing after an open end,
+  multiplier (0,10]); `buildMetadata` normalizes through `parseMoqTiers`. ⚠ The update
+  route strips `tiers` from the rebuilt metadata **only when the payload omitted the
+  field** (deploy-skew guard) — a submitted empty list legitimately clears tiers.
+
 ## Payments — Paystack (`medusa-payment-paystack` 2.1.0)
 
 - Provider id resolves to **`pp_paystack`**. Medusa builds `pp_${identifier}${id?'_'+id:''}` and the plugin's `identifier="paystack"` → **do NOT pass `id`** in the provider config (would become `pp_paystack_paystack`).
