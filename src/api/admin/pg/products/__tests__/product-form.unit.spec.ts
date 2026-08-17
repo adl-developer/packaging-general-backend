@@ -625,6 +625,39 @@ describe("attributes payload", () => {
     expect(built.metadata.materials).toEqual([]) // no attribute titled exactly "Material"
   })
 
+  // The storefront's ALREADY-SHIPPED parser reads description/setupFee/perUnit
+  // off each pg_attributes value — a Printing attribute value must carry them
+  // through to BOTH the derived legacy `printing` key and `pg_attributes`
+  // itself, not just the recomputed label.
+  it("carries description/setupFee/perUnit through a Printing attribute to metadata.printing and pg_attributes", () => {
+    const form = v2form()
+    form.attributes.push({
+      section: "type",
+      name: "Printing",
+      kind: "text_options",
+      values: [
+        { value: "1-Colour", description: "One colour", setupFee: 250, perUnit: 1.5 },
+      ],
+    } as never)
+    ;(form.variants[0].options as Record<string, string>).Printing = "1-Colour"
+
+    const built = buildProduct(form as never)
+
+    expect(built.metadata.printing).toEqual([
+      { value: "1-Colour", description: "One colour", setupFee: 250, perUnit: 1.5 },
+    ])
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const pgPrinting = (built.metadata.pg_attributes as any).find(
+      (a: { name: string }) => a.name === "Printing"
+    )
+    expect(pgPrinting.values[0]).toMatchObject({
+      value: "1-Colour",
+      description: "One colour",
+      setupFee: 250,
+      perUnit: 1.5,
+    })
+  })
+
   it("rejects a variant referencing an unknown attribute value", () => {
     const form = v2form()
     form.variants[0].options["Board grade"] = "Triple wall"

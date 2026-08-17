@@ -22,29 +22,32 @@ export type AttributeDef = {
   fields?: CompositeField[]
 }
 
-/** The stored value of an attribute (variant-specific) */
+/**
+ * The stored value of an attribute (variant-specific).
+ *
+ * `description`/`setupFee`/`perUnit` exist so a "Printing" attribute value
+ * can carry what the ALREADY-SHIPPED storefront parser reads off
+ * `pg_attributes` values — dropping them silently breaks fee/description
+ * display downstream. Every other kind simply leaves them undefined.
+ */
 export type AttributeValue = {
   value: string
   number?: number | null
+  metric?: string
   length?: number | null
   width?: number | null
   height?: number | null
-  metric?: string
   bool?: boolean
-  fields?: Record<string, string | number | null>
+  fields?: Record<string, string | number | boolean>
+  description?: string
+  setupFee?: number
+  perUnit?: number
 }
 
-/** User input for an attribute value (form submission) */
-export type AttributeInput = {
-  value?: string
-  number?: number | null
-  length?: number | null
-  width?: number | null
-  height?: number | null
-  metric?: string
-  bool?: boolean
-  fields?: Record<string, string | number | null>
-}
+/** An attribute as the form submits it: the definition plus its set of
+ *  values. `values[].value` is ADVISORY — consumers recompute the label via
+ *  `attributeValueLabel` rather than trusting what the client sent. */
+export type AttributeInput = AttributeDef & { values: AttributeValue[] }
 
 /** Conversion factors from length units to mm */
 export const TO_MM = { mm: 1, cm: 10, m: 1000, inches: 25.4, feet: 304.8 } as const

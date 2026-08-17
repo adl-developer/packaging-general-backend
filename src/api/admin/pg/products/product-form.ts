@@ -4,8 +4,7 @@ import {
   TO_MM,
   attributeValueLabel,
   normalizeVariant,
-  type AttributeDef,
-  type AttributeValue,
+  type AttributeInput,
   type StorefrontSection,
   type AttributeKind,
   type VariantInputV2,
@@ -80,14 +79,6 @@ export type VariantInput = {
   price: number
 }
 
-/**
- * A v2 attribute as the form submits it: the definition (B1's `AttributeDef`)
- * plus the operator's set of values for it. `values[].value` is ADVISORY —
- * `validateProductForm`/`buildProduct` always recompute the label via
- * `attributeValueLabel` rather than trusting what the client sent.
- */
-export type AttributeFormBlock = AttributeDef & { values: AttributeValue[] }
-
 /** A tier as the form submits it — `label` and `maxQuantity` may be blank;
  *  `buildMetadata` normalizes through `parseMoqTiers` (sorts, auto-labels,
  *  `null`s the open end). See `utils/moq-tiers.ts` for the stored shape. */
@@ -123,9 +114,9 @@ export type ProductFormPayload = {
   /**
    * Presence of this field selects the v2 payload shape: `sizes`/`materials`/
    * `prints`/`optionLabels` are then IGNORED (not validated, not built) in
-   * favour of a fully typed attribute list. See `AttributeFormBlock`.
+   * favour of a fully typed attribute list. See `AttributeInput`.
    */
-  attributes?: AttributeFormBlock[]
+  attributes?: AttributeInput[]
   /** Ordered public media URLs returned by Medusa's file provider. */
   images?: string[]
   /** One of \`images\`, used by cards and transactional-email thumbnails. */
@@ -134,7 +125,7 @@ export type ProductFormPayload = {
 }
 
 /** True when the form uses the v2 typed-attributes shape. */
-function isV2(form: ProductFormPayload): form is ProductFormPayload & { attributes: AttributeFormBlock[] } {
+function isV2(form: ProductFormPayload): form is ProductFormPayload & { attributes: AttributeInput[] } {
   return form.attributes !== undefined
 }
 
@@ -386,7 +377,7 @@ function validateTiers(
  * trusting the client-sent `value`.
  */
 function validateAttributes(
-  attributes: AttributeFormBlock[],
+  attributes: AttributeInput[],
   push: (field: string, message: string) => void
 ): void {
   const namesSeen = new Set<string>()
@@ -434,7 +425,7 @@ function validateAttributes(
  */
 function validateVariantsV2(
   variants: (VariantInput | VariantInputV2)[],
-  attributes: AttributeFormBlock[],
+  attributes: AttributeInput[],
   push: (field: string, message: string) => void
 ): void {
   const attrByName = new Map(
@@ -582,7 +573,7 @@ export function buildProduct(
  * entirely rather than becoming an option Medusa would reject.
  */
 function buildProductV2(
-  form: ProductFormPayload & { attributes: AttributeFormBlock[] },
+  form: ProductFormPayload & { attributes: AttributeInput[] },
   handle: string,
   currencyCode: string
 ): BuiltProduct {
@@ -978,19 +969,22 @@ function toMillimetres(size: SizeInput | undefined) {
 function buildMetadata(
   form: ProductFormPayload,
   variants: BuiltProduct["variants"],
-  attributesWithLabels?: AttributeFormBlock[]
+  attributesWithLabels?: AttributeInput[]
 ): Record<string, unknown> {
   const prices = variants.map((v) => v.prices[0]?.amount ?? 0).filter((n) => n > 0)
 
   // Attributes titled EXACTLY "Material" / "Printing" derive the legacy keys
-  // the previously-deployed storefront still reads. v2 `AttributeValue`s
-  // carry no description/setupFee/perUnit of their own, so those legacy
-  // sub-fields default empty/zero rather than being fabricated.
+  // the ALREADY-SHIPPED storefront parser still reads off each `pg_attributes`
+  // value — `description`/`setupFee`/`perUnit` are real `AttributeValue`
+  // fields now, so they're read straight off the value rather than defaulted.
   const materialAttr = attributesWithLabels?.find((a) => a.name.trim() === "Material")
   const printingAttr = attributesWithLabels?.find((a) => a.name.trim() === "Printing")
 
   const materials = attributesWithLabels
-    ? (materialAttr?.values ?? []).map((v) => ({ value: v.value, description: "" }))
+    ? (materialAttr?.values ?? []).map((v) => ({
+        value: v.value,
+        description: v.description?.trim() ?? "",
+      }))
     : (form.materials ?? []).map((m) => ({
         value: m.value.trim(),
         description: m.description?.trim() ?? "",
@@ -999,9 +993,9 @@ function buildMetadata(
   const printing = attributesWithLabels
     ? (printingAttr?.values ?? []).map((v) => ({
         value: v.value,
-        description: "",
-        setupFee: 0,
-        perUnit: 0,
+        description: v.description?.trim() ?? "",
+        setupFee: v.setupFee ?? 0,
+        perUnit: v.perUnit ?? 0,
       }))
     : (form.prints ?? []).map((p) => ({
         value: p.value.trim(),
