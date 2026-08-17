@@ -4,10 +4,13 @@ import {
   TO_MM,
   attributeValueLabel,
   normalizeVariant,
+  variantComboKeyV2,
   type AttributeInput,
+  type AttributeValue,
   type StorefrontSection,
   type AttributeKind,
   type VariantInputV2,
+  type VariantOptions,
 } from "./attributes"
 
 const KNOWN_SECTIONS: StorefrontSection[] = ["size", "material", "type", "custom"]
@@ -723,7 +726,64 @@ export function toProductForm(product: RawProduct): ProductFormPayload & {
     }
   }
 
+  const optionLabels = {
+    // Capitalised first — that is what the catalog and the storefront use.
+    // The lowercase fallback recovers labels written by the brief window in
+    // which this file had the casing wrong.
+    size: pickLabel(labels, "Size", "size") ?? OPTION_TITLE.size,
+    material: pickLabel(labels, "Material", "material") ?? OPTION_TITLE.material,
+  }
+
+  const sizes: SizeInput[] = optionValues(OPTION_TITLE.size).map((value) => ({
+    value,
+    // Stored in mm (see `toMillimetres`), so the form opens in mm and a
+    // round trip cannot rescale a dimension by 10×.
+    unit: "mm" as LengthUnit,
+    ...(dimsBySize.get(value) ?? {}),
+  }))
+  const materials: MaterialInput[] = optionValues(OPTION_TITLE.material).map((value) => ({
+    value,
+    description: String(
+      materialsMeta.find((m) => m.value === value)?.description ?? ""
+    ),
+  }))
+  const prints: PrintInput[] = optionValues(OPTION_TITLE.printing).map((value) => {
+    const meta = printingMeta.find((p) => p.value === value)
+    return {
+      value,
+      description: String(meta?.description ?? ""),
+      setupFee: Number(meta?.setupFee ?? 0) || 0,
+      perUnit: Number(meta?.perUnit ?? 0) || 0,
+    }
+  })
+
+  // v2 variant shape: each variant's REAL option values, whatever axes the
+  // product actually has (not just Size/Material/Printing) — a legacy
+  // product's variants carry exactly those three, so this subsumes the old
+  // shape without a separate code path.
+  const variantsV2: VariantInputV2[] = (product.variants ?? []).map((v) => {
+    const options: VariantOptions = {}
+    for (const o of v.options ?? []) {
+      const title = o?.option?.title?.trim()
+      const value = o?.value?.trim()
+      if (title && value) options[title] = value
+    }
+    return { options, sku: v.sku ?? "", price: priceOf(v) }
+  })
+
+  // ⚠ Keyed by combo, not sku — mirrors `variantComboKey`'s reasoning: this is
+  // the identity later tasks (variant matching) key off, and it must survive
+  // a variant with no SKU (which a sku-keyed map silently drops).
   const variantIds: Record<string, string> = {}
+  ;(product.variants ?? []).forEach((v, i) => {
+    variantIds[variantComboKeyV2(variantsV2[i].options)] = v.id
+  })
+
+  const attributesMeta = metadata.pg_attributes
+
+  const attributes: AttributeInput[] = Array.isArray(attributesMeta)
+    ? joinAttributesToOptions(attributesMeta as AttributeInput[], optionValues)
+    : legacyAttributesFrom(sizes, materials, prints, optionLabels)
 
   return {
     id: product.id,
@@ -740,48 +800,105 @@ export function toProductForm(product: RawProduct): ProductFormPayload & {
       .filter((url): url is string => !!url),
     thumbnail: product.thumbnail ?? null,
     features: (Array.isArray(metadata.features) ? metadata.features : []).map(String),
-    optionLabels: {
-      // Capitalised first — that is what the catalog and the storefront use.
-      // The lowercase fallback recovers labels written by the brief window in
-      // which this file had the casing wrong.
-      size: pickLabel(labels, "Size", "size") ?? OPTION_TITLE.size,
-      material: pickLabel(labels, "Material", "material") ?? OPTION_TITLE.material,
-    },
-    sizes: optionValues(OPTION_TITLE.size).map((value) => ({
-      value,
-      // Stored in mm (see `toMillimetres`), so the form opens in mm and a
-      // round trip cannot rescale a dimension by 10×.
-      unit: "mm" as LengthUnit,
-      ...(dimsBySize.get(value) ?? {}),
-    })),
-    materials: optionValues(OPTION_TITLE.material).map((value) => ({
-      value,
-      description: String(
-        materialsMeta.find((m) => m.value === value)?.description ?? ""
-      ),
-    })),
-    prints: optionValues(OPTION_TITLE.printing).map((value) => {
-      const meta = printingMeta.find((p) => p.value === value)
-      return {
-        value,
-        description: String(meta?.description ?? ""),
-        setupFee: Number(meta?.setupFee ?? 0) || 0,
-        perUnit: Number(meta?.perUnit ?? 0) || 0,
-      }
-    }),
-    variants: (product.variants ?? []).map((v) => {
-      const sku = v.sku ?? ""
-      if (sku) variantIds[sku] = v.id
-      return {
-        size: optionValueOf(v, OPTION_TITLE.size) ?? "",
-        material: optionValueOf(v, OPTION_TITLE.material),
-        printing: optionValueOf(v, OPTION_TITLE.printing),
-        sku,
-        price: priceOf(v),
-      }
-    }),
+    optionLabels,
+    // Legacy fields — kept populated exactly as before so nothing downstream
+    // of the (still-live) legacy admin UI breaks during the deploy window.
+    sizes,
+    materials,
+    prints,
+    // `attributes` is ALWAYS populated: re-joined from `pg_attributes` when
+    // present, else converted loss-free from the legacy fields above.
+    attributes,
+    variants: variantsV2,
     variantIds,
   }
+}
+
+/**
+ * `pg_attributes`-present path. `product.options` stays the source of truth
+ * for WHICH value labels exist on each axis — a label present on the option
+ * but missing a typed entry in `pg_attributes` (an unlinked/sold-out value)
+ * becomes a bare `{ value }` rather than vanishing, mirroring the legacy
+ * `sizes`/`materials`/`prints` rule above.
+ *
+ * An attribute with no matching option (nothing selected it, or it carried
+ * zero values when last saved) has nothing to re-join against and is
+ * returned unchanged.
+ */
+function joinAttributesToOptions(
+  attrs: AttributeInput[],
+  optionValues: (title: string) => string[]
+): AttributeInput[] {
+  return attrs.map((attr) => {
+    const labels = optionValues(attr.name?.trim() ?? "")
+    if (!labels.length) return attr
+
+    const values: AttributeValue[] = labels.map((label) => {
+      const match = (attr.values ?? []).find(
+        (v) => attributeValueLabel(attr, v) === label
+      )
+      return match ?? { value: label }
+    })
+    return { ...attr, values }
+  })
+}
+
+/**
+ * No `pg_attributes` → convert the legacy metadata this same function already
+ * derives into typed attributes, loss-free. Reuses the already-computed
+ * `sizes`/`materials`/`prints` (authored value strings, not re-derived) so
+ * `attributeValueLabel`'s text_options branch — which returns the trimmed
+ * authored `value` verbatim — reproduces the exact same combo identity
+ * (`variantComboKeyV2`) the live variants already carry. The first save off
+ * this conversion must therefore be a no-op on identity, never a rename.
+ */
+function legacyAttributesFrom(
+  sizes: SizeInput[],
+  materials: MaterialInput[],
+  prints: PrintInput[],
+  optionLabels: { size?: string; material?: string }
+): AttributeInput[] {
+  const attributes: AttributeInput[] = []
+
+  if (sizes.length) {
+    attributes.push({
+      section: "size",
+      name: optionLabels.size?.trim() || OPTION_TITLE.size,
+      kind: "text_options",
+      values: sizes.map((s) => ({
+        value: s.value,
+        length: s.length ?? null,
+        width: s.width ?? null,
+        height: s.height ?? null,
+        metric: "mm",
+      })),
+    })
+  }
+
+  if (materials.length) {
+    attributes.push({
+      section: "material",
+      name: optionLabels.material?.trim() || OPTION_TITLE.material,
+      kind: "text_options",
+      values: materials.map((m) => ({ value: m.value, description: m.description })),
+    })
+  }
+
+  if (prints.length) {
+    attributes.push({
+      section: "type",
+      name: OPTION_TITLE.printing,
+      kind: "text_options",
+      values: prints.map((p) => ({
+        value: p.value,
+        description: p.description,
+        setupFee: p.setupFee,
+        perUnit: p.perUnit,
+      })),
+    })
+  }
+
+  return attributes
 }
 
 // ── Matching a submitted form back onto stored variants ───────────────────

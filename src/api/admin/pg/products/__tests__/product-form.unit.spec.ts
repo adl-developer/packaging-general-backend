@@ -7,8 +7,75 @@ import {
   toProductForm,
   validateProductForm,
   type ProductFormPayload,
+  type RawProduct,
   type VariantInput,
 } from "../product-form"
+import { variantComboKeyV2 } from "../attributes"
+
+// Packaging Tape as it exists in the live catalog: Size (24mm/48mm) ×
+// Material (Brown/Clear), NO `metadata.pg_attributes` yet — the shape every
+// product saved before this task has. Reused by both the round-trip test and
+// the loss-free-conversion tests below.
+function legacyRawProduct(): RawProduct {
+  return {
+    id: "prod_tape",
+    title: "Packaging Tape",
+    handle: "packaging-tape",
+    description: "Tape",
+    status: "published",
+    metadata: {
+      moq: 1,
+      materials: [
+        { value: "Brown", description: "Brown tape" },
+        { value: "Clear", description: "Clear tape" },
+      ],
+      option_labels: { Size: "Size", Material: "Material" },
+    },
+    categories: [{ name: "Packaging Accessories" }],
+    options: [
+      { title: "Size", values: [{ value: "24mm" }, { value: "48mm" }] },
+      { title: "Material", values: [{ value: "Brown" }, { value: "Clear" }] },
+    ],
+    variants: [
+      {
+        id: "var_1",
+        sku: "PG-ACC-003",
+        length: 24,
+        width: 30,
+        height: 30,
+        options: [
+          { option: { title: "Size" }, value: "24mm" },
+          { option: { title: "Material" }, value: "Brown" },
+        ],
+        price_set: { prices: [{ currency_code: "ghs", amount: 8 }] },
+      },
+      {
+        id: "var_4",
+        sku: "PG-ACC-004",
+        length: 24,
+        width: 30,
+        height: 30,
+        options: [
+          { option: { title: "Size" }, value: "24mm" },
+          { option: { title: "Material" }, value: "Clear" },
+        ],
+        price_set: { prices: [{ currency_code: "ghs", amount: 9 }] },
+      },
+      {
+        id: "var_2",
+        sku: "PG-ACC-002",
+        length: 48,
+        width: 60,
+        height: 60,
+        options: [
+          { option: { title: "Size" }, value: "48mm" },
+          { option: { title: "Material" }, value: "Clear" },
+        ],
+        price_set: { prices: [{ currency_code: "ghs", amount: 15 }] },
+      },
+    ],
+  }
+}
 
 const base = (over: Partial<ProductFormPayload> = {}): ProductFormPayload => ({
   title: "Test Carton",
@@ -552,8 +619,13 @@ describe("toProductForm", () => {
     expect(form.sizes[0]).toMatchObject({ length: 250, unit: "mm" })
   })
 
-  it("maps sku → variant id so the update route can match rows", () => {
-    expect(toProductForm(raw).variantIds).toEqual({ "PG-FPK-001": "var_1" })
+  // v2 contract: variantIds is keyed by the combo key of the variant's real
+  // option values, not by sku — a variant with no sku would otherwise have no
+  // entry at all.
+  it("maps variant combo → variant id so the update route can match rows", () => {
+    const form = toProductForm(raw)
+    const key = variantComboKeyV2((form.variants[0] as { options: Record<string, string> }).options)
+    expect(form.variantIds).toEqual({ [key]: "var_1" })
   })
 
   it("treats any non-published status as draft", () => {
@@ -586,6 +658,69 @@ describe("toProductForm", () => {
       { minQuantity: 50, maxQuantity: 199, priceMultiplier: 1.2, label: "50-199 units" },
       { minQuantity: 200, maxQuantity: null, priceMultiplier: 0.9, label: "200+ units" },
     ])
+  })
+
+  it("converts a legacy product to attributes without changing combo identity", () => {
+    const form = toProductForm(legacyRawProduct())
+    const size = form.attributes!.find((a) => a.section === "size")!
+    expect(size.kind).toBe("text_options")
+    expect(size.values.map((v) => v.value)).toEqual(["24mm", "48mm"])
+    expect(size.values[0]).toMatchObject({ length: 24, width: 30, height: 30 })
+    const keys = Object.keys(form.variantIds)
+    expect(keys[0]).toBe(
+      variantComboKeyV2((form.variants[0] as { options: Record<string, string> }).options)
+    )
+  })
+
+  it("prefers stored pg_attributes and re-reads values from product.options", () => {
+    const raw = legacyRawProduct()
+    raw.metadata = {
+      ...raw.metadata,
+      pg_attributes: [
+        {
+          section: "type",
+          name: "Window",
+          kind: "boolean",
+          booleanLabels: ["Window", "No window"],
+          values: [
+            { value: "Window", bool: true },
+            { value: "No window", bool: false },
+          ],
+        },
+      ],
+    }
+    raw.options = [
+      { id: "opt_1", title: "Window", values: [{ value: "Window" }, { value: "No window" }] },
+    ]
+    const form = toProductForm(raw)
+    expect(form.attributes).toHaveLength(1)
+    expect(form.attributes![0].values.map((v) => v.value)).toEqual(["Window", "No window"])
+  })
+
+  // Sold-out/unlinked values must survive: a label present on the option but
+  // with no typed entry in pg_attributes becomes a bare `{ value }`, mirroring
+  // the legacy sizes/materials/prints rule.
+  it("keeps an option value with no typed pg_attributes entry as a bare value", () => {
+    const raw = legacyRawProduct()
+    raw.metadata = {
+      ...raw.metadata,
+      pg_attributes: [
+        {
+          section: "type",
+          name: "Window",
+          kind: "boolean",
+          booleanLabels: ["Window", "No window"],
+          values: [{ value: "Window", bool: true }],
+        },
+      ],
+    }
+    raw.options = [
+      { id: "opt_1", title: "Window", values: [{ value: "Window" }, { value: "No window" }] },
+    ]
+    const form = toProductForm(raw)
+    const values = form.attributes![0].values
+    expect(values).toHaveLength(2)
+    expect(values.find((v) => v.value === "No window")).toEqual({ value: "No window" })
   })
 })
 
