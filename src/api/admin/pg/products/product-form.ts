@@ -771,7 +771,7 @@ export function toProductForm(product: RawProduct): ProductFormPayload & {
     return { options, sku: v.sku ?? "", price: priceOf(v) }
   })
 
-  // ⚠ Keyed by combo, not sku — mirrors `variantComboKey`'s reasoning: this is
+  // ⚠ Keyed by combo, not sku — mirrors `matchVariants`' reasoning: this is
   // the identity later tasks (variant matching) key off, and it must survive
   // a variant with no SKU (which a sku-keyed map silently drops).
   const variantIds: Record<string, string> = {}
@@ -903,50 +903,21 @@ function legacyAttributesFrom(
 
 // ── Matching a submitted form back onto stored variants ───────────────────
 
-type VariantAxes = {
-  size?: string | null
-  material?: string | null
-  printing?: string | null
-}
-
 /**
- * A variant's identity within its product: the option values it carries.
- *
- * ⚠ THIS EXISTS BECAUSE POSITION IS NOT AN IDENTITY. The update route used to
- * pair `form.variants[i]` with `stored.variants[i]`, which assumed the portal
- * submits rows in the order `query.graph` returns them. It does not — and
- * neither order is guaranteed in the first place. The portal renders one row
- * per option COMBINATION (size outer, then material, then printing, each axis
- * in the order its values come back on `product.options`), while the query
- * returns variants in database order, which an UPDATE can move.
- *
- * For Packaging Tape the two are exact reverses, so saving the form wrote
- * PG-ACC-004's SKU onto PG-ACC-001's row and Postgres rejected the whole
- * update with "Product variant with sku: PG-ACC-004, already exists." The
- * unique index was the only thing standing between a reordered read and four
- * silently swapped prices.
- *
- * The combination is stable for as long as the form is open: option values
- * cannot be added, removed or renamed while editing (the portal locks them,
- * and this route refuses a submission that changes the set anyway).
+ * "24mm / Window" — how the portal labels a row, so an error names what the
+ * operator is looking at. Non-empty values are joined in ATTRIBUTE-NAME
+ * sorted order — the same order `variantComboKeyV2` sorts by — so the label
+ * is deterministic for any number of axes without needing to know which axis
+ * is "first" for a given product. An option-less product has no label to
+ * give: `"the single variant"`.
  */
-export function variantComboKey(v: VariantAxes): string {
-  return JSON.stringify([
-    (v.size ?? "").trim(),
-    (v.material ?? "").trim(),
-    (v.printing ?? "").trim(),
-  ])
-}
-
-/** "24mm / Clear" — how the portal labels the row, so an error names what the
- *  operator is looking at. An option-less product has no label to give. */
-export function comboLabel(v: VariantAxes): string {
-  return (
-    [v.size, v.material, v.printing]
-      .map((part) => part?.trim())
-      .filter(Boolean)
-      .join(" / ") || "the single variant"
-  )
+export function comboLabel(options: VariantOptions): string {
+  const parts = Object.entries(options)
+    .map(([name, value]) => [name.trim(), (value ?? "").trim()] as const)
+    .filter(([, value]) => value !== "")
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([, value]) => value)
+  return parts.length ? parts.join(" / ") : "the single variant"
 }
 
 export type VariantUpdate = { id: string; sku: string; price: number }
@@ -964,7 +935,7 @@ export type VariantMatch = {
    * The same ADDs, carrying the submitted row so the caller can actually
    * create them. Parallel to `added` — same order, same length.
    */
-  addedVariants: VariantInput[]
+  addedVariants: VariantInputV2[]
   /**
    * The same REMOVEs, carrying the stored variant id so the caller can look up
    * what destroying it would cost (stock, reservations, live carts) and then
@@ -982,40 +953,68 @@ export type VariantMatch = {
  * Pair every submitted variant with the stored variant that carries the same
  * option values.
  *
+ * ⚠ THIS EXISTS BECAUSE POSITION IS NOT AN IDENTITY. The update route used to
+ * pair `form.variants[i]` with `stored.variants[i]`, which assumed the portal
+ * submits rows in the order `query.graph` returns them. It does not — and
+ * neither order is guaranteed in the first place. The portal renders one row
+ * per option COMBINATION (each axis in the order its values come back on
+ * `product.options`), while the query returns variants in database order,
+ * which an UPDATE can move.
+ *
+ * For Packaging Tape the two used to be exact reverses, so saving the form
+ * wrote PG-ACC-004's SKU onto PG-ACC-001's row and Postgres rejected the
+ * whole update with "Product variant with sku: PG-ACC-004, already exists."
+ * The unique index was the only thing standing between a reordered read and
+ * four silently swapped prices.
+ *
+ * The combination is stable for as long as the form is open: option values
+ * cannot be added, removed or renamed while editing (the portal locks them,
+ * and this route refuses a submission that changes the set anyway).
+ *
+ * Both `submitted` and `stored.variants` accept either the legacy
+ * size/material/printing shape or the v2 options-map shape —
+ * `normalizeVariant` converts either to `VariantInputV2` before this
+ * function keys anything, and `stored.variantIds` is always keyed by
+ * `variantComboKeyV2` of the NORMALIZED options (that's what `toProductForm`
+ * writes — see its note there).
+ *
  * Reports rather than decides: adds, removals and unresolvable rows come back
  * for the route to refuse with its own wording. Nothing is silently dropped —
  * a row this cannot place must fail the save, not write some variants and
  * leave others behind.
  */
 export function matchVariants(
-  submitted: VariantInput[],
-  stored: { variants: VariantInput[]; variantIds: Record<string, string> }
+  submitted: (VariantInput | VariantInputV2)[],
+  stored: { variants: (VariantInput | VariantInputV2)[]; variantIds: Record<string, string> }
 ): VariantMatch {
   // Consumed as it matches, so what's left at the end is exactly the set the
   // form dropped — and two rows on the same combination can't both claim it.
   const pending = new Map<string, { id?: string; label: string }>()
-  for (const v of stored.variants) {
-    const key = variantComboKey(v)
+  for (const raw of stored.variants) {
+    const v = normalizeVariant(raw)
+    const key = variantComboKeyV2(v.options)
     if (pending.has(key)) continue
     pending.set(key, {
-      id: v.sku ? stored.variantIds[v.sku] : undefined,
-      label: comboLabel(v),
+      id: stored.variantIds[key],
+      label: comboLabel(v.options),
     })
   }
 
   const updates: VariantUpdate[] = []
   const added: string[] = []
-  const addedVariants: VariantInput[] = []
+  const addedVariants: VariantInputV2[] = []
   const unresolved: string[] = []
 
-  for (const v of submitted) {
-    const match = pending.get(variantComboKey(v))
+  for (const raw of submitted) {
+    const v = normalizeVariant(raw)
+    const key = variantComboKeyV2(v.options)
+    const match = pending.get(key)
     if (!match) {
-      added.push(comboLabel(v))
+      added.push(comboLabel(v.options))
       addedVariants.push(v)
       continue
     }
-    pending.delete(variantComboKey(v))
+    pending.delete(key)
     if (!match.id) {
       unresolved.push(match.label)
       continue

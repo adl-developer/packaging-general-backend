@@ -19,11 +19,10 @@ import {
   matchVariants,
   toProductForm,
   validateProductForm,
-  variantComboKey,
-  OPTION_TITLE,
   type ProductFormPayload,
   type RawProduct,
 } from "../product-form"
+import { variantComboKeyV2 } from "../attributes"
 import {
   resolveVariantImpact,
   type ImpactReport,
@@ -101,7 +100,7 @@ export async function GET(
  * one: the figures the dialog rendered are already old by the time it posts.
  *
  * ⚠⚠ RENAMING AN OPTION VALUE IS A REMOVE PLUS AN ADD, not an edit. Variants
- * are identified by their option COMBINATION (`variantComboKey`), so changing
+ * are identified by their option COMBINATION (`variantComboKeyV2`), so changing
  * "24mm" to "24 mm" does not rename anything — it deletes every variant built
  * on "24mm", stock included, and creates fresh ones on "24 mm" with zero
  * stock. That is unavoidable without a value-level identity the form does not
@@ -139,7 +138,7 @@ export async function POST(
   }
 
   // Variants are matched on their OPTION COMBINATION, not on position and not
-  // on the submitted SKU — see `variantComboKey`. Position is not an identity
+  // on the submitted SKU — see `matchVariants`. Position is not an identity
   // (the portal orders rows by combination, this query by database order), and
   // matching on the SKU would lose the row the moment someone corrected a
   // typo.
@@ -279,13 +278,18 @@ export async function POST(
   // ["values"]})`, so a value missing from the submitted list is DELETED —
   // and any variant still referencing it is left behind WITHOUT that axis
   // rather than being deleted with it. Medusa's own admin ships that
-  // behaviour; here it is silent corruption, because the storefront reads the
-  // literal keys `opts.Size` / `.Material` / `.Printing` off each variant and
-  // a variant missing one collapses the customizer with no error.
+  // behaviour; here it is silent corruption, because the storefront reads
+  // option values off each variant by the axis's literal title and a variant
+  // missing one collapses the customizer with no error.
   //
   // So: delete the doomed variants FIRST, then drop their values. And ADD new
   // values BEFORE creating variants that reference them, or the create fails
   // on an option value that doesn't exist yet.
+  //
+  // This diffs the product's REAL option titles (N of them — Size/Material/
+  // Printing for a legacy product, whatever `form.attributes` names for a v2
+  // one) against what's stored, generically, by title. Nothing here is
+  // hard-coded to a fixed trio of axes.
   const { options: desiredOptions, variants: builtVariants } = buildProduct(form)
   const storedOptions = existing.options ?? []
   const optionIdByTitle = new Map(
@@ -370,15 +374,11 @@ export async function POST(
   // identical to one created by the create route — same title convention, same
   // dimension mapping, same currency.
   if (match.addedVariants.length) {
-    const addedKeys = new Set(match.addedVariants.map((v) => variantComboKey(v)))
+    const addedKeys = new Set(
+      match.addedVariants.map((v) => variantComboKeyV2(v.options))
+    )
     const toCreate = builtVariants.filter((v) =>
-      addedKeys.has(
-        variantComboKey({
-          size: v.options[OPTION_TITLE.size] ?? "",
-          material: v.options[OPTION_TITLE.material],
-          printing: v.options[OPTION_TITLE.printing],
-        })
-      )
+      addedKeys.has(variantComboKeyV2(v.options))
     )
     if (toCreate.length) {
       await createProductVariantsWorkflow(req.scope).run({

@@ -1,6 +1,7 @@
 import {
   OPTION_TITLE,
   buildProduct,
+  comboLabel,
   isReservedHandle,
   matchVariants,
   slugify,
@@ -820,6 +821,14 @@ describe("matchVariants", () => {
   // returns the variants in database order — here the exact reverse. Pairing
   // by array index wrote PG-ACC-004's SKU onto PG-ACC-001's row, and Postgres
   // rejected it with "Product variant with sku: PG-ACC-004, already exists."
+  //
+  // Legacy-shaped `VariantInput` rows on both sides of `matchVariants` —
+  // `normalizeVariant` converts them to `{ Size, Material }` options maps
+  // internally, and `variantIds` is keyed by `variantComboKeyV2` of THOSE
+  // normalized options (what `toProductForm` now writes), not by SKU.
+  const key = (size: string, material: string) =>
+    variantComboKeyV2({ Size: size, Material: material })
+
   const stored = {
     variants: [
       { size: "48mm", material: "Brown", printing: null, sku: "PG-ACC-001", price: 12.5 },
@@ -828,10 +837,10 @@ describe("matchVariants", () => {
       { size: "24mm", material: "Clear", printing: null, sku: "PG-ACC-004", price: 9 },
     ] as VariantInput[],
     variantIds: {
-      "PG-ACC-001": "var_1",
-      "PG-ACC-002": "var_2",
-      "PG-ACC-003": "var_3",
-      "PG-ACC-004": "var_4",
+      [key("48mm", "Brown")]: "var_1",
+      [key("48mm", "Clear")]: "var_2",
+      [key("24mm", "Brown")]: "var_3",
+      [key("24mm", "Clear")]: "var_4",
     },
   }
 
@@ -864,31 +873,35 @@ describe("matchVariants", () => {
 
   // RSC Cartons is 8 sizes × 3 materials with only 11 variants. A form that
   // submitted the full 24-cell grid would be asking for 13 new variants.
+  //
+  // `comboLabel` joins in ATTRIBUTE-NAME sorted order ("Material" before
+  // "Size"), so a Size+Material combo now labels as "value / value" in that
+  // order rather than the old fixed size-then-material order.
   it("reports combinations the product does not have", () => {
     const match = matchVariants(
       [...submitted, { size: "72mm", material: "Clear", printing: null, sku: "PG-ACC-009", price: 20 }],
       stored
     )
-    expect(match.added).toEqual(["72mm / Clear"])
+    expect(match.added).toEqual(["Clear / 72mm"])
     expect(match.updates).toHaveLength(4)
   })
 
   it("reports stored variants the form left out", () => {
     const match = matchVariants(submitted.slice(0, 2), stored)
-    expect(match.removed.sort()).toEqual(["48mm / Brown", "48mm / Clear"])
+    expect(match.removed.sort()).toEqual(["Brown / 48mm", "Clear / 48mm"])
   })
 
   it("does not let two submitted rows consume the same variant", () => {
     const match = matchVariants([submitted[0], { ...submitted[0], sku: "PG-ACC-999" }], stored)
     expect(match.updates).toHaveLength(1)
-    expect(match.added).toEqual(["24mm / Clear"])
+    expect(match.added).toEqual(["Clear / 24mm"])
   })
 
   // Shredded Paper: no Size and no Material, one sellable variant.
   it("matches an option-less product's single variant", () => {
     const bare = {
-      variants: [{ size: "", material: null, printing: null, sku: "PG-ACC-007", price: 30 }],
-      variantIds: { "PG-ACC-007": "var_9" },
+      variants: [{ size: "", material: null, printing: null, sku: "PG-ACC-007", price: 30 }] as VariantInput[],
+      variantIds: { [variantComboKeyV2({})]: "var_9" },
     }
     const match = matchVariants(
       [{ size: "", material: null, printing: null, sku: "PG-ACC-007", price: 32 }],
@@ -904,11 +917,47 @@ describe("matchVariants", () => {
     const match = matchVariants(
       [{ size: "24mm", material: "Clear", printing: null, sku: "PG-ACC-004", price: 9 }],
       {
-        variants: [{ size: "24mm", material: "Clear", printing: null, sku: "", price: 9 }],
+        variants: [{ size: "24mm", material: "Clear", printing: null, sku: "", price: 9 }] as VariantInput[],
         variantIds: {},
       }
     )
     expect(match.updates).toEqual([])
-    expect(match.unresolved).toEqual(["24mm / Clear"])
+    expect(match.unresolved).toEqual(["Clear / 24mm"])
+  })
+
+  // The N-axis case: pairing must work on the full combination, not just a
+  // fixed size/material/printing trio, and the surviving stored variant's
+  // label must still come out attribute-name-sorted.
+  it("pairs on the full N-axis combination", () => {
+    const stored = {
+      variants: [
+        { options: { Size: "24mm", Window: "Window" }, sku: "A", price: 5 },
+        { options: { Size: "24mm", Window: "No window" }, sku: "B", price: 5 },
+      ],
+      variantIds: {
+        [variantComboKeyV2({ Size: "24mm", Window: "Window" })]: "v_a",
+        [variantComboKeyV2({ Size: "24mm", Window: "No window" })]: "v_b",
+      },
+    }
+    const match = matchVariants(
+      [{ options: { Window: "No window", Size: "24mm" }, sku: "B2", price: 6 }],
+      stored,
+    )
+    expect(match.updates).toEqual([{ id: "v_b", sku: "B2", price: 6 }])
+    expect(match.removedVariants.map((r) => r.label)).toEqual(["24mm / Window"])
+  })
+})
+
+describe("comboLabel", () => {
+  it("joins non-empty values in attribute-name sorted order", () => {
+    expect(comboLabel({ Size: "24mm", Material: "Brown" })).toBe("Brown / 24mm")
+  })
+
+  it("falls back to 'the single variant' when there are no axes", () => {
+    expect(comboLabel({})).toBe("the single variant")
+  })
+
+  it("drops blank values", () => {
+    expect(comboLabel({ Size: "24mm", Material: "" })).toBe("24mm")
   })
 })
