@@ -1,6 +1,25 @@
 import { CATALOG_PRODUCTS } from "../../../../scripts/catalog-data"
 import { parseMoqTiers, type MoqTier } from "../../../../utils/moq-tiers"
-import { TO_MM } from "./attributes"
+import {
+  TO_MM,
+  attributeValueLabel,
+  normalizeVariant,
+  type AttributeDef,
+  type AttributeValue,
+  type StorefrontSection,
+  type AttributeKind,
+  type VariantInputV2,
+} from "./attributes"
+
+const KNOWN_SECTIONS: StorefrontSection[] = ["size", "material", "type", "custom"]
+const KNOWN_KINDS: AttributeKind[] = [
+  "text",
+  "text_options",
+  "number",
+  "dimensions",
+  "boolean",
+  "composite",
+]
 
 /**
  * Pure mapping between the admin portal's product form and Medusa's product
@@ -61,6 +80,14 @@ export type VariantInput = {
   price: number
 }
 
+/**
+ * A v2 attribute as the form submits it: the definition (B1's `AttributeDef`)
+ * plus the operator's set of values for it. `values[].value` is ADVISORY —
+ * `validateProductForm`/`buildProduct` always recompute the label via
+ * `attributeValueLabel` rather than trusting what the client sent.
+ */
+export type AttributeFormBlock = AttributeDef & { values: AttributeValue[] }
+
 /** A tier as the form submits it — `label` and `maxQuantity` may be blank;
  *  `buildMetadata` normalizes through `parseMoqTiers` (sorts, auto-labels,
  *  `null`s the open end). See `utils/moq-tiers.ts` for the stored shape. */
@@ -93,11 +120,22 @@ export type ProductFormPayload = {
   sizes: SizeInput[]
   materials?: MaterialInput[]
   prints?: PrintInput[]
+  /**
+   * Presence of this field selects the v2 payload shape: `sizes`/`materials`/
+   * `prints`/`optionLabels` are then IGNORED (not validated, not built) in
+   * favour of a fully typed attribute list. See `AttributeFormBlock`.
+   */
+  attributes?: AttributeFormBlock[]
   /** Ordered public media URLs returned by Medusa's file provider. */
   images?: string[]
   /** One of \`images\`, used by cards and transactional-email thumbnails. */
   thumbnail?: string | null
-  variants: VariantInput[]
+  variants: (VariantInput | VariantInputV2)[]
+}
+
+/** True when the form uses the v2 typed-attributes shape. */
+function isV2(form: ProductFormPayload): form is ProductFormPayload & { attributes: AttributeFormBlock[] } {
+  return form.attributes !== undefined
 }
 
 
@@ -157,27 +195,6 @@ export function validateProductForm(
     )
   }
 
-  const sizes = form.sizes ?? []
-  // ⚠ NO axis is mandatory. The catalog contains products with none at all —
-  // Shredded Paper is a unit-only accessory with neither Size nor Material,
-  // and Wrap has Material without Size. `storefront/src/lib/products.ts`
-  // handles exactly that ("Unit-only accessories … fall back to one
-  // pseudo-size per variant"). Requiring a size made every such product
-  // uneditable: the form loaded it fine and then refused to save it. What IS
-  // required is at least one variant — a product with nothing to sell.
-  if (sizes.some((s) => !s.value?.trim())) {
-    push("sizes", "Every size needs a label.")
-  }
-  if (hasDuplicate(sizes.map((s) => s.value?.trim().toLowerCase()))) {
-    push("sizes", "Two sizes have the same label.")
-  }
-  if (hasDuplicate((form.materials ?? []).map((m) => m.value?.trim().toLowerCase()))) {
-    push("materials", "Two materials have the same label.")
-  }
-  if (hasDuplicate((form.prints ?? []).map((p) => p.value?.trim().toLowerCase()))) {
-    push("prints", "Two print options have the same label.")
-  }
-
   const variants = form.variants ?? []
   if (!variants.length) {
     push("variants", "At least one variant is required.")
@@ -195,27 +212,53 @@ export function validateProductForm(
     push("variants", "Every variant needs a price greater than zero.")
   }
 
-  // A variant must name option values that actually exist, or Medusa creates
-  // it with a dangling option and the storefront's combo lookup never matches
-  // it — the variant is then invisible and unbuyable, with no error anywhere.
-  const sizeValues = new Set(sizes.map((s) => s.value?.trim()))
-  const materialValues = new Set((form.materials ?? []).map((m) => m.value?.trim()))
-  const printValues = new Set((form.prints ?? []).map((p) => p.value?.trim()))
-  for (const v of variants) {
-    // An empty size is legitimate when the product has no Size axis; it is
-    // only an error to name a size that ISN'T on the list, or to omit one
-    // when the product does have sizes.
-    if (v.size?.trim() && !sizeValues.has(v.size.trim())) {
-      push("variants", `Variant "${v.sku}" names a size that isn't listed.`)
+  if (isV2(form)) {
+    validateAttributes(form.attributes, push)
+    validateVariantsV2(variants, form.attributes, push)
+  } else {
+    const sizes = form.sizes ?? []
+    // ⚠ NO axis is mandatory. The catalog contains products with none at all —
+    // Shredded Paper is a unit-only accessory with neither Size nor Material,
+    // and Wrap has Material without Size. `storefront/src/lib/products.ts`
+    // handles exactly that ("Unit-only accessories … fall back to one
+    // pseudo-size per variant"). Requiring a size made every such product
+    // uneditable: the form loaded it fine and then refused to save it. What IS
+    // required is at least one variant — a product with nothing to sell.
+    if (sizes.some((s) => !s.value?.trim())) {
+      push("sizes", "Every size needs a label.")
     }
-    if (!v.size?.trim() && sizes.length) {
-      push("variants", `Variant "${v.sku}" needs a size.`)
+    if (hasDuplicate(sizes.map((s) => s.value?.trim().toLowerCase()))) {
+      push("sizes", "Two sizes have the same label.")
     }
-    if (v.material && !materialValues.has(v.material.trim())) {
-      push("variants", `Variant "${v.sku}" names a material that isn't listed.`)
+    if (hasDuplicate((form.materials ?? []).map((m) => m.value?.trim().toLowerCase()))) {
+      push("materials", "Two materials have the same label.")
     }
-    if (v.printing && !printValues.has(v.printing.trim())) {
-      push("variants", `Variant "${v.sku}" names a print option that isn't listed.`)
+    if (hasDuplicate((form.prints ?? []).map((p) => p.value?.trim().toLowerCase()))) {
+      push("prints", "Two print options have the same label.")
+    }
+
+    // A variant must name option values that actually exist, or Medusa creates
+    // it with a dangling option and the storefront's combo lookup never matches
+    // it — the variant is then invisible and unbuyable, with no error anywhere.
+    const sizeValues = new Set(sizes.map((s) => s.value?.trim()))
+    const materialValues = new Set((form.materials ?? []).map((m) => m.value?.trim()))
+    const printValues = new Set((form.prints ?? []).map((p) => p.value?.trim()))
+    for (const v of variants as VariantInput[]) {
+      // An empty size is legitimate when the product has no Size axis; it is
+      // only an error to name a size that ISN'T on the list, or to omit one
+      // when the product does have sizes.
+      if (v.size?.trim() && !sizeValues.has(v.size.trim())) {
+        push("variants", `Variant "${v.sku}" names a size that isn't listed.`)
+      }
+      if (!v.size?.trim() && sizes.length) {
+        push("variants", `Variant "${v.sku}" needs a size.`)
+      }
+      if (v.material && !materialValues.has(v.material.trim())) {
+        push("variants", `Variant "${v.sku}" names a material that isn't listed.`)
+      }
+      if (v.printing && !printValues.has(v.printing.trim())) {
+        push("variants", `Variant "${v.sku}" names a print option that isn't listed.`)
+      }
     }
   }
 
@@ -336,6 +379,91 @@ function validateTiers(
   }
 }
 
+/**
+ * v2 validation for `form.attributes`. Mirrors the wording style of the
+ * legacy sizes/materials/prints checks: every failure is reported, not just
+ * the first, and labels are recomputed via `attributeValueLabel` rather than
+ * trusting the client-sent `value`.
+ */
+function validateAttributes(
+  attributes: AttributeFormBlock[],
+  push: (field: string, message: string) => void
+): void {
+  const namesSeen = new Set<string>()
+  attributes.forEach((attr, i) => {
+    const name = attr.name?.trim()
+    const label = name || `Attribute ${i + 1}`
+    if (!name) {
+      push("attributes", `Attribute ${i + 1} needs a name.`)
+    } else {
+      const key = name.toLowerCase()
+      if (namesSeen.has(key)) {
+        push("attributes", `Two attributes are both named "${name}".`)
+      }
+      namesSeen.add(key)
+    }
+
+    if (!KNOWN_SECTIONS.includes(attr.section)) {
+      push("attributes", `"${label}" has an unrecognised section.`)
+    }
+    if (!KNOWN_KINDS.includes(attr.kind)) {
+      push("attributes", `"${label}" has an unrecognised kind.`)
+    }
+    if (attr.kind === "composite" && !(attr.fields ?? []).length) {
+      push("attributes", `"${label}" is a composite attribute and needs at least one field.`)
+    }
+
+    const labelsSeen = new Set<string>()
+    for (const v of attr.values ?? []) {
+      const valueLabel = attributeValueLabel(attr, v)
+      if (!valueLabel) continue
+      const key = valueLabel.trim().toLowerCase()
+      if (labelsSeen.has(key)) {
+        push("attributes", `"${label}" has two values labelled "${valueLabel}".`)
+      }
+      labelsSeen.add(key)
+    }
+  })
+}
+
+/**
+ * v2 sibling of the legacy "dangling option value" check: every normalized
+ * variant's option keys must name an existing attribute, and every value
+ * must be one of that attribute's recomputed labels — or Medusa creates a
+ * variant the storefront's combo lookup can never match.
+ */
+function validateVariantsV2(
+  variants: (VariantInput | VariantInputV2)[],
+  attributes: AttributeFormBlock[],
+  push: (field: string, message: string) => void
+): void {
+  const attrByName = new Map(
+    attributes
+      .filter((a) => a.name?.trim())
+      .map((a) => [a.name.trim(), a] as const)
+  )
+
+  for (const raw of variants) {
+    const v = normalizeVariant(raw)
+    for (const [optName, optValue] of Object.entries(v.options)) {
+      const attr = attrByName.get(optName.trim())
+      if (!attr) {
+        push("variants", `Variant "${v.sku}" names an attribute ("${optName}") that isn't listed.`)
+        continue
+      }
+      const labels = (attr.values ?? [])
+        .map((val) => attributeValueLabel(attr, val))
+        .filter((l) => l !== "")
+      if (!labels.includes(optValue)) {
+        push(
+          "variants",
+          `Variant "${v.sku}" names a value ("${optValue}") for "${optName}" that isn't listed.`
+        )
+      }
+    }
+  }
+}
+
 function hasDuplicate(values: (string | undefined)[]): boolean {
   const seen = new Set<string>()
   for (const v of values) {
@@ -380,6 +508,11 @@ export function buildProduct(
   currencyCode = "ghs"
 ): BuiltProduct {
   const handle = form.handle?.trim() || slugify(form.title)
+
+  if (isV2(form)) {
+    return buildProductV2(form, handle, currencyCode)
+  }
+
   const sizes = form.sizes ?? []
   const materials = form.materials ?? []
   const prints = form.prints ?? []
@@ -405,7 +538,7 @@ export function buildProduct(
 
   const dimsBySize = new Map(sizes.map((s) => [s.value.trim(), s]))
 
-  const variants = (form.variants ?? []).map((v) => {
+  const variants = ((form.variants ?? []) as VariantInput[]).map((v) => {
     const size = v.size.trim()
     const opts: Record<string, string> = { [OPTION_TITLE.size]: size }
     if (materials.length && v.material) {
@@ -439,6 +572,78 @@ export function buildProduct(
     options,
     variants,
     metadata: buildMetadata(form, variants),
+  }
+}
+
+/**
+ * v2 attribute-payload build. Value labels are RECOMPUTED here via
+ * `attributeValueLabel` — the client-sent `value` on each `AttributeInput` is
+ * advisory only — and attributes with zero labelled values are dropped
+ * entirely rather than becoming an option Medusa would reject.
+ */
+function buildProductV2(
+  form: ProductFormPayload & { attributes: AttributeFormBlock[] },
+  handle: string,
+  currencyCode: string
+): BuiltProduct {
+  // Recompute every value's label server-side and drop the empties, once,
+  // so validation, options and metadata all agree on the same labels.
+  const attributesWithLabels = form.attributes.map((attr) => ({
+    ...attr,
+    values: (attr.values ?? [])
+      .map((v) => ({ ...v, value: attributeValueLabel(attr, v) }))
+      .filter((v) => v.value !== ""),
+  }))
+
+  const options = attributesWithLabels
+    .filter((attr) => attr.values.length > 0)
+    .map((attr) => ({ title: attr.name.trim(), values: attr.values.map((v) => v.value) }))
+
+  const dimsAttrs = attributesWithLabels.filter((attr) => attr.kind === "dimensions")
+
+  const variants = (form.variants ?? []).map((raw) => {
+    const v = normalizeVariant(raw)
+    const opts: Record<string, string> = { ...v.options }
+
+    // Variant dims come from whichever selected value carries them — the
+    // first dimensions-carrying attribute whose selected value has all three
+    // measurements. Same all-three-or-none rule as the legacy Size axis.
+    let dims: Partial<{ length: number; width: number; height: number }> = {}
+    for (const attr of dimsAttrs) {
+      const selectedLabel = opts[attr.name.trim()]
+      if (!selectedLabel) continue
+      const value = attr.values.find((val) => val.value === selectedLabel)
+      if (!value) continue
+      const factor = TO_MM[(value.metric as keyof typeof TO_MM) ?? "mm"]
+      const l = value.length ? Math.round(value.length * factor) : 0
+      const w = value.width ? Math.round(value.width * factor) : 0
+      const h = value.height ? Math.round(value.height * factor) : 0
+      if (l && w && h) {
+        dims = { length: l, width: w, height: h }
+        break
+      }
+    }
+
+    return {
+      title: Object.values(opts).join(" / "),
+      sku: v.sku.trim(),
+      options: opts,
+      prices: [{ currency_code: currencyCode, amount: v.price }],
+      ...dims,
+    }
+  })
+
+  return {
+    title: form.title.trim(),
+    handle,
+    description: form.description?.trim() ?? "",
+    status: form.status ?? "draft",
+    ...(form.weight ? { weight: form.weight } : {}),
+    images: (form.images ?? []).map((url) => ({ url })),
+    ...(form.thumbnail ? { thumbnail: form.thumbnail } : {}),
+    options,
+    variants,
+    metadata: buildMetadata(form, variants, attributesWithLabels),
   }
 }
 
@@ -772,9 +977,38 @@ function toMillimetres(size: SizeInput | undefined) {
 
 function buildMetadata(
   form: ProductFormPayload,
-  variants: BuiltProduct["variants"]
+  variants: BuiltProduct["variants"],
+  attributesWithLabels?: AttributeFormBlock[]
 ): Record<string, unknown> {
   const prices = variants.map((v) => v.prices[0]?.amount ?? 0).filter((n) => n > 0)
+
+  // Attributes titled EXACTLY "Material" / "Printing" derive the legacy keys
+  // the previously-deployed storefront still reads. v2 `AttributeValue`s
+  // carry no description/setupFee/perUnit of their own, so those legacy
+  // sub-fields default empty/zero rather than being fabricated.
+  const materialAttr = attributesWithLabels?.find((a) => a.name.trim() === "Material")
+  const printingAttr = attributesWithLabels?.find((a) => a.name.trim() === "Printing")
+
+  const materials = attributesWithLabels
+    ? (materialAttr?.values ?? []).map((v) => ({ value: v.value, description: "" }))
+    : (form.materials ?? []).map((m) => ({
+        value: m.value.trim(),
+        description: m.description?.trim() ?? "",
+      }))
+
+  const printing = attributesWithLabels
+    ? (printingAttr?.values ?? []).map((v) => ({
+        value: v.value,
+        description: "",
+        setupFee: 0,
+        perUnit: 0,
+      }))
+    : (form.prints ?? []).map((p) => ({
+        value: p.value.trim(),
+        description: p.description?.trim() ?? "",
+        setupFee: p.setupFee ?? 0,
+        perUnit: p.perUnit ?? 0,
+      }))
 
   return {
     // ⚠ NO `catalog_version`. That key marks a product as owned by
@@ -790,30 +1024,28 @@ function buildMetadata(
     moq: form.moq ?? 1,
     starts_at: prices.length ? Math.min(...prices) : 0,
     features: form.features?.filter((f) => f.trim()) ?? [],
-    materials: (form.materials ?? []).map((m) => ({
-      value: m.value.trim(),
-      description: m.description?.trim() ?? "",
-    })),
+    materials,
     // Facets split ONE Material axis into several customizer sections (RSC's
     // Board Grade / Colour / Flute Type). That is a per-product editorial
     // decision with no form control, so portal products always use the plain
     // single-section Material rendering.
     material_facets: [],
-    printing: (form.prints ?? []).map((p) => ({
-      value: p.value.trim(),
-      description: p.description?.trim() ?? "",
-      setupFee: p.setupFee ?? 0,
-      perUnit: p.perUnit ?? 0,
-    })),
+    printing,
     // ⚠ CAPITALISED keys. `storefront/src/lib/products.ts` reads
     // `metaLabels.Size` / `metaLabels.Material`, and `import-catalog.ts`
     // writes `{ Size: "Capacity", Material: "Colour" }`. Lowercase keys are
     // accepted by nothing and ignored silently — the label simply never
     // reaches the storefront, with no error to notice.
-    option_labels: {
-      Size: form.optionLabels?.size?.trim() || OPTION_TITLE.size,
-      Material: form.optionLabels?.material?.trim() || OPTION_TITLE.material,
-    },
+    //
+    // v2 attributes carry no per-attribute display-label field, so this
+    // always writes the plain defaults on that branch (same defaults the
+    // legacy branch falls back to when the operator left them blank).
+    option_labels: attributesWithLabels
+      ? { Size: OPTION_TITLE.size, Material: OPTION_TITLE.material }
+      : {
+          Size: form.optionLabels?.size?.trim() || OPTION_TITLE.size,
+          Material: form.optionLabels?.material?.trim() || OPTION_TITLE.material,
+        },
     // Live again since 2026-08-14 (client-approved; empty-only between
     // 2026-07-24 and then). Normalized through `parseMoqTiers` so metadata
     // only ever holds the canonical shape: sorted, camelCase,
@@ -822,5 +1054,8 @@ function buildMetadata(
     // `/store/carts/:id/moq-tiers` CHARGES from it — validation has already
     // run by the time this executes.
     tiers: parseMoqTiers(form.tiers ?? []) satisfies MoqTier[],
+    // v2 only: the typed attribute payload itself, values carrying the
+    // server-recomputed labels (never the client-sent advisory `value`).
+    ...(attributesWithLabels ? { pg_attributes: attributesWithLabels } : {}),
   }
 }

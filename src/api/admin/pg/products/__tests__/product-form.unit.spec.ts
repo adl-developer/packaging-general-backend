@@ -589,6 +589,63 @@ describe("toProductForm", () => {
   })
 })
 
+describe("attributes payload", () => {
+  const v2form = () => ({
+    title: "Test Carton", category: "Boxes", sizes: [],
+    attributes: [
+      { section: "size", name: "Dimensions", kind: "dimensions", metrics: ["mm"],
+        values: [{ value: "", length: 48, width: 30, height: 30, metric: "mm" }] },
+      { section: "material", name: "Board grade", kind: "text_options",
+        values: [{ value: "Single wall" }, { value: "Double wall" }] },
+    ],
+    variants: [
+      { options: { Dimensions: "48 × 30 × 30 mm", "Board grade": "Single wall" }, sku: "TC-1", price: 12.5 },
+      { options: { Dimensions: "48 × 30 × 30 mm", "Board grade": "Double wall" }, sku: "TC-2", price: 16 },
+    ],
+  })
+
+  it("builds one Medusa option per attribute with derived value labels", () => {
+    const built = buildProduct(v2form() as never)
+    expect(built.options).toEqual([
+      { title: "Dimensions", values: ["48 × 30 × 30 mm"] },
+      { title: "Board grade", values: ["Single wall", "Double wall"] },
+    ])
+  })
+
+  it("writes variant dims in mm from the dimensions attribute value", () => {
+    const built = buildProduct(v2form() as never)
+    expect(built.variants[0]).toMatchObject({ length: 48, width: 30, height: 30 })
+  })
+
+  it("writes pg_attributes and derived legacy keys to metadata", () => {
+    const built = buildProduct(v2form() as never)
+    expect(built.metadata.pg_attributes).toHaveLength(2)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((built.metadata.pg_attributes as any)[0].values[0].value).toBe("48 × 30 × 30 mm")
+    expect(built.metadata.materials).toEqual([]) // no attribute titled exactly "Material"
+  })
+
+  it("rejects a variant referencing an unknown attribute value", () => {
+    const form = v2form()
+    form.variants[0].options["Board grade"] = "Triple wall"
+    const errors = validateProductForm(form as never, "create")
+    expect(errors.some((e) => e.field === "variants" && /Triple wall/.test(e.message))).toBe(true)
+  })
+
+  it("rejects duplicate value labels within one attribute", () => {
+    const form = v2form()
+    form.attributes[1].values = [{ value: "Single wall" }, { value: "single wall " }]
+    const errors = validateProductForm(form as never, "create")
+    expect(errors.some((e) => e.field === "attributes")).toBe(true)
+  })
+
+  it("rejects a composite attribute with no fields", () => {
+    const form = v2form()
+    form.attributes.push({ section: "custom", name: "Texture", kind: "composite", fields: [], values: [] } as never)
+    expect(validateProductForm(form as never, "create").some((e) => e.field === "attributes")).toBe(true)
+  })
+})
+
 describe("matchVariants", () => {
   // Packaging Tape, exactly as it exists: the portal renders one row per
   // option COMBINATION (size outer, material inner) while `query.graph`
