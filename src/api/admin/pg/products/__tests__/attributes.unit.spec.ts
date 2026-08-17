@@ -2,6 +2,7 @@ import {
   attributeValueLabel,
   normalizeVariant,
   variantComboKeyV2,
+  type AttributeDef,
 } from "../attributes";
 
 describe("attributeValueLabel", () => {
@@ -22,7 +23,7 @@ describe("attributeValueLabel", () => {
     ).toBe("48 × 30 × 30 mm");
   });
   it("boolean → matching label", () => {
-    const def = { section: "type", name: "Window", kind: "boolean", booleanLabels: ["Window", "No window"] } as const;
+    const def: AttributeDef = { section: "type", name: "Window", kind: "boolean", booleanLabels: ["Window", "No window"] };
     expect(attributeValueLabel(def, { value: "", bool: true })).toBe("Window");
     expect(attributeValueLabel(def, { value: "", bool: false })).toBe("No window");
   });

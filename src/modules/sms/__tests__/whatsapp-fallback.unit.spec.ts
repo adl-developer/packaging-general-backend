@@ -65,7 +65,7 @@ describe("SmsModuleService — WhatsApp templated send", () => {
 
     await svc.sendTemplated({ to: "0240000000", contentSid: "HX123" })
 
-    const call = fetchMock.mock.calls[fetchMock.mock.calls.length - 1]
+    const call = (fetchMock.mock.calls[fetchMock.mock.calls.length - 1] as unknown) as [string, any]
     const authHeader = call[1].headers.Authorization as string
     expect(authHeader.startsWith("Basic ")).toBe(true)
     const decoded = Buffer.from(authHeader.slice(6), "base64").toString()
@@ -83,7 +83,7 @@ describe("SmsModuleService — WhatsApp templated send", () => {
 
     await svc.sendTemplated({ to: "0240000000", contentSid: "HX123" })
 
-    const call = fetchMock.mock.calls[fetchMock.mock.calls.length - 1]
+    const call = (fetchMock.mock.calls[fetchMock.mock.calls.length - 1] as unknown) as [string, any]
     const decoded = Buffer.from(
       (call[1].headers.Authorization as string).slice(6),
       "base64"

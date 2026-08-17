@@ -33,7 +33,7 @@ import type { MedusaContainer } from "@medusajs/framework/types"
  */
 
 export type VariantImpact = {
-  /** "24mm / Clear" — how the portal labels the row. */
+  /** "Clear / 24mm" — how the portal labels the row. */
   label: string
   variant_id: string | null
   sku: string | null
