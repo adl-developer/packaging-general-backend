@@ -1,0 +1,109 @@
+import type { VariantInput } from "./product-form"
+
+/** Represents a storefront customizer section (e.g. size, material, type) */
+export type StorefrontSection = "size" | "material" | "type" | "custom"
+
+/** Kind of attribute (how the value is stored and rendered) */
+export type AttributeKind = "text" | "text_options" | "number" | "dimensions" | "boolean" | "composite"
+
+/** A field within a composite attribute */
+export type CompositeField = {
+  name: string
+  type: "text" | "number"
+}
+
+/** Definition of an attribute (storefront-facing specs) */
+export type AttributeDef = {
+  section: StorefrontSection
+  name: string
+  kind: AttributeKind
+  metrics?: string[]
+  booleanLabels?: [string, string]
+  fields?: CompositeField[]
+}
+
+/** The stored value of an attribute (variant-specific) */
+export type AttributeValue = {
+  value: string
+  number?: number | null
+  length?: number | null
+  width?: number | null
+  height?: number | null
+  metric?: string
+  bool?: boolean
+  fields?: Record<string, string | number | null>
+}
+
+/** User input for an attribute value (form submission) */
+export type AttributeInput = {
+  value?: string
+  number?: number | null
+  length?: number | null
+  width?: number | null
+  height?: number | null
+  metric?: string
+  bool?: boolean
+  fields?: Record<string, string | number | null>
+}
+
+/** Conversion factors from length units to mm */
+export const TO_MM = { mm: 1, cm: 10, m: 1000, inches: 25.4, feet: 304.8 } as const
+
+/**
+ * Renders an attribute value as a human-readable string based on its definition.
+ * Returns empty string for incomplete typed values so the caller can drop them.
+ */
+export function attributeValueLabel(def: AttributeDef, v: AttributeValue): string {
+  switch (def.kind) {
+    case "number": {
+      if (v.number === null || v.number === undefined) return "";
+      const metric = v.metric ?? def.metrics?.[0] ?? "";
+      return `${v.number}${metric ? ` ${metric}` : ""}`;
+    }
+    case "dimensions": {
+      const dims = [v.length, v.width, v.height];
+      if (dims.some((d) => typeof d !== "number" || d <= 0)) return "";
+      return `${dims.join(" × ")} ${v.metric ?? def.metrics?.[0] ?? "mm"}`;
+    }
+    case "boolean":
+      return v.bool === undefined ? "" : (v.bool ? def.booleanLabels?.[0] ?? "Yes" : def.booleanLabels?.[1] ?? "No");
+    case "composite": {
+      const parts = (def.fields ?? [])
+        .map((f) => v.fields?.[f.name])
+        .filter((x) => x !== undefined && x !== null && `${x}`.trim() !== "");
+      return parts.join(" / ");
+    }
+    default:
+      return (v.value ?? "").trim();
+  }
+}
+
+export type VariantOptions = Record<string, string>;
+
+/**
+ * Generates a stable, order-insensitive key for a variant's option combination.
+ * Trims keys and values, drops empty axes, and sorts to ensure consistent identity.
+ */
+export function variantComboKeyV2(options: VariantOptions): string {
+  return JSON.stringify(
+    Object.entries(options)
+      .map(([k, val]) => [k.trim(), (val ?? "").trim()] as const)
+      .filter(([, val]) => val !== "")
+      .sort((a, b) => a[0].localeCompare(b[0])),
+  );
+}
+
+export type VariantInputV2 = { options: VariantOptions; sku: string; price: number };
+
+/**
+ * Converts legacy VariantInput format (size/material/printing) to the new V2 format (options map).
+ * Capitalizes legacy keys and trims values, dropping empty ones.
+ */
+export function normalizeVariant(v: VariantInput | VariantInputV2): VariantInputV2 {
+  if ("options" in v) return { ...v, options: { ...v.options } };
+  const options: VariantOptions = {};
+  if (v.size?.trim()) options.Size = v.size.trim();
+  if (v.material?.trim()) options.Material = v.material.trim();
+  if (v.printing?.trim()) options.Printing = v.printing.trim();
+  return { options, sku: v.sku, price: v.price };
+}

@@ -1,5 +1,6 @@
 import { CATALOG_PRODUCTS } from "../../../../scripts/catalog-data"
 import { parseMoqTiers, type MoqTier } from "../../../../utils/moq-tiers"
+import { TO_MM } from "./attributes"
 
 /**
  * Pure mapping between the admin portal's product form and Medusa's product
@@ -32,7 +33,7 @@ export const OPTION_TITLE = {
   printing: "Printing",
 } as const
 
-export type LengthUnit = "mm" | "cm" | "m"
+export type LengthUnit = "mm" | "cm" | "m" | "inches" | "feet"
 
 export type SizeInput = {
   value: string
@@ -99,7 +100,6 @@ export type ProductFormPayload = {
   variants: VariantInput[]
 }
 
-const TO_MM: Record<LengthUnit, number> = { mm: 1, cm: 10, m: 1000 }
 
 /** `Pizza Box` → `pizza-box`. Medusa requires a unique handle; a blank one
  *  here is derived rather than rejected so the operator isn't asked for a
