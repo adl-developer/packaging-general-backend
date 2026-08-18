@@ -593,17 +593,17 @@ function buildProductV2(
     .filter((attr) => attr.values.length > 0)
     .map((attr) => ({ title: attr.name.trim(), values: attr.values.map((v) => v.value) }))
 
-  const dimsAttrs = attributesWithLabels.filter((attr) => attr.kind === "dimensions")
-
+  // Any attribute's selected value can carry dims, not just `kind ===
+  // "dimensions"` ones — a converted legacy Size is `text_options` but its
+  // values still carry length/width/height. Same all-three-or-none rule.
   const variants = (form.variants ?? []).map((raw) => {
     const v = normalizeVariant(raw)
     const opts: Record<string, string> = { ...v.options }
 
     // Variant dims come from whichever selected value carries them — the
-    // first dimensions-carrying attribute whose selected value has all three
-    // measurements. Same all-three-or-none rule as the legacy Size axis.
+    // first attribute whose selected value has all three measurements.
     let dims: Partial<{ length: number; width: number; height: number }> = {}
-    for (const attr of dimsAttrs) {
+    for (const attr of attributesWithLabels) {
       const selectedLabel = opts[attr.name.trim()]
       if (!selectedLabel) continue
       const value = attr.values.find((val) => val.value === selectedLabel)
@@ -861,10 +861,15 @@ function legacyAttributesFrom(
   const attributes: AttributeInput[] = []
 
   if (sizes.length) {
+    const customLabel = optionLabels.size?.trim()
     attributes.push({
       section: "size",
-      name: optionLabels.size?.trim() || OPTION_TITLE.size,
+      // Identity stays the REAL Medusa option title — stored variants' option
+      // maps are keyed by "Size", not by whatever heading the operator chose.
+      // The customised heading (if any) goes on `label`, never on `name`.
+      name: OPTION_TITLE.size,
       kind: "text_options",
+      ...(customLabel && customLabel !== OPTION_TITLE.size ? { label: customLabel } : {}),
       values: sizes.map((s) => ({
         value: s.value,
         length: s.length ?? null,
@@ -876,17 +881,22 @@ function legacyAttributesFrom(
   }
 
   if (materials.length) {
+    const customLabel = optionLabels.material?.trim()
     attributes.push({
       section: "material",
-      name: optionLabels.material?.trim() || OPTION_TITLE.material,
+      name: OPTION_TITLE.material,
       kind: "text_options",
+      ...(customLabel && customLabel !== OPTION_TITLE.material ? { label: customLabel } : {}),
       values: materials.map((m) => ({ value: m.value, description: m.description })),
     })
   }
 
   if (prints.length) {
     attributes.push({
-      section: "type",
+      // Fee editors only render for `printing_colour`, and the storefront
+      // heading is wrong on `type` — the legacy conversion must land on the
+      // same section a native v2 Printing attribute would use.
+      section: "printing_colour",
       name: OPTION_TITLE.printing,
       kind: "text_options",
       values: prints.map((p) => ({
@@ -1147,11 +1157,19 @@ function buildMetadata(
     // accepted by nothing and ignored silently — the label simply never
     // reaches the storefront, with no error to notice.
     //
-    // v2 attributes carry no per-attribute display-label field, so this
-    // always writes the plain defaults on that branch (same defaults the
-    // legacy branch falls back to when the operator left them blank).
+    // v2: derived from each attribute's own `label` (display heading), never
+    // from `form.optionLabels` — the v2 payload shape ignores that field
+    // entirely (see the type comment above). Falling back to hardcoded
+    // defaults here is what reset a custom heading on the first v2 save.
     option_labels: attributesWithLabels
-      ? { Size: OPTION_TITLE.size, Material: OPTION_TITLE.material }
+      ? {
+          Size:
+            attributesWithLabels.find((a) => a.name.trim() === OPTION_TITLE.size)?.label ??
+            OPTION_TITLE.size,
+          Material:
+            attributesWithLabels.find((a) => a.name.trim() === OPTION_TITLE.material)?.label ??
+            OPTION_TITLE.material,
+        }
       : {
           Size: form.optionLabels?.size?.trim() || OPTION_TITLE.size,
           Material: form.optionLabels?.material?.trim() || OPTION_TITLE.material,

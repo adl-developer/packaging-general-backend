@@ -9,7 +9,7 @@ export type AttributeKind = "text" | "text_options" | "number" | "dimensions" | 
 /** A field within a composite attribute */
 export type CompositeField = {
   name: string
-  type: "text" | "number"
+  type: "text" | "number" | "boolean"
 }
 
 /** Definition of an attribute (storefront-facing specs) */
@@ -20,6 +20,8 @@ export type AttributeDef = {
   metrics?: string[]
   booleanLabels?: [string, string]
   fields?: CompositeField[]
+  /** Display heading; name stays the Medusa option title / combo identity. */
+  label?: string
 }
 
 /**

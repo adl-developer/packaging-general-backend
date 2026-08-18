@@ -11,7 +11,7 @@ import {
   type RawProduct,
   type VariantInput,
 } from "../product-form"
-import { variantComboKeyV2 } from "../attributes"
+import { variantComboKeyV2, type VariantInputV2 } from "../attributes"
 
 // Packaging Tape as it exists in the live catalog: Size (24mm/48mm) ×
 // Material (Brown/Clear), NO `metadata.pg_attributes` yet — the shape every
@@ -673,6 +673,36 @@ describe("toProductForm", () => {
     )
   })
 
+  // CRITICAL: legacy conversion must keep the REAL Medusa option title as the
+  // converted attribute's `name` (identity), carrying any custom heading on
+  // `label` instead — naming it after the heading broke every save for a
+  // custom-labelled product (admin echoes stored options keyed by the real
+  // titles, and validateVariantsV2 400s the mismatch).
+  it("converts a legacy product with custom option_labels to attributes named after the real option titles, with the heading on `label`", () => {
+    const raw = legacyRawProduct()
+    raw.metadata = { ...raw.metadata, option_labels: { Size: "Width", Material: "Colour" } }
+    const form = toProductForm(raw)
+
+    const sizeAttr = form.attributes!.find((a) => a.section === "size")!
+    const materialAttr = form.attributes!.find((a) => a.section === "material")!
+    expect(sizeAttr.name).toBe("Size")
+    expect(sizeAttr.label).toBe("Width")
+    expect(materialAttr.name).toBe("Material")
+    expect(materialAttr.label).toBe("Colour")
+
+    // Simulate the admin echo: it submits back exactly the variants
+    // `toProductForm` produced. A save must be a no-op on identity.
+    const match = matchVariants(form.variants as VariantInputV2[], {
+      variants: form.variants as VariantInputV2[],
+      variantIds: form.variantIds,
+    })
+    expect(match.added).toEqual([])
+    expect(match.removed).toEqual([])
+
+    const built = buildProduct(form as never)
+    expect(built.metadata.option_labels).toEqual({ Size: "Width", Material: "Colour" })
+  })
+
   it("prefers stored pg_attributes and re-reads values from product.options", () => {
     const raw = legacyRawProduct()
     raw.metadata = {
@@ -753,6 +783,24 @@ describe("attributes payload", () => {
     expect(built.variants[0]).toMatchObject({ length: 48, width: 30, height: 30 })
   })
 
+  // A converted legacy Size is `text_options`, not `kind: "dimensions"` — its
+  // selected value still carries length/width/height and must reach the
+  // variant, the same as a native dimensions-kind attribute.
+  it("writes variant dims in mm from a text_options attribute value that carries all three dims", () => {
+    const form = {
+      title: "Test Carton", category: "Boxes", sizes: [],
+      attributes: [
+        {
+          section: "size", name: "Size", kind: "text_options",
+          values: [{ value: "24mm", length: 24, width: 30, height: 30, metric: "mm" }],
+        },
+      ],
+      variants: [{ options: { Size: "24mm" }, sku: "TC-3", price: 8 }],
+    }
+    const built = buildProduct(form as never)
+    expect(built.variants[0]).toMatchObject({ length: 24, width: 30, height: 30 })
+  })
+
   it("writes pg_attributes and derived legacy keys to metadata", () => {
     const built = buildProduct(v2form() as never)
     expect(built.metadata.pg_attributes).toHaveLength(2)
@@ -768,7 +816,7 @@ describe("attributes payload", () => {
   it("carries description/setupFee/perUnit through a Printing attribute to metadata.printing and pg_attributes", () => {
     const form = v2form()
     form.attributes.push({
-      section: "type",
+      section: "printing_colour",
       name: "Printing",
       kind: "text_options",
       values: [
