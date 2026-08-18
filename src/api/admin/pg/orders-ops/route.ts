@@ -16,6 +16,7 @@ import {
   ORDER_ITEM_DETAIL_FIELDS,
   orderItemQuantity,
 } from "../../../../utils/order-items"
+import { isPlatformFeeLine } from "../../../../utils/platform-fee-config"
 import {
   assembleStageCounts,
   assignmentMatchWhere,
@@ -293,6 +294,9 @@ export async function GET(
       "items.unit_price",
       "items.tax_lines.rate",
       "items.adjustments.amount",
+      // Where the platform-fee flag lives — without it the fee line is
+      // indistinguishable from a product and lands in the item list below.
+      "items.metadata",
       "shipping_methods.amount",
       ...ORDER_ITEM_DETAIL_FIELDS,
     ],
@@ -325,7 +329,12 @@ export async function GET(
 
   const rows = orders.map((o) => {
     const a = byOrder.get(o.id)
-    const items = o.items || []
+    // The platform fee is a CHARGE riding the cart as a line item — client
+    // rule 2026-08-11: never in any item list or item count. It stays inside
+    // `o.total` (that is what the customer paid); it just isn't a product.
+    const items = (o.items || []).filter(
+      (i): i is NonNullable<typeof i> => i != null && !isPlatformFeeLine(i)
+    )
     return {
       id: o.id,
       display_id: o.display_id,
@@ -342,6 +351,17 @@ export async function GET(
       first_item_variant: items[0]?.variant_title || null,
       items_count: items.length,
       total_quantity: items.reduce((sum, i) => sum + orderItemQuantity(i), 0),
+      // The FULL item list, for the CSV export — the table renders only the
+      // first item, but an export showing one line of a three-line order is
+      // data loss to whoever sums it. Titles fall back the same way as
+      // `first_item_title`; quantities come from `items.detail` via
+      // `orderItemQuantity` (⚠ `i.quantity` itself is undefined on this
+      // query.graph read — see the medusa-order-item-quantity-gotcha memory).
+      items: items.map((i) => ({
+        title: i.product_title || i.title || null,
+        variant: i.variant_title || null,
+        quantity: orderItemQuantity(i),
+      })),
     }
   })
 
