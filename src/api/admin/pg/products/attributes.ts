@@ -1,7 +1,7 @@
 import type { VariantInput } from "./product-form"
 
 /** Represents a storefront customizer section (e.g. size, material, type) */
-export type StorefrontSection = "size" | "material" | "type" | "custom"
+export type StorefrontSection = "size" | "material" | "printing_colour" | "type" | "custom"
 
 /** Kind of attribute (how the value is stored and rendered) */
 export type AttributeKind = "text" | "text_options" | "number" | "dimensions" | "boolean" | "composite"

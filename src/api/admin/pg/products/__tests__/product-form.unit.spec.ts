@@ -813,6 +813,19 @@ describe("attributes payload", () => {
     form.attributes.push({ section: "custom", name: "Texture", kind: "composite", fields: [], values: [] } as never)
     expect(validateProductForm(form as never, "create").some((e) => e.field === "attributes")).toBe(true)
   })
+
+  it("accepts a printing_colour attribute without unrecognised section error", () => {
+    const form = v2form()
+    form.attributes.push({
+      section: "printing_colour",
+      name: "Colour",
+      kind: "text",
+      values: [{ value: "Kraft brown" }],
+    } as never)
+    ;(form.variants[0].options as Record<string, string>).Colour = "Kraft brown"
+    const errors = validateProductForm(form as never, "create")
+    expect(errors.some((e) => e.message.includes("unrecognised section"))).toBe(false)
+  })
 })
 
 describe("matchVariants", () => {

@@ -13,7 +13,7 @@ import {
   type VariantOptions,
 } from "./attributes"
 
-const KNOWN_SECTIONS: StorefrontSection[] = ["size", "material", "type", "custom"]
+const KNOWN_SECTIONS: StorefrontSection[] = ["size", "material", "printing_colour", "type", "custom"]
 const KNOWN_KINDS: AttributeKind[] = [
   "text",
   "text_options",
