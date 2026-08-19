@@ -118,6 +118,7 @@ const CLASS_LABEL: Record<string, string> = {
 }
 
 const VEHICLE_LABEL: Record<string, string> = {
+  van_xs: "Extra Small (XS)",
   van: "Small (S)",
   lcv_m: "Medium (M)",
   lcv_l: "LCV Large Body",

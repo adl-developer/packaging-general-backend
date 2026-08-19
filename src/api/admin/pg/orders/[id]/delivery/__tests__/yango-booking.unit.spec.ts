@@ -70,6 +70,18 @@ describe("buildRequirements", () => {
     ).toEqual({ taxi_class: "cargo", cargo_type: "lcv_m", cargo_loaders: 1 })
   })
 
+  // Accra's XS tariff has no API enum value (probed live 2026-08-19: every
+  // XS spelling → 400 parse error) — our stored `van_xs` books as `van`.
+  it("maps our van_xs onto the API's van", () => {
+    expect(
+      buildRequirements({
+        ...DETAILS,
+        delivery_class: "cargo",
+        vehicle_type: "van_xs",
+      })
+    ).toEqual({ taxi_class: "cargo", cargo_type: "van" })
+  })
+
   it("omits zero loaders even for cargo", () => {
     expect(
       buildRequirements({

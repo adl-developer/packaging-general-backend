@@ -31,11 +31,22 @@ export type OrderStage = (typeof ORDER_STAGES)[number]
 export const DELIVERY_CLASSES = ["express", "courier", "cargo"] as const
 export type DeliveryClass = (typeof DELIVERY_CLASSES)[number]
 
-/** Vehicle body size — mirrors Yango's `cargo_type` values (van / lcv_m /
- *  lcv_l / lcv_xl per the claims/create reference). Only meaningful when
- *  delivery_class is "cargo", but stored unconditionally: the operator's
- *  choice survives a class change instead of being silently wiped. */
-export const VEHICLE_TYPES = ["van", "lcv_m", "lcv_l", "lcv_xl"] as const
+/** Vehicle body size. All but one mirror Yango's `cargo_type` values (van /
+ *  lcv_m / lcv_l / lcv_xl per the claims/create reference). `van_xs` is OURS:
+ *  Accra's tariff displays an XS class (170×110) but the pricing API parses
+ *  only the classic enum (probed live 2026-08-19: `lcv_xs`/`lcv_xs_global`
+ *  → 400 parse error, `van` → parsed), so XS books as `van` — the mapping
+ *  lives in `buildRequirements`, and this distinct stored value keeps the
+ *  operator's actual choice faithful in the UI and timeline. Only meaningful
+ *  when delivery_class is "cargo", but stored unconditionally: the choice
+ *  survives a class change instead of being silently wiped. */
+export const VEHICLE_TYPES = [
+  "van_xs",
+  "van",
+  "lcv_m",
+  "lcv_l",
+  "lcv_xl",
+] as const
 export type VehicleType = (typeof VEHICLE_TYPES)[number]
 
 /**
