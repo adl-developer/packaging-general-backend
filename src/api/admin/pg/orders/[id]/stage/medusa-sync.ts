@@ -18,11 +18,19 @@ import { checkOrderCancelAllowed } from "./cancel-guard"
  * so a single click in the ops dashboard keeps everything downstream in sync:
  *
  *   in_progress        → create fulfillment      (order.fulfillment_created → "processing" email/SMS)
- *   ready_for_delivery → mark shipped            (shipment.created          → "shipped" email/SMS)
+ *   ready_for_delivery → ensure fulfillment, SILENT (packed, awaiting scheduling — nothing has moved)
+ *   scheduled          → ensure fulfillment, SILENT (courier booked for a future pickup)
+ *   in_transit         → mark shipped            (shipment.created          → "shipped" email/SMS)
  *   delivered          → mark delivered          (delivery.created          → "delivered" email/SMS)
  *   cancelled          → cancel order            (order.canceled            → "canceled" email/SMS)
  *   new                → no-op (advisory undo of a mis-click; Medusa actions
  *                        are one-way and are simply skipped if already done)
+ *
+ * ⚠ Behavior change 2026-08-18 (delivery-scheduling flow, Figma 4242:3040):
+ * the "shipped" notification moved from ready_for_delivery to in_transit —
+ * it now fires when the courier actually leaves, not when the goods are
+ * packed. ready_for_delivery and scheduled are internal states with no
+ * customer-visible event of their own.
  *
  * Each action is a catch-up: skipping stages still lands the order in the
  * right Medusa state (e.g. jumping new → delivered creates the fulfillment
@@ -142,7 +150,16 @@ export async function syncMedusaToStage(
       return
     }
 
-    case "ready_for_delivery": {
+    case "ready_for_delivery":
+    case "scheduled": {
+      // Packed / courier booked — internal states. The fulfillment exists so
+      // stock and reservations settle, but the customer hears nothing until
+      // the goods actually move (in_transit).
+      await ensureFulfillment(true)
+      return
+    }
+
+    case "in_transit": {
       const fulfillments = await ensureFulfillment(true)
       for (const f of fulfillments) {
         if (f.shipped_at) continue

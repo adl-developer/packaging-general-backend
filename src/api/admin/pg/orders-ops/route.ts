@@ -327,6 +327,32 @@ export async function GET(
     : []
   const byOrder = new Map(assignments.map((a) => [a.order_id, a]))
 
+  // "Updated by" (2026-08-18) — the LATEST activity per order, because many
+  // users can work one order: the column shows who touched it last, and the
+  // full per-person history lives in the dialog's Activity History tab.
+  // One query for the page, newest-first, then first-seen-wins per order.
+  // take: 20 × page size bounds it; an order with more than ~everyone's
+  // activity above it in the window falls back to "—", which the operator
+  // resolves by opening the timeline.
+  const recentActivities = orders.length
+    ? await orderOps.listOrderActivities(
+        { order_id: orders.map((o) => o.id) },
+        { order: { created_at: "DESC" }, take: orders.length * 20 }
+      )
+    : []
+  const latestByOrder = new Map<
+    string,
+    { actor_name: string | null; created_at: Date | string }
+  >()
+  for (const act of recentActivities) {
+    if (!latestByOrder.has(act.order_id)) {
+      latestByOrder.set(act.order_id, {
+        actor_name: act.actor_name,
+        created_at: act.created_at,
+      })
+    }
+  }
+
   const rows = orders.map((o) => {
     const a = byOrder.get(o.id)
     // The platform fee is a CHARGE riding the cart as a line item — client
@@ -347,6 +373,24 @@ export async function GET(
       stage: (a?.stage ?? "new") as OrderStage,
       assigned_to_id: a?.assigned_to_id ?? null,
       assigned_to_name: a?.assigned_to_name ?? null,
+      updated_by_name: latestByOrder.get(o.id)?.actor_name ?? null,
+      updated_by_at: latestByOrder.get(o.id)?.created_at ?? null,
+      delivery: {
+        delivery_class: a?.delivery_class ?? null,
+        vehicle_type: a?.vehicle_type ?? null,
+        loaders: a?.loaders ?? null,
+        pickup_date: a?.pickup_date ?? null,
+        pickup_time: a?.pickup_time ?? null,
+        delivery_time: a?.delivery_time ?? null,
+        driver_note: a?.driver_note ?? null,
+        scheduled_at: a?.scheduled_at ?? null,
+        yango_claim_id: a?.yango_claim_id ?? null,
+        yango_status: a?.yango_status ?? null,
+        yango_price: a?.yango_price ?? null,
+        yango_currency: a?.yango_currency ?? null,
+        yango_tracking_url: a?.yango_tracking_url ?? null,
+        booked_at: a?.booked_at ?? null,
+      },
       first_item_title: items[0]?.product_title || items[0]?.title || null,
       first_item_variant: items[0]?.variant_title || null,
       items_count: items.length,

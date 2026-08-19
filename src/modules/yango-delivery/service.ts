@@ -200,7 +200,7 @@ class YangoFulfillmentProviderService extends AbstractFulfillmentProviderService
       }
     }
 
-    const payload: CheckPriceRequest = this.buildPricingPayload(dest, items)
+    const payload: CheckPriceRequest = this.buildCheckPricePayload(dest, items)
 
     try {
       const res = await this.client_.checkPrice(payload)
@@ -357,7 +357,39 @@ class YangoFulfillmentProviderService extends AbstractFulfillmentProviderService
 
   // ── helpers ───────────────────────────────────────────────────────────────
 
-  private buildPricingPayload(dest: DestinationContact, items: YangoItem[]): CheckPriceRequest {
+  /**
+   * check-price payload — the FLAT shape the live API accepts (validated
+   * 2026-08-19; the nested claims shape 400s here). Items are slimmed to
+   * quantity/weight/size, which is all pricing reads.
+   */
+  private buildCheckPricePayload(
+    dest: DestinationContact,
+    items: YangoItem[]
+  ): CheckPriceRequest {
+    return {
+      items: items.map((i) => ({
+        quantity: i.quantity,
+        weight: i.weight,
+        ...(i.size ? { size: i.size } : {}),
+      })),
+      route_points: [
+        {
+          id: 1,
+          coordinates: [this.options_.warehouse.lng, this.options_.warehouse.lat],
+          fullname: this.options_.warehouse.address || "Accra",
+        },
+        {
+          id: 2,
+          coordinates: [dest.coords[0], dest.coords[1]],
+          fullname: dest.address,
+        },
+      ],
+      requirements: { taxi_class: this.options_.defaultTaxiClass },
+      due: computeScheduledPickup(this.options_.pickupLeadHours),
+    }
+  }
+
+  private buildPricingPayload(dest: DestinationContact, items: YangoItem[]): ClaimCreateRequest {
     const due = computeScheduledPickup(this.options_.pickupLeadHours)
     const requirements: ClientRequirements = {
       taxi_class: this.options_.defaultTaxiClass,

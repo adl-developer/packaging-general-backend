@@ -15,6 +15,17 @@ export const ACTIVITY_TYPES = [
   "refunded",
   "cancelled",
   "cancel_failed_after_refund",
+  // Delivery scheduling (Delivery Setup dialog, 2026-08-18). "delivery_updated"
+  // = details saved as a draft; "delivery_scheduled" = Mark Scheduled clicked.
+  // Distinct types so the Activity History reads as a real audit trail —
+  // every save shows who and when, not just the final schedule.
+  "delivery_updated",
+  "delivery_scheduled",
+  // Yango booking (2026-08-19): a real courier was booked / that booking was
+  // cancelled (with any fee noted in `detail`). Distinct from the scheduling
+  // types above — scheduling is our intent, booking is Yango's commitment.
+  "delivery_booked",
+  "delivery_booking_cancelled",
 ] as const
 
 export type ActivityType = (typeof ACTIVITY_TYPES)[number]

@@ -226,6 +226,24 @@ export async function GET(
       assigned_to_name: assignment.assigned_to_name ?? null,
       claimed_at: assignment.claimed_at ?? null,
     },
+    // Delivery Setup fields (Figma 4242:7174) — same shape as the list
+    // route's `delivery` block so the two payloads read identically.
+    delivery: {
+      delivery_class: assignment.delivery_class ?? null,
+      vehicle_type: assignment.vehicle_type ?? null,
+      loaders: assignment.loaders ?? null,
+      pickup_date: assignment.pickup_date ?? null,
+      pickup_time: assignment.pickup_time ?? null,
+      delivery_time: assignment.delivery_time ?? null,
+      driver_note: assignment.driver_note ?? null,
+      scheduled_at: assignment.scheduled_at ?? null,
+      yango_claim_id: assignment.yango_claim_id ?? null,
+      yango_status: assignment.yango_status ?? null,
+      yango_price: assignment.yango_price ?? null,
+      yango_currency: assignment.yango_currency ?? null,
+      yango_tracking_url: assignment.yango_tracking_url ?? null,
+      booked_at: assignment.booked_at ?? null,
+    },
     activities: activities.map((a: any) => ({
       id: a.id,
       type: a.type,

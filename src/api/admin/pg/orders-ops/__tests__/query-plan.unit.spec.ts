@@ -255,6 +255,8 @@ describe("assembleStageCounts", () => {
     new: 3,
     in_progress: 2,
     ready_for_delivery: 1,
+    scheduled: 0,
+    in_transit: 0,
     delivered: 5,
     cancelled: 0,
   }

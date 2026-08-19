@@ -8,6 +8,7 @@ import type {
   Claim,
   ClaimCreateRequest,
   PerformerPositionResponse,
+  TariffsResponse,
   TrackingLinksResponse,
 } from "./types"
 
@@ -73,9 +74,36 @@ export class YangoClient {
     return this.post("/b2b/cargo/integration/v2/check-price", payload)
   }
 
-  /** Create a claim in the `new`/`estimating` state. */
-  async createClaim(payload: ClaimCreateRequest): Promise<Claim> {
-    return this.post("/b2b/cargo/integration/v2/claims/create", payload)
+  /**
+   * Create a claim in the `new`/`estimating` state.
+   *
+   * ⚠ `request_id` is the idempotency key and the reference requires it:
+   * every claim needs its own unique value, and REUSING one returns the
+   * existing claim instead of creating a second. Callers who might retry
+   * (the booking step) should pass a stable id per booking attempt —
+   * e.g. derived from the fulfillment id — so a network retry can't
+   * dispatch two couriers. Left to default only in throwaway contexts.
+   */
+  async createClaim(
+    payload: ClaimCreateRequest,
+    requestId?: string
+  ): Promise<Claim> {
+    const rid = requestId ?? crypto.randomUUID()
+    return this.post(
+      `/b2b/cargo/integration/v2/claims/create?request_id=${encodeURIComponent(rid)}`,
+      payload
+    )
+  }
+
+  /**
+   * Delivery methods/tariffs available at a geographic point — the reference
+   * says the published class/vehicle lists vary by city, so this is how the
+   * Accra list is discovered rather than assumed. Read-only.
+   */
+  async getTariffs(startPoint: [number, number]): Promise<TariffsResponse> {
+    return this.post("/b2b/cargo/integration/v2/tariffs", {
+      start_point: startPoint,
+    })
   }
 
   /** Read claim state. Use this for status polling. */

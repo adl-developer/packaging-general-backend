@@ -7,6 +7,8 @@ export const ORDER_STAGES = [
   "new",
   "in_progress",
   "ready_for_delivery",
+  "scheduled",
+  "in_transit",
   "delivered",
   "cancelled",
 ] as const
@@ -17,6 +19,8 @@ export const STAGE_LABELS: Record<OrderStage, string> = {
   new: "New",
   in_progress: "In Progress",
   ready_for_delivery: "Ready for Delivery",
+  scheduled: "Scheduled",
+  in_transit: "In Transit",
   delivered: "Delivered",
   cancelled: "Cancelled",
 }
@@ -28,15 +32,22 @@ export const STAGE_COLORS: Record<
   new: "blue",
   in_progress: "orange",
   ready_for_delivery: "purple",
+  scheduled: "purple",
+  in_transit: "orange",
   delivered: "green",
   cancelled: "red",
 }
 
-/** Forward transitions offered as the primary action button. */
+/** Forward transitions offered as the primary action button.
+ *  `scheduled` is reachable only from the portal's Delivery Setup dialog
+ *  (it requires delivery details), so this widget's chain skips it:
+ *  ready_for_delivery advances straight to in_transit. */
 export const NEXT_STAGE: Partial<Record<OrderStage, OrderStage>> = {
   new: "in_progress",
   in_progress: "ready_for_delivery",
-  ready_for_delivery: "delivered",
+  ready_for_delivery: "in_transit",
+  scheduled: "in_transit",
+  in_transit: "delivered",
 }
 
 export type OrderAssignmentDTO = {

@@ -1,0 +1,155 @@
+import {
+  bookingDestination,
+  bookingItems,
+  buildClaimPayload,
+  buildQuotePayload,
+  buildRequirements,
+  claimPrice,
+} from "../yango-booking"
+
+const WAREHOUSE = {
+  address: "14 Ring Road East",
+  city: "Accra",
+  phone: "+233200000000",
+  lat: 5.5712,
+  lng: -0.1812,
+}
+
+const DETAILS = {
+  delivery_class: "courier",
+  vehicle_type: null,
+  loaders: null,
+  pickup_date: "2026-08-20",
+  pickup_time: "09:30",
+  driver_note: "Call on arrival",
+}
+
+describe("bookingDestination", () => {
+  it("reads the checkout map pin from address metadata", () => {
+    const dest = bookingDestination({
+      shipping_address: {
+        first_name: "Ama",
+        last_name: "Mensah",
+        phone: "+233551234567",
+        address_1: "12 Test Road",
+        city: "Accra",
+        metadata: { lat: 5.60371, lng: -0.18701 },
+      },
+    })
+    expect(dest).toEqual({
+      name: "Ama Mensah",
+      phone: "+233551234567",
+      address: "12 Test Road, Accra",
+      // [lng, lat] — lon FIRST. Validated live: [lat, lon] → no_zone_id.
+      coords: [-0.18701, 5.60371],
+    })
+  })
+
+  it("returns null without a pin — Yango cannot geocode", () => {
+    expect(
+      bookingDestination({
+        shipping_address: { address_1: "Somewhere", metadata: {} },
+      })
+    ).toBeNull()
+    expect(bookingDestination({ shipping_address: null })).toBeNull()
+  })
+})
+
+describe("buildRequirements", () => {
+  it("sends cargo_type and loaders ONLY for the cargo class", () => {
+    expect(
+      buildRequirements({ ...DETAILS, vehicle_type: "van", loaders: 1 })
+    ).toEqual({ taxi_class: "courier" })
+    expect(
+      buildRequirements({
+        ...DETAILS,
+        delivery_class: "cargo",
+        vehicle_type: "lcv_m",
+        loaders: 1,
+      })
+    ).toEqual({ taxi_class: "cargo", cargo_type: "lcv_m", cargo_loaders: 1 })
+  })
+
+  it("omits zero loaders even for cargo", () => {
+    expect(
+      buildRequirements({
+        ...DETAILS,
+        delivery_class: "cargo",
+        vehicle_type: "van",
+        loaders: 0,
+      })
+    ).toEqual({ taxi_class: "cargo", cargo_type: "van" })
+  })
+})
+
+describe("buildQuotePayload", () => {
+  it("builds the FLAT validated shape with warehouse first", () => {
+    const dest = {
+      name: "Ama",
+      phone: "+233551234567",
+      address: "12 Test Road, Accra",
+      coords: [-0.18701, 5.60371] as [number, number],
+    }
+    const q = buildQuotePayload(WAREHOUSE, dest, DETAILS, 3)
+    expect(q.route_points).toEqual([
+      {
+        id: 1,
+        coordinates: [-0.1812, 5.5712],
+        fullname: "14 Ring Road East, Accra",
+      },
+      { id: 2, coordinates: [-0.18701, 5.60371], fullname: "12 Test Road, Accra" },
+    ])
+    expect(q.items).toEqual([{ quantity: 3, weight: 0.5 }])
+    expect(q.due).toBe("2026-08-20T09:30:00Z")
+    // The flat shape has NO nested address/contact — that is the claims
+    // shape, and sending it here 400s (validated live 2026-08-19).
+    expect(JSON.stringify(q)).not.toContain("contact")
+  })
+})
+
+describe("buildClaimPayload", () => {
+  const dest = {
+    name: "Ama Mensah",
+    phone: "+233551234567",
+    address: "12 Test Road, Accra",
+    coords: [-0.18701, 5.60371] as [number, number],
+  }
+
+  it("builds the nested quickstart shape with contacts and due", () => {
+    const c = buildClaimPayload(
+      WAREHOUSE,
+      dest,
+      DETAILS,
+      bookingItems([{ title: "Pizza Box", quantity: 30, unit_price: 5.5 }]),
+      { id: "order_1", display: "PG-2026-002" }
+    )
+    expect(c.route_points).toHaveLength(2)
+    expect(c.route_points[0].type).toBe("source")
+    expect(c.route_points[0].contact.phone).toBe("+233200000000")
+    expect(c.route_points[1].type).toBe("destination")
+    expect(c.route_points[1].external_order_id).toBe("PG-2026-002")
+    expect(c.route_points[1].address.comment).toBe("Call on arrival")
+    expect(c.due).toBe("2026-08-20T09:30:00Z")
+    expect(c.referral_source).toBe("order_1")
+    expect(c.items[0]).toMatchObject({
+      title: "Pizza Box",
+      quantity: 30,
+      cost_value: "6",
+      cost_currency: "GHS",
+      pickup_point: 1,
+      dropoff_point: 2,
+    })
+  })
+})
+
+describe("claimPrice", () => {
+  it("prefers the offer, falls back to final_price", () => {
+    expect(
+      claimPrice({ pricing: { offer: { price: "45.20" }, currency: "GHS" } })
+    ).toEqual({ price: "45.20", currency: "GHS" })
+    expect(
+      claimPrice({ pricing: { final_price: "50.00", currency: "GHS" } })
+    ).toEqual({ price: "50.00", currency: "GHS" })
+    expect(claimPrice({})).toEqual({ price: null, currency: null })
+  })
+})

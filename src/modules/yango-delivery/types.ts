@@ -69,17 +69,41 @@ export interface ClientRequirements {
   /** "express" | "courier" | "cargo" (and same-day variants per region). */
   taxi_class: string
   cargo_loaders?: number
-  cargo_type?: "van" | "lcv_m" | "lcv_l"
+  /** Body size for the cargo rate — van(S)/lcv_m(M)/lcv_l(L)/lcv_xl(XL).
+   *  ⚠ Accra offers only van + lcv_m as of 2026-08-19 (live tariffs). */
+  cargo_type?: "van" | "lcv_m" | "lcv_l" | "lcv_xl"
   pro_courier?: boolean
   assign_robot?: boolean
 }
 
+/**
+ * ⚠ VALIDATED LIVE 2026-08-19 — check-price does NOT take the claims/create
+ * shape. Sending nested `route_points[].address`/`contact` returns an opaque
+ * 400 "Unknown error". The accepted shape (bisected against the real API):
+ * flat points `{id, coordinates, fullname}`, slim items, `requirements`.
+ * Coordinates are [lon, lat] — [lat, lon] resolves to the ocean and returns
+ * `no_zone_id`.
+ */
+export interface CheckPricePoint {
+  id: number
+  /** [longitude, latitude] — lon FIRST. */
+  coordinates: LatLng
+  fullname: string
+}
+
+export interface CheckPriceItem {
+  quantity: number
+  /** kg */
+  weight?: number
+  /** metres */
+  size?: { length: number; width: number; height: number }
+}
+
 export interface CheckPriceRequest {
-  items: YangoItem[]
-  route_points: RoutePoint[]
+  items?: CheckPriceItem[]
+  route_points: CheckPricePoint[]
   requirements?: ClientRequirements
-  client_requirements?: ClientRequirements
-  /** Deferred pickup (ISO-8601). Yango supports scheduling Express + Cargo. */
+  /** Deferred pickup (ISO-8601). Accepted by the live API (validated). */
   due?: string
   skip_door_to_door?: boolean
   payment_method?: { type: "agent" | "card"; id?: string }
@@ -94,7 +118,18 @@ export interface CheckPriceResponse {
   currency_rules?: { code: string; sign: string; template: string }
 }
 
-export interface ClaimCreateRequest extends CheckPriceRequest {
+/** claims/create keeps the FULL nested shape (route points with address +
+ *  contact, items with pickup/dropoff points) — unlike check-price above.
+ *  Still doc-derived: unvalidated until the first real booking (needs the
+ *  account's offer engine active, see yango-validate.mjs). */
+export interface ClaimCreateRequest {
+  items: YangoItem[]
+  route_points: RoutePoint[]
+  client_requirements?: ClientRequirements
+  requirements?: ClientRequirements
+  due?: string
+  skip_door_to_door?: boolean
+  payment_method?: { type: "agent" | "card"; id?: string }
   /** Free-form merchant comment shown to the courier. */
   comment?: string
   shipping_document?: string
@@ -194,6 +229,24 @@ export interface CancelRequest {
   id: string
   version: number
   cancel_state: "free" | "paid"
+}
+
+/**
+ * `POST /v2/tariffs` — what delivery classes and cargo body sizes exist at a
+ * geographic point. Shape follows the published reference loosely; treated as
+ * advisory data and always logged raw by the validation script, because
+ * discovering the true Accra shape is the point of calling it.
+ */
+export interface TariffsResponse {
+  available_tariffs?: Array<{
+    /** e.g. "express" | "courier" | "cargo" */
+    name?: string
+    title?: string
+    minimal_price?: number | string
+    supported_requirements?: Array<Record<string, unknown>>
+    [k: string]: unknown
+  }>
+  [k: string]: unknown
 }
 
 export interface PerformerPositionResponse {

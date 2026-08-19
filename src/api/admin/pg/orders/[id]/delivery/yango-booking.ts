@@ -1,0 +1,292 @@
+import type { MedusaContainer } from "@medusajs/framework/types"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { YangoClient } from "../../../../../../modules/yango-delivery/client"
+import type {
+  CheckPriceRequest,
+  ClaimCreateRequest,
+  YangoItem,
+} from "../../../../../../modules/yango-delivery/types"
+import {
+  readBusinessLocation,
+  type BusinessLocation,
+} from "../../../settings/business-location"
+import { composeDue } from "./compose-due"
+
+/**
+ * Yango booking support for the delivery route — the pieces between "the
+ * operator clicked" and "the claim exists".
+ *
+ * Follows the quickstart flow (delivery.yango.com/docs/en/api/express/
+ * quickstart): claims/create → poll claims/info until the claim carries an
+ * offer (`ready_for_approval`) → claims/accept starts the courier search.
+ * `check-price` (the flat-shape estimator, validated live 2026-08-19) backs
+ * the non-committal quote shown BEFORE the operator confirms; the claim's own
+ * offer at accept time is the authoritative price and is what gets persisted.
+ *
+ * Payload builders are pure and unit-tested; everything touching the
+ * container lives in small resolvers the route composes.
+ */
+
+// ── container resolvers ─────────────────────────────────────────────────────
+
+type YangoProviderShape = {
+  isEnabled?: () => boolean
+  client_?: YangoClient | null
+}
+
+/**
+ * A usable Yango client, or null when no token is configured.
+ *
+ * Prefers the provider's own client, but ⚠ the provider gates itself on the
+ * ENV warehouse coords (`YANGO_WAREHOUSE_LAT/LNG`) — a leftover from before
+ * Business Location moved to Settings — so with token-only config it boots
+ * disabled. The booking path reads its warehouse from Settings and only
+ * needs the TOKEN, so it falls back to constructing a client directly.
+ * (Found live 2026-08-19: token set, quote still "not configured".)
+ */
+let fallbackClient: YangoClient | null = null
+export function resolveYangoClient(container: MedusaContainer): YangoClient | null {
+  try {
+    const svc = container.resolve<YangoProviderShape>("fp_yango_yango")
+    if (svc?.isEnabled?.() && svc.client_) return svc.client_
+  } catch {
+    /* provider not registered */
+  }
+  const token = process.env.YANGO_OAUTH_TOKEN
+  if (!token) return null
+  if (!fallbackClient) {
+    fallbackClient = new YangoClient({
+      oauthToken: token,
+      baseUrl: process.env.YANGO_BASE_URL || undefined,
+    })
+  }
+  return fallbackClient
+}
+
+/** Business Location from Settings, falling back to YANGO_WAREHOUSE_* env —
+ *  see settings/business-location.ts for why Settings owns this. */
+export async function resolveWarehouse(
+  container: MedusaContainer
+): Promise<BusinessLocation | null> {
+  const query = container.resolve(ContainerRegistrationKeys.QUERY)
+  const {
+    data: [store],
+  } = await query.graph({ entity: "store", fields: ["id", "metadata"] })
+  return readBusinessLocation(
+    (store?.metadata as Record<string, unknown> | null) ?? null
+  ).location
+}
+
+// ── order-side extraction (pure) ────────────────────────────────────────────
+
+export type BookingDestination = {
+  name: string
+  phone: string
+  address: string
+  /** [lng, lat] — lon FIRST (validated live: [lat, lon] → no_zone_id). */
+  coords: [number, number]
+}
+
+/** The customer stop, from the order's shipping address. Coordinates come
+ *  from the checkout map pin (metadata lat/lng) — Yango has no geocoder, so
+ *  no pin means no booking, full stop. */
+export function bookingDestination(order: {
+  shipping_address?: {
+    first_name?: string | null
+    last_name?: string | null
+    phone?: string | null
+    address_1?: string | null
+    city?: string | null
+    metadata?: Record<string, unknown> | null
+  } | null
+}): BookingDestination | null {
+  const addr = order.shipping_address
+  if (!addr) return null
+  const meta = addr.metadata ?? {}
+  const lat = Number(meta.lat ?? meta.latitude)
+  const lng = Number(meta.lng ?? meta.longitude ?? meta.lon)
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null
+  return {
+    name:
+      [addr.first_name, addr.last_name].filter(Boolean).join(" ") || "Customer",
+    phone: addr.phone ?? "",
+    address:
+      [addr.address_1, addr.city].filter(Boolean).join(", ") || "Accra",
+    coords: [lng, lat],
+  }
+}
+
+export type BookingLine = { title: string; quantity: number; unit_price: number }
+
+/** Items for the claim. ⚠ Weight defaults to 0.5 kg/unit — the catalog's
+ *  weights are unaudited (roadmap business item); revisit before quoting
+ *  weight-sensitive cargo. */
+export function bookingItems(lines: BookingLine[]): YangoItem[] {
+  if (!lines.length) {
+    return [
+      {
+        pickup_point: 1,
+        dropoff_point: 2,
+        title: "Order",
+        quantity: 1,
+        cost_value: "0",
+        cost_currency: "GHS",
+        weight: 0.5,
+      },
+    ]
+  }
+  return lines.map((l) => ({
+    pickup_point: 1,
+    dropoff_point: 2,
+    title: l.title.slice(0, 100),
+    quantity: Math.max(1, Math.floor(l.quantity)),
+    cost_value: String(Math.max(0, Math.round(l.unit_price))),
+    cost_currency: "GHS",
+    weight: 0.5,
+  }))
+}
+
+// ── payload builders (pure) ─────────────────────────────────────────────────
+
+export type BookingDetails = {
+  delivery_class: string
+  vehicle_type?: "van" | "lcv_m" | "lcv_l" | "lcv_xl" | null
+  loaders?: number | null
+  pickup_date: string
+  pickup_time: string
+  driver_note?: string | null
+}
+
+/** cargo_type/cargo_loaders ride ONLY on the cargo class — Yango's pricing
+ *  parser rejects/ignores them elsewhere (validated live: they are
+ *  cargo-rate parameters). */
+export function buildRequirements(details: BookingDetails) {
+  return {
+    taxi_class: details.delivery_class,
+    ...(details.delivery_class === "cargo" && details.vehicle_type
+      ? { cargo_type: details.vehicle_type }
+      : {}),
+    ...(details.delivery_class === "cargo" &&
+    details.loaders != null &&
+    details.loaders > 0
+      ? { cargo_loaders: details.loaders }
+      : {}),
+  }
+}
+
+/** The FLAT estimator payload (shape validated live 2026-08-19). */
+export function buildQuotePayload(
+  warehouse: BusinessLocation,
+  dest: BookingDestination,
+  details: BookingDetails,
+  itemCount: number
+): CheckPriceRequest {
+  return {
+    items: [{ quantity: Math.max(1, itemCount), weight: 0.5 }],
+    route_points: [
+      {
+        id: 1,
+        coordinates: [warehouse.lng, warehouse.lat],
+        fullname: `${warehouse.address}, ${warehouse.city}`,
+      },
+      { id: 2, coordinates: dest.coords, fullname: dest.address },
+    ],
+    requirements: buildRequirements(details),
+    ...(composeDue(details.pickup_date, details.pickup_time)
+      ? { due: composeDue(details.pickup_date, details.pickup_time)! }
+      : {}),
+  }
+}
+
+/** The NESTED claims/create payload (quickstart shape; validated at first
+ *  real booking — the account's offer engine must be active first). */
+export function buildClaimPayload(
+  warehouse: BusinessLocation,
+  dest: BookingDestination,
+  details: BookingDetails,
+  items: YangoItem[],
+  orderRef: { id: string; display: string }
+): ClaimCreateRequest {
+  const due = composeDue(details.pickup_date, details.pickup_time)
+  return {
+    items,
+    route_points: [
+      {
+        point_id: 1,
+        visit_order: 1,
+        type: "source",
+        address: {
+          fullname: `${warehouse.address}, ${warehouse.city}`,
+          coordinates: [warehouse.lng, warehouse.lat],
+          country: "Ghana",
+          city: warehouse.city,
+        },
+        contact: {
+          name: "Packaging General",
+          phone: warehouse.phone || "",
+        },
+      },
+      {
+        point_id: 2,
+        visit_order: 2,
+        type: "destination",
+        address: {
+          fullname: dest.address,
+          coordinates: dest.coords,
+          country: "Ghana",
+          city: "Accra",
+          ...(details.driver_note ? { comment: details.driver_note } : {}),
+        },
+        contact: { name: dest.name, phone: dest.phone },
+        external_order_id: orderRef.display,
+      },
+    ],
+    client_requirements: buildRequirements(details),
+    ...(due ? { due } : {}),
+    comment: details.driver_note || `Order ${orderRef.display}`,
+    referral_source: orderRef.id,
+  }
+}
+
+// ── claim polling ───────────────────────────────────────────────────────────
+
+/** Poll claims/info until the claim carries an offer (quickstart step 2).
+ *  `ready_for_approval` = offer ready; estimating_failed/failed = no offer.
+ *  ~10s cap: longer means the API is misbehaving and the operator should
+ *  retry rather than hold an open request. */
+export async function pollUntilOffer(client: YangoClient, claimId: string) {
+  const deadline = Date.now() + 10_000
+  for (;;) {
+    const claim = await client.getClaim(claimId)
+    if (claim.status === "ready_for_approval" || claim.status === "accepted") {
+      return claim
+    }
+    if (claim.status === "estimating_failed" || claim.status === "failed") {
+      throw new Error(
+        `Yango could not price this delivery (status=${claim.status}). ` +
+          "Check the pickup and delivery pins are correct and try again."
+      )
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `Yango is still estimating claim ${claimId} — try again in a moment.`
+      )
+    }
+    await new Promise((r) => setTimeout(r, 1_000))
+  }
+}
+
+/** The claim's own price, wherever this account surfaces it. */
+export function claimPrice(claim: {
+  pricing?: {
+    offer?: { price?: string }
+    final_price?: string
+    currency?: string
+  }
+}): { price: string | null; currency: string | null } {
+  return {
+    price:
+      claim.pricing?.offer?.price ?? claim.pricing?.final_price ?? null,
+    currency: claim.pricing?.currency ?? null,
+  }
+}

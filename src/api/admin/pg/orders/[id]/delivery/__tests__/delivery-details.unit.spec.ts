@@ -1,0 +1,143 @@
+import {
+  deliveryBodySchema,
+  deliveryDetailsSchema,
+  describeDelivery,
+  missingForSchedule,
+} from "../delivery-details"
+
+describe("deliveryDetailsSchema", () => {
+  it("accepts a full valid payload", () => {
+    const parsed = deliveryDetailsSchema.safeParse({
+      delivery_class: "cargo",
+      vehicle_type: "lcv_m",
+      loaders: 2,
+      pickup_date: "2026-08-20",
+      pickup_time: "14:30",
+      delivery_time: "16:00",
+      driver_note: "Call on arrival",
+    })
+    expect(parsed.success).toBe(true)
+  })
+
+  it("accepts an empty draft (all fields optional)", () => {
+    expect(deliveryDetailsSchema.safeParse({}).success).toBe(true)
+  })
+
+  it("accepts explicit nulls (clearing a field)", () => {
+    const parsed = deliveryDetailsSchema.safeParse({
+      delivery_time: null,
+      driver_note: null,
+    })
+    expect(parsed.success).toBe(true)
+  })
+
+  it.each([
+    ["loaders above Yango's cap", { loaders: 3 }],
+    ["negative loaders", { loaders: -1 }],
+    ["fractional loaders", { loaders: 1.5 }],
+    ["a non-ISO pickup date", { pickup_date: "20/08/2026" }],
+    ["a 12h pickup time", { pickup_time: "2:30 PM" }],
+    ["an out-of-range time", { pickup_time: "25:00" }],
+    ["an unknown delivery class", { delivery_class: "moto" }],
+    ["an unknown vehicle type", { vehicle_type: "truck" }],
+    ["a driver note over 500 chars", { driver_note: "x".repeat(501) }],
+  ])("rejects %s", (_label, patch) => {
+    expect(deliveryDetailsSchema.safeParse(patch).success).toBe(false)
+  })
+
+  it("coerces string loaders from form input", () => {
+    const parsed = deliveryDetailsSchema.safeParse({ loaders: "2" })
+    expect(parsed.success).toBe(true)
+    if (parsed.success) expect(parsed.data.loaders).toBe(2)
+  })
+})
+
+describe("deliveryBodySchema", () => {
+  it("requires a known action", () => {
+    expect(
+      deliveryBodySchema.safeParse({ action: "teleport", delivery: {} }).success
+    ).toBe(false)
+    expect(
+      deliveryBodySchema.safeParse({ action: "save", delivery: {} }).success
+    ).toBe(true)
+  })
+
+  it("lets quote/book/cancel_booking omit the delivery object", () => {
+    for (const action of ["quote", "book", "cancel_booking"]) {
+      const parsed = deliveryBodySchema.safeParse({ action })
+      expect(parsed.success).toBe(true)
+      if (parsed.success) expect(parsed.data.delivery).toEqual({})
+    }
+  })
+
+  it("carries acknowledged_fee for cancel_booking", () => {
+    const parsed = deliveryBodySchema.safeParse({
+      action: "cancel_booking",
+      acknowledged_fee: true,
+    })
+    expect(parsed.success).toBe(true)
+    if (parsed.success) expect(parsed.data.acknowledged_fee).toBe(true)
+  })
+})
+
+describe("missingForSchedule", () => {
+  const complete = {
+    delivery_class: "courier",
+    vehicle_type: "van",
+    pickup_date: "2026-08-20",
+    pickup_time: "09:00",
+  }
+
+  it("passes when the four starred fields are present", () => {
+    expect(missingForSchedule(complete)).toBeNull()
+  })
+
+  it("names every missing field, not just the first", () => {
+    const msg = missingForSchedule({})
+    expect(msg).toContain("pick-up date")
+    expect(msg).toContain("pick-up time")
+    expect(msg).toContain("delivery class")
+    // No class chosen → cargo not chosen → vehicle is NOT demanded.
+    expect(msg).not.toContain("vehicle type")
+  })
+
+  // cargo_type is a cargo-rate parameter — Yango ignores it for express and
+  // courier, so only cargo requires a vehicle (user decision 2026-08-19).
+  it("requires a vehicle only for the cargo class", () => {
+    const noVehicle = { ...complete, vehicle_type: null }
+    expect(missingForSchedule(noVehicle)).toBeNull() // courier
+    expect(
+      missingForSchedule({ ...noVehicle, delivery_class: "express" })
+    ).toBeNull()
+    expect(
+      missingForSchedule({ ...noVehicle, delivery_class: "cargo" })
+    ).toContain("vehicle type")
+  })
+})
+
+describe("describeDelivery", () => {
+  it("composes the activity summary in human labels, not API codes", () => {
+    expect(
+      describeDelivery({
+        delivery_class: "cargo",
+        vehicle_type: "lcv_l",
+        loaders: 2,
+        pickup_date: "2026-08-20",
+        pickup_time: "14:30",
+      })
+    ).toBe("Cargo · LCV Large Body · 2 loaders · pickup 2026-08-20 14:30")
+  })
+
+  it("falls back to the raw code for an unknown value", () => {
+    expect(describeDelivery({ vehicle_type: "hovercraft" })).toBe("hovercraft")
+  })
+
+  it("singularises one loader and skips zero", () => {
+    expect(describeDelivery({ loaders: 1 })).toBe("1 loader")
+    expect(describeDelivery({ loaders: 0 })).toBe("details saved")
+  })
+
+  it("falls back when nothing is set", () => {
+    expect(describeDelivery({})).toBe("details saved")
+  })
+})
