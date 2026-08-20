@@ -89,6 +89,12 @@ async function call(name, path, body) {
     /* leave raw */
   }
   console.log(`← HTTP ${res.status} in ${Date.now() - started}ms`)
+  // Yango support asks for these to find a request in their logs — print on
+  // every call so any run of this script can be quoted in a ticket verbatim.
+  const trace = res.headers.get("x-yatraceid")
+  const reqId = res.headers.get("x-yarequestid")
+  if (trace || reqId)
+    console.log(`  x-yatraceid: ${trace ?? "—"} · x-yarequestid: ${reqId ?? "—"}`)
   console.log(json ? JSON.stringify(json, null, 2) : text.slice(0, 2000))
   return { ok: res.ok, status: res.status, json }
 }
