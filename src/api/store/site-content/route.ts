@@ -4,6 +4,7 @@ import {
   readBusinessHours,
   readLegalDoc,
 } from "../../admin/pg/settings/site-content"
+import { readAbout } from "../../admin/pg/settings/about"
 
 /**
  * GET /store/site-content
@@ -36,5 +37,8 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     terms: readLegalDoc(metadata, "terms"),
     privacy: readLegalDoc(metadata, "privacy"),
     business_hours: readBusinessHours(metadata),
+    // The about defaults ARE the live page (no dual-render rule like the
+    // legal documents) — the storefront renders whatever comes back here.
+    about: readAbout(metadata),
   })
 }

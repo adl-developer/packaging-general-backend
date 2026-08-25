@@ -16,6 +16,14 @@ import {
   type BusinessHours,
   type LegalDoc,
 } from "../site-content"
+import {
+  ABOUT_KEY,
+  aboutMediaOrigin,
+  normalizeAbout,
+  readAbout,
+  validateAbout,
+  type AboutContent,
+} from "../about"
 
 /**
  * Site content — Settings → Terms & Conditions / Privacy Policy / Business
@@ -47,6 +55,7 @@ export async function GET(
     terms: readLegalDoc(metadata, "terms"),
     privacy: readLegalDoc(metadata, "privacy"),
     business_hours: readBusinessHours(metadata),
+    about: readAbout(metadata),
   })
 }
 
@@ -54,6 +63,7 @@ type PostBody = {
   terms?: Partial<LegalDoc>
   privacy?: Partial<LegalDoc>
   business_hours?: BusinessHours
+  about?: AboutContent
 }
 
 export async function POST(
@@ -92,6 +102,16 @@ export async function POST(
       return
     }
     update[BUSINESS_HOURS_KEY] = body.business_hours
+  }
+
+  if (body.about !== undefined) {
+    // The founder-photo host rule fires on writes only — see validateAbout.
+    const errors = validateAbout(body.about, { mediaOrigin: aboutMediaOrigin() })
+    if (errors.length) {
+      res.status(400).json({ message: errors[0].message, errors })
+      return
+    }
+    update[ABOUT_KEY] = normalizeAbout(body.about)
   }
 
   if (Object.keys(update).length === 0) {
@@ -139,5 +159,6 @@ export async function POST(
     terms: readLegalDoc(metadata, "terms"),
     privacy: readLegalDoc(metadata, "privacy"),
     business_hours: readBusinessHours(metadata),
+    about: readAbout(metadata),
   })
 }
