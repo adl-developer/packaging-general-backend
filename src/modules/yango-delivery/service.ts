@@ -13,6 +13,7 @@ import type {
 } from "@medusajs/types"
 
 import { YangoApiError, YangoClient } from "./client"
+import { quoteCurrency } from "./types"
 import type {
   CheckPriceRequest,
   ClaimCreateRequest,
@@ -212,7 +213,7 @@ class YangoFulfillmentProviderService extends AbstractFulfillmentProviderService
       this.quoteCache_.set(cacheKey, {
         expiresAt: Date.now() + QUOTE_CACHE_TTL_MS,
         price: withMarkup,
-        currency: res.currency,
+        currency: quoteCurrency(res),
       })
       return {
         calculated_amount: withMarkup,

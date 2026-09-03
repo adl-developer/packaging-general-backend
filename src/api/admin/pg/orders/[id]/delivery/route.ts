@@ -12,6 +12,7 @@ import { ORDER_OPS_MODULE } from "../../../../../../modules/order-ops"
 import type OrderOpsModuleService from "../../../../../../modules/order-ops/service"
 import { YangoApiError } from "../../../../../../modules/yango-delivery/client"
 import {
+  quoteCurrency,
   TERMINAL_STATUSES,
   type ClaimStatus,
 } from "../../../../../../modules/yango-delivery/types"
@@ -177,7 +178,19 @@ export async function POST(
           order!.items?.length ?? 1
         )
       )
-      res.json({ enabled: true, price: quote.price, currency: quote.currency })
+      res.json({
+        enabled: true,
+        price: quote.price,
+        currency: quoteCurrency(quote),
+        // Extras the live API sends (validated 2026-09-03) — the dialog shows
+        // "~46 min · 18.4 km" beside the price so the operator can sanity-
+        // check the route the quote is for.
+        eta_minutes: quote.eta != null ? Math.round(quote.eta) : null,
+        distance_km:
+          quote.distance_meters != null
+            ? Math.round(quote.distance_meters / 100) / 10
+            : null,
+      })
     } catch (e) {
       res.json({ enabled: true, price: null, currency: null, error: yangoMessage(e) })
     }

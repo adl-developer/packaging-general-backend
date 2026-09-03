@@ -109,13 +109,29 @@ export interface CheckPriceRequest {
   payment_method?: { type: "agent" | "card"; id?: string }
 }
 
+/**
+ * ⚠ VALIDATED LIVE 2026-09-03 (account funded): the price is a decimal
+ * string in MAJOR units ("43.200000" = GHS 43.20 — an 18 km courier run;
+ * pesewas would read 4320), and the currency arrives as
+ * `currency_rules.code`, NOT a top-level `currency` field. Read it via
+ * `quoteCurrency()` below, never `res.currency`.
+ */
 export interface CheckPriceResponse {
-  /** Quoted price in major units of `currency`. */
+  /** Quoted price, decimal string, MAJOR units. */
   price: string
-  currency: string
-  /** Some accounts return a no-VAT field too. */
+  /** Not sent by the live API — kept optional for forward-compat only. */
+  currency?: string
   price_raw?: string
-  currency_rules?: { code: string; sign: string; template: string }
+  currency_rules?: { code: string; sign?: string; template?: string; text?: string }
+  distance_meters?: number
+  /** Minutes. */
+  eta?: number
+  zone_id?: string
+}
+
+/** The quote's currency code, wherever the account surfaces it. */
+export function quoteCurrency(res: CheckPriceResponse): string {
+  return res.currency_rules?.code ?? res.currency ?? "GHS"
 }
 
 /** claims/create keeps the FULL nested shape (route points with address +

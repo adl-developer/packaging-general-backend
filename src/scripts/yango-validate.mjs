@@ -145,13 +145,16 @@ if (tariffs.ok && tariffs.json?.available_tariffs) {
 }
 
 if (price.ok && price.json?.price != null) {
-  pass(`Quote: ${price.json.price} ${price.json.currency ?? "?"}`)
+  // Currency is `currency_rules.code` on the live API (validated 2026-09-03).
+  const cur = price.json.currency_rules?.code ?? price.json.currency ?? "?"
+  pass(`Quote: ${price.json.price} ${cur}` +
+    (price.json.eta != null ? ` · ~${Math.round(price.json.eta)} min` : "") +
+    (price.json.distance_meters != null ? ` · ${(price.json.distance_meters / 1000).toFixed(1)} km` : ""))
   console.log(
-    "  ⚠ UNITS CHECK — a cross-town 5 kg courier run should be tens of cedis." +
-      "\n    If this number is in the thousands, the API quotes MINOR units and" +
-      "\n    calculatePrice() must divide by 100 before showing customers a price."
+    "  UNITS: confirmed MAJOR (2026-09-03: GHS 43.20 for an 18 km courier run)." +
+      "\n    A number in the thousands here would mean the API changed to minor units."
   )
-  pass("check-price accepted our payload shape, including `due` — the types.ts caveat is settled.")
+  pass("check-price accepted our payload shape, including `due`.")
 } else if (
   price.status === 409 &&
   price.json?.code === "errors.suitable_offer_not_found"
