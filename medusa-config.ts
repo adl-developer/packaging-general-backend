@@ -200,8 +200,9 @@ module.exports = defineConfig({
     // (smtp.sendgrid.net, user "apikey", pass = SendGrid API key).
     { resolve: "./src/modules/email" },
 
-    // ── Transactional SMS (Twilio by default) ────────────────────────────
-    // Disabled until SMS_ENABLED=true + Twilio creds are set. See .env.template.
+    // ── Transactional SMS (Arkesel) + WhatsApp (Twilio) ──────────────────
+    // Disabled until SMS_ENABLED=true + provider creds are set. Owns the
+    // sms_message delivery-tracking table (needs db:migrate). See .env.template.
     { resolve: "./src/modules/sms" },
 
     // ── Order ops: worker claim/assignment + 5-stage flow + activity log ─

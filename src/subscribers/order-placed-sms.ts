@@ -57,6 +57,7 @@ export default async function orderPlacedSmsHandler({
     order.shipping_address?.first_name || order.customer?.first_name || null
 
   await smsSvc.sendOrderConfirmation(phone, {
+    orderId: order.id,
     orderNumber: number,
     name,
     total: Number(order.total || 0),

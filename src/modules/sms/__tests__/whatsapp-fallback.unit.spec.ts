@@ -111,9 +111,8 @@ describe("SmsModuleService — WhatsApp templated send", () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it("skips when SMS_PROVIDER is not twilio (even with WhatsApp creds set)", async () => {
-    process.env.SMS_PROVIDER = "arkesel"
-    process.env.SMS_API_KEY = "ak_test" // so the arkesel config gate is satisfied
+  it("skips when WHATSAPP_PROVIDER is off (even with Twilio creds set)", async () => {
+    process.env.WHATSAPP_PROVIDER = "off"
     const fetchMock = okFetch()
     ;(global as any).fetch = fetchMock
     const svc = makeService()

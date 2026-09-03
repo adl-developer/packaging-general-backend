@@ -1,5 +1,7 @@
 import { Logger } from "@medusajs/framework/types"
+import { MedusaService } from "@medusajs/framework/utils"
 
+import SmsMessage from "./models/sms-message"
 import {
   orderPlacedSms,
   orderStatusSms,
@@ -17,6 +19,8 @@ export type SendSmsInput = {
   body: string
   /** Tag for logging/telemetry only. */
   tag?: string
+  /** Owning order, recorded on the sms_message row for the admin. */
+  orderId?: string
 }
 
 export type SendSmsResult = {
@@ -35,25 +39,62 @@ export type SendTemplatedInput = {
   variables?: Record<string, string>
   /** Tag for logging/telemetry only. */
   tag?: string
+  /** Owning order, recorded on the sms_message row for the admin. */
+  orderId?: string
+}
+
+export type DeliveryStatusInput = {
+  provider: SmsProvider
+  /** The gateway's message id (Arkesel UUID / Twilio SM… sid). */
+  providerId: string
+  /** Provider status string, any case (stored lower-cased). */
+  status: string
 }
 
 /** Supported SMS gateways. All are plain HTTPS REST — no SDK needed.
- *  `twilio` is the project default. Arkesel/Hubtel/mNotify are Ghana-local
- *  alternatives kept behind the same interface. `log` writes the message to
- *  the logger instead of sending (dev/CI). */
-type SmsProvider = "twilio" | "arkesel" | "hubtel" | "mnotify" | "log"
+ *  `twilio` is the historical default; `arkesel` is the Ghana gateway the
+ *  project moved to on 2026-09-03. Hubtel/mNotify are kept behind the same
+ *  interface. `log` writes the message to the logger instead of sending
+ *  (dev/CI). */
+export type SmsProvider = "twilio" | "arkesel" | "hubtel" | "mnotify" | "log"
+
+/** WhatsApp channel providers. Only Twilio (Messaging Service + Content
+ *  Templates) is implemented; `off` disables the channel. An Arkesel/KOVA IQ
+ *  adapter is the planned phase 2. */
+type WhatsappProvider = "twilio" | "off"
+
+/** Human reason for the bodiless HTTP errors Arkesel's v2 API documents. */
+const ARKESEL_HTTP_REASONS: Record<number, string> = {
+  401: "authentication failed",
+  402: "insufficient balance",
+  403: "inactive gateway",
+  422: "validation error",
+}
 
 /**
  * Shared SMS service. Wraps an SMS gateway so subscribers/routes can send
  * transactional text messages without knowing the provider. Mirrors the email
  * module: provider-agnostic, disabled-by-default, and NEVER throws on send.
  *
- * Twilio is the project default (set by the client). Config (all from env):
+ * Every accepted message is recorded as an `sms_message` row (provider id,
+ * order, tag, status) so a provider delivery callback can update it later
+ * and the admin can show per-order notification status. Recording never
+ * blocks a send — a DB failure is logged and the message still counts as sent.
+ *
+ * Config (all from env):
  *   SMS_ENABLED                 ("false" disables sending — logs only; default off until creds set)
  *   SMS_PROVIDER                twilio | arkesel | hubtel | mnotify | log   (default: twilio)
  *   SMS_SENDER_ID               Alphanumeric sender ID for the Ghana-local gateways, <=11 chars (default "PackGen")
  *
- *   ── Twilio (default) ──
+ *   ── Arkesel (current production gateway) ──
+ *   SMS_API_KEY                 Arkesel API key (dashboard → SMS API)
+ *   SMS_SANDBOX                 "true" → Arkesel sandbox: accepted + visible in the SMS history, never
+ *                               forwarded to the networks, never billed. Use on staging / first deploy.
+ *   SMS_CALLBACK_SECRET         Unguessable token; with MEDUSA_BACKEND_URL set, every send registers
+ *                               <MEDUSA_BACKEND_URL>/webhooks/arkesel/sms-status/<secret> as the
+ *                               delivery-report callback. Unset → no callback, rows stay "sent".
+ *
+ *   ── Twilio (SMS fallback provider + WhatsApp channel) ──
  *   TWILIO_ACCOUNT_SID          Account SID (ACxx…) — always required; identifies the account in the request URL
  *   TWILIO_API_KEY_SID          API Key SID (SKxx…)   ┐ PREFERRED auth. Scoped + rotatable;
  *   TWILIO_API_KEY_SECRET       API Key secret         ┘ used as Basic-auth user:pass when both set.
@@ -61,26 +102,30 @@ type SmsProvider = "twilio" | "arkesel" | "hubtel" | "mnotify" | "log"
  *   TWILIO_FROM                 Sending number in E.164 (+1…) or an approved alphanumeric sender ID
  *   TWILIO_MESSAGING_SERVICE_SID Optional Messaging Service SID (MGxx…) used instead of TWILIO_FROM
  *
- *   ── Ghana-local alternatives ──
- *   SMS_API_KEY                 Arkesel / mNotify api key
+ *   ── WhatsApp channel (independent of SMS_PROVIDER) ──
+ *   WHATSAPP_ENABLED            "true" switches the WhatsApp-first path on
+ *   WHATSAPP_PROVIDER           twilio | off (default: twilio)
+ *
+ *   ── Other Ghana-local alternatives ──
+ *   SMS_API_KEY                 also used by mNotify
  *   SMS_CLIENT_ID               Hubtel client id
  *   SMS_CLIENT_SECRET           Hubtel client secret
  *
  *   FRONTEND_URL                Storefront base URL (used for the track-order link)
- *
- * For Twilio in Ghana an approved sender (number or alphanumeric ID) is
- * required; until creds are set keep SMS_ENABLED unset/false so the rest of
- * the flow runs cleanly.
  */
-class SmsModuleService {
+class SmsModuleService extends MedusaService({ SmsMessage }) {
   protected readonly logger_?: Logger
   protected readonly provider_: SmsProvider
+  protected readonly whatsappProvider_: WhatsappProvider
   protected readonly senderId_: string
   protected configError_: string | null = null
 
-  constructor({ logger }: Deps) {
-    this.logger_ = logger
+  constructor(container: Deps & Record<string, unknown>) {
+    // eslint-disable-next-line prefer-rest-params
+    super(...arguments)
+    this.logger_ = container.logger
     this.provider_ = (process.env.SMS_PROVIDER || "twilio") as SmsProvider
+    this.whatsappProvider_ = (process.env.WHATSAPP_PROVIDER || "twilio") as WhatsappProvider
     this.senderId_ = (process.env.SMS_SENDER_ID || "PackGen").slice(0, 11)
 
     if (this.provider_ !== "log") {
@@ -124,14 +169,14 @@ class SmsModuleService {
    * account + a Messaging Service SID are present. The Messaging Service must be
    * configured in the Twilio console with a WhatsApp sender + an SMS sender and
    * channel fallback enabled — Twilio then performs WhatsApp→SMS fallback.
-   * Independent of SMS_ENABLED (that gate covers our own free-text SMS path).
-   * Requires the Twilio provider: the templated path is a direct Twilio call,
-   * so a non-twilio SMS_PROVIDER must not silently route order messages here.
+   * Independent of SMS_ENABLED and of SMS_PROVIDER: the WhatsApp channel has
+   * its own provider switch (WHATSAPP_PROVIDER) so SMS can run on Arkesel while
+   * WhatsApp stays on Twilio.
    */
   isWhatsappEnabled(): boolean {
     return (
       process.env.WHATSAPP_ENABLED === "true" &&
-      this.provider_ === "twilio" &&
+      this.whatsappProvider_ === "twilio" &&
       !!process.env.TWILIO_ACCOUNT_SID &&
       SmsModuleService.hasTwilioAuth_() &&
       !!process.env.TWILIO_MESSAGING_SERVICE_SID
@@ -158,6 +203,15 @@ class SmsModuleService {
     const user = useApiKey ? keySid : process.env.TWILIO_ACCOUNT_SID
     const pass = useApiKey ? keySecret : process.env.TWILIO_AUTH_TOKEN
     return Buffer.from(`${user}:${pass}`).toString("base64")
+  }
+
+  /** Delivery-report URL registered with Arkesel per send, or null when the
+   *  callback is not configured. The secret is the only guard on that route. */
+  private static arkeselCallbackUrl_(): string | null {
+    const base = process.env.MEDUSA_BACKEND_URL
+    const secret = process.env.SMS_CALLBACK_SECRET
+    if (!base || !secret) return null
+    return `${base.replace(/\/+$/, "")}/webhooks/arkesel/sms-status/${encodeURIComponent(secret)}`
   }
 
   /**
@@ -220,6 +274,14 @@ class SmsModuleService {
       this.logger_?.info?.(
         `[sms] sent ${input.tag || "whatsapp"} → ${msisdn} via whatsapp/messaging-service${json?.sid ? ` (${json.sid})` : ""}`
       )
+      await this.record_({
+        provider: "twilio",
+        provider_id: json?.sid ?? null,
+        order_id: input.orderId ?? null,
+        tag: input.tag ?? null,
+        recipient: msisdn,
+        status: "sent",
+      })
       return { sent: true, id: json?.sid }
     } catch (err: any) {
       const msg = err?.message || String(err)
@@ -286,12 +348,62 @@ class SmsModuleService {
       this.logger_?.info?.(
         `[sms] sent ${input.tag || "sms"} → ${msisdn} via ${this.provider_}${id ? ` (${id})` : ""}`
       )
+      if (this.provider_ !== "log") {
+        await this.record_({
+          provider: this.provider_,
+          provider_id: id ?? null,
+          order_id: input.orderId ?? null,
+          tag: input.tag ?? null,
+          recipient: msisdn,
+          status: "sent",
+        })
+      }
       return { sent: true, id }
     } catch (err: any) {
       const msg = err?.message || String(err)
       this.logger_?.error?.(`[sms] send failed (${input.tag || "sms"}): ${msg}`)
       return { sent: false, error: msg }
     }
+  }
+
+  /** Persist an accepted message. Never throws — the send already happened. */
+  private async record_(row: {
+    provider: SmsProvider
+    provider_id: string | null
+    order_id: string | null
+    tag: string | null
+    recipient: string
+    status: string
+  }): Promise<void> {
+    try {
+      await this.createSmsMessages(row)
+    } catch (err: any) {
+      this.logger_?.warn?.(
+        `[sms] could not record ${row.tag || "message"} (${row.provider_id || "no id"}): ${err?.message || err}`
+      )
+    }
+  }
+
+  /**
+   * Apply a provider delivery report to the recorded message. Returns
+   * "updated" when a row matched, "unknown" otherwise (the route answers 200
+   * either way so the provider stops retrying). Throws on DB failure — the
+   * route's error handler turns that into a 500, which IS what we want the
+   * provider to retry.
+   */
+  async recordDeliveryStatus(input: DeliveryStatusInput): Promise<"updated" | "unknown"> {
+    const [row] = await this.listSmsMessages({
+      provider: input.provider,
+      provider_id: input.providerId,
+    })
+    if (!row) return "unknown"
+    const status = input.status.toLowerCase()
+    await this.updateSmsMessages({
+      id: row.id,
+      status,
+      delivered_at: status === "delivered" ? new Date() : null,
+    })
+    return "updated"
   }
 
   /** Provider dispatch. Throws on transport/API failure so `send` can log it. */
@@ -334,24 +446,52 @@ class SmsModuleService {
       }
 
       case "arkesel": {
+        // Arkesel SMS v2 (developers.arkesel.com, verified 2026-09-03):
+        //   POST https://sms.arkesel.com/api/v2/sms/send, header `api-key`,
+        //   body { sender (<=11 chars), message, recipients: ["233…"],
+        //         sandbox?: true, callback_url?: string }
+        //   200 → { status: "success", data: [ { recipient, id }, …,
+        //                                       { "invalid numbers": [...] } ] }
+        //   401/402/403/422/500 → { status: "error", message } (body may be empty)
+        const payload: Record<string, unknown> = {
+          sender: this.senderId_,
+          message: body,
+          recipients: [msisdn],
+        }
+        if (process.env.SMS_SANDBOX === "true") payload.sandbox = true
+        const callbackUrl = SmsModuleService.arkeselCallbackUrl_()
+        if (callbackUrl) payload.callback_url = callbackUrl
+
         const res = await fetch("https://sms.arkesel.com/api/v2/sms/send", {
           method: "POST",
           headers: {
             "api-key": process.env.SMS_API_KEY as string,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({
-            sender: this.senderId_,
-            message: body,
-            recipients: [msisdn],
-          }),
+          body: JSON.stringify(payload),
         })
         const json: any = await res.json().catch(() => ({}))
         if (!res.ok || (json?.status && json.status !== "success")) {
-          throw new Error(json?.message || `Arkesel HTTP ${res.status}`)
+          const reason = ARKESEL_HTTP_REASONS[res.status]
+          throw new Error(
+            json?.message || `Arkesel HTTP ${res.status}${reason ? ` (${reason})` : ""}`
+          )
         }
-        return json?.data?.[0]?.id || json?.data?.id
 
+        // A 200 is per-request, not per-recipient: a bad number comes back as
+        // an "invalid numbers" entry in `data` with no id. Never treat that as
+        // sent — the customer would silently get nothing.
+        const rows: any[] = Array.isArray(json?.data) ? json.data : []
+        const accepted = rows.filter((r) => r && typeof r.id === "string" && r.id)
+        const hit =
+          accepted.find((r) => r.recipient === msisdn) ??
+          (accepted.length === 1 ? accepted[0] : undefined)
+        if (hit) return hit.id
+        const invalid: string[] = rows.flatMap((r) => r?.["invalid numbers"] ?? [])
+        if (invalid.includes(msisdn)) {
+          throw new Error(`Arkesel rejected ${msisdn} as an invalid number`)
+        }
+        throw new Error("Arkesel returned no message id for the recipient")
       }
 
       case "mnotify": {
@@ -400,7 +540,7 @@ class SmsModuleService {
 
   async sendOrderConfirmation(
     to: string,
-    ctx: OrderSmsContext & { total?: number; currencyCode?: string }
+    ctx: OrderSmsContext & { total?: number; currencyCode?: string; orderId?: string }
   ) {
     const contentSid = process.env.TWILIO_CONTENT_SID_ORDER_CONFIRMATION
     if (this.isWhatsappEnabled() && contentSid) {
@@ -409,25 +549,42 @@ class SmsModuleService {
         variables["2"] = formatAmount(ctx.total, ctx.currencyCode)
       }
       if (ctx.trackUrl) variables["3"] = ctx.trackUrl
-      return this.sendTemplated({ to, contentSid, variables, tag: "order-confirmation" })
+      return this.sendTemplated({
+        to,
+        contentSid,
+        variables,
+        tag: "order-confirmation",
+        orderId: ctx.orderId,
+      })
     }
-    return this.send({ to, body: orderPlacedSms(ctx), tag: "order-confirmation" })
+    return this.send({
+      to,
+      body: orderPlacedSms(ctx),
+      tag: "order-confirmation",
+      orderId: ctx.orderId,
+    })
   }
 
   async sendOrderStatusUpdate(
     to: string,
     status: OrderSmsStatus,
-    ctx: OrderSmsContext
+    ctx: OrderSmsContext & { orderId?: string }
   ) {
     const contentSid = SmsModuleService.contentSidForStatus(status)
     if (this.isWhatsappEnabled() && contentSid) {
       const variables: Record<string, string> = { "1": ctx.orderNumber }
       if (ctx.trackUrl) variables["2"] = ctx.trackUrl
-      return this.sendTemplated({ to, contentSid, variables, tag: `order-${status}` })
+      return this.sendTemplated({
+        to,
+        contentSid,
+        variables,
+        tag: `order-${status}`,
+        orderId: ctx.orderId,
+      })
     }
     const body = orderStatusSms(status, ctx)
     if (!body) return { sent: false, skipped: true, error: `no template for "${status}"` }
-    return this.send({ to, body, tag: `order-${status}` })
+    return this.send({ to, body, tag: `order-${status}`, orderId: ctx.orderId })
   }
 }
 

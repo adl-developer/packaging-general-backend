@@ -120,6 +120,7 @@ export default async function orderStatusSmsHandler({
   const number = formatOrderNumber(order.display_id, order.created_at, order.id)
 
   await smsSvc.sendOrderStatusUpdate(phone, mapped.status, {
+    orderId: order.id,
     orderNumber: number,
     name: order.shipping_address?.first_name || order.customer?.first_name || null,
     // Opaque token link — no order number/email in the URL.
