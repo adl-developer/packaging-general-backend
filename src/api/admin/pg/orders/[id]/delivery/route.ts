@@ -25,6 +25,7 @@ import {
   missingForSchedule,
 } from "./delivery-details"
 import {
+  bookingBlocker,
   bookingDestination,
   bookingItems,
   buildClaimPayload,
@@ -227,6 +228,11 @@ export async function POST(
       })
       return
     }
+    const blocker = bookingBlocker(warehouse, dest)
+    if (blocker) {
+      res.status(400).json({ message: blocker })
+      return
+    }
     const activeClaim =
       assignment.yango_claim_id &&
       !TERMINAL_STATUSES.has((assignment.yango_status ?? "") as ClaimStatus)
@@ -310,8 +316,12 @@ export async function POST(
         type: "delivery_booked",
         actor_id: actor.id,
         actor_name: actor.name,
+        // "GHS 40.80", not the API's "40.8000 GHS" — the timeline is read by
+        // people.
         detail: `${describeDelivery(merged)}${
-          price ? ` · ${price} ${currency ?? ""}`.trimEnd() : ""
+          price && Number.isFinite(Number(price))
+            ? ` · ${currency ?? "GHS"} ${Number(price).toFixed(2)}`
+            : ""
         }`,
       })
       res.json({ assignment: updated, price, currency })
@@ -320,7 +330,10 @@ export async function POST(
         res.status(400).json({ message: e.message })
         return
       }
-      res.status(502).json({ message: yangoMessage(e) })
+      // 409, not 502: Yango refused (external state), and the admin only
+      // renders backend messages for 4xx — a 502 would show the generic
+      // "Something went wrong" and hide the reason (seen live 2026-09-03).
+      res.status(409).json({ message: yangoMessage(e) })
     }
     return
   }
@@ -372,7 +385,10 @@ export async function POST(
       })
       res.json({ assignment: updated })
     } catch (e) {
-      res.status(502).json({ message: yangoMessage(e) })
+      // 409, not 502: Yango refused (external state), and the admin only
+      // renders backend messages for 4xx — a 502 would show the generic
+      // "Something went wrong" and hide the reason (seen live 2026-09-03).
+      res.status(409).json({ message: yangoMessage(e) })
     }
     return
   }
@@ -459,6 +475,13 @@ function yangoMessage(e: unknown): string {
         "Yango does not serve one of these locations — check both map pins",
     }
     if (code && KNOWN[code]) return KNOWN[code]
+    // A 400 from Yango is a parse/validation error whose `message` names the
+    // offending path ("Parse error at pos 307, path 'requirements.cargo_type'
+    // …") — that IS the operator-useful sentence, so pass it through.
+    const upstream = (e.body as { message?: string } | null)?.message
+    if (e.status === 400 && upstream && upstream !== code) {
+      return `Yango rejected the booking: ${upstream.slice(0, 300)}`
+    }
     return `Yango refused the request (${e.status}${code ? ` · ${code}` : ""}).`
   }
   return e instanceof Error ? e.message : "Yango request failed."

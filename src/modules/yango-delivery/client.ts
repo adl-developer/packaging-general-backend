@@ -106,17 +106,25 @@ export class YangoClient {
     })
   }
 
+  // ⚠ LIVE-VALIDATED 2026-09-03 (first real booking): the claim-scoped
+  // endpoints take `claim_id` as a QUERY parameter, not in the body —
+  // sending it in the body returns 400 "Missing claim_id in query". Matches
+  // the published reference (`POST /v2/claims/info?claim_id=…`).
+
   /** Read claim state. Use this for status polling. */
   async getClaim(claimId: string): Promise<Claim> {
-    return this.post("/b2b/cargo/integration/v2/claims/info", { claim_id: claimId })
+    return this.post(
+      `/b2b/cargo/integration/v2/claims/info?claim_id=${encodeURIComponent(claimId)}`,
+      {}
+    )
   }
 
   /** Confirm a `ready_for_approval` claim — moves it to `accepted`. */
   async acceptClaim(claimId: string, version: number): Promise<Claim> {
-    return this.post("/b2b/cargo/integration/v2/claims/accept", {
-      claim_id: claimId,
-      version,
-    })
+    return this.post(
+      `/b2b/cargo/integration/v2/claims/accept?claim_id=${encodeURIComponent(claimId)}`,
+      { version }
+    )
   }
 
   /** Get the public tracking links for a claim (post-acceptance). */
@@ -126,16 +134,18 @@ export class YangoClient {
 
   /** Read the current cancel state + fee (call BEFORE attempting cancel). */
   async getCancelInfo(claimId: string): Promise<CancelInfoResponse> {
-    return this.post("/b2b/cargo/integration/v2/claims/cancel-info", { claim_id: claimId })
+    return this.post(
+      `/b2b/cargo/integration/v2/claims/cancel-info?claim_id=${encodeURIComponent(claimId)}`,
+      {}
+    )
   }
 
   /** Cancel a previously accepted claim. */
   async cancelClaim(req: CancelRequest): Promise<Claim> {
-    return this.post("/b2b/cargo/integration/v2/claims/cancel", {
-      claim_id: req.id,
-      version: req.version,
-      cancel_state: req.cancel_state,
-    })
+    return this.post(
+      `/b2b/cargo/integration/v2/claims/cancel?claim_id=${encodeURIComponent(req.id)}`,
+      { version: req.version, cancel_state: req.cancel_state }
+    )
   }
 
   /** Live courier position — only meaningful between `performer_found` and `delivered`. */

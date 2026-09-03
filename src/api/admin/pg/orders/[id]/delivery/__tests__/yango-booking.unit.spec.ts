@@ -1,10 +1,12 @@
 import {
+  bookingBlocker,
   bookingDestination,
   bookingItems,
   buildClaimPayload,
   buildQuotePayload,
   buildRequirements,
   claimPrice,
+  yangoPhone,
 } from "../yango-booking"
 
 const WAREHOUSE = {
@@ -151,6 +153,50 @@ describe("buildClaimPayload", () => {
       pickup_point: 1,
       dropoff_point: 2,
     })
+  })
+})
+
+// First live booking (2026-09-03) was rejected on an EMPTY warehouse phone:
+// Yango validates contact phones against [0-9 ()\-+]+.
+describe("yangoPhone / bookingBlocker", () => {
+  it("keeps only Yango's allowed characters", () => {
+    expect(yangoPhone("+233 (0)55 123-4567")).toBe("+233 (0)55 123-4567")
+    expect(yangoPhone("+233 55 123 4567 ext. 2")).toBe("+233 55 123 4567  2")
+    expect(yangoPhone("call me")).toBeNull()
+    expect(yangoPhone("")).toBeNull()
+    expect(yangoPhone(null)).toBeNull()
+  })
+
+  const dest = {
+    name: "Ama",
+    phone: "+233551234567",
+    address: "12 Test Road, Accra",
+    coords: [-0.18701, 5.60371] as [number, number],
+  }
+
+  it("refuses to book without a pickup phone, naming where to fix it", () => {
+    expect(bookingBlocker({ ...WAREHOUSE, phone: null }, dest)).toMatch(
+      /Business Location/
+    )
+    expect(bookingBlocker(WAREHOUSE, dest)).toBeNull()
+  })
+
+  it("refuses when the customer phone is unusable", () => {
+    expect(bookingBlocker(WAREHOUSE, { ...dest, phone: "" })).toMatch(
+      /customer's phone/
+    )
+  })
+
+  it("never sends an unsanitised phone in the claim", () => {
+    const c = buildClaimPayload(
+      { ...WAREHOUSE, phone: "+233 20 000 0000 (office)" },
+      { ...dest, phone: "055-123-4567 pls" },
+      DETAILS,
+      bookingItems([]),
+      { id: "o", display: "PG-1" }
+    )
+    expect(c.route_points[0].contact.phone).toBe("+233 20 000 0000 ()")
+    expect(c.route_points[1].contact.phone).toBe("055-123-4567")
   })
 })
 

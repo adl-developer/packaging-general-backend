@@ -91,9 +91,22 @@ export default async function pollYangoStatuses(container: MedusaContainer) {
         logger.info?.(
           `[yango-poll] order ${a.order_id}: ${a.yango_status ?? "—"} → ${claim.status}`
         )
+        // The tracking page only exists once a courier is assigned —
+        // tracking-links returns bare route points before that (seen live
+        // 2026-09-03), so the booking stores null and we fill it in here on
+        // the first status change that has one.
+        let tracking = a.yango_tracking_url ?? null
+        if (!tracking) {
+          try {
+            tracking = (await client.getTrackingLinks(claimId)).sharing_url ?? null
+          } catch {
+            /* still not available — try again next tick */
+          }
+        }
         await orderOps.updateOrderAssignments({
           id: a.id,
           yango_status: claim.status,
+          ...(tracking ? { yango_tracking_url: tracking } : {}),
         })
 
         if (

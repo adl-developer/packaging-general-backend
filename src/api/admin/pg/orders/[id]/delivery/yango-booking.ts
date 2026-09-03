@@ -213,8 +213,36 @@ export function buildQuotePayload(
   }
 }
 
-/** The NESTED claims/create payload (quickstart shape; validated at first
- *  real booking — the account's offer engine must be active first). */
+/**
+ * Yango validates every contact phone against `[0-9 ()\-+]+` (first live
+ * booking, 2026-09-03: an EMPTY warehouse phone was rejected as
+ * "value doesn't match pattern"). Strip anything else; return null when
+ * nothing usable remains so the caller can refuse with a real reason
+ * instead of relaying an opaque 400.
+ */
+export function yangoPhone(raw: string | null | undefined): string | null {
+  const cleaned = (raw ?? "").replace(/[^0-9 ()\-+]/g, "").trim()
+  return /\d/.test(cleaned) ? cleaned : null
+}
+
+/**
+ * Why a booking cannot be sent yet — the operator-facing precondition
+ * checks that a bare payload build would otherwise surface as a Yango 400.
+ */
+export function bookingBlocker(
+  warehouse: BusinessLocation,
+  dest: BookingDestination
+): string | null {
+  if (!yangoPhone(warehouse.phone))
+    return "Yango needs a pickup contact phone — set the pickup phone in Settings → Business Location first."
+  if (!yangoPhone(dest.phone))
+    return "The customer's phone number is missing or unusable — Yango requires one for the delivery contact."
+  return null
+}
+
+/** The NESTED claims/create payload (quickstart shape). Live-validated
+ *  2026-09-03 up to the phone rule above; the account's offer engine must
+ *  be active (funded) for the create to succeed. */
 export function buildClaimPayload(
   warehouse: BusinessLocation,
   dest: BookingDestination,
@@ -238,7 +266,7 @@ export function buildClaimPayload(
         },
         contact: {
           name: "Packaging General",
-          phone: warehouse.phone || "",
+          phone: yangoPhone(warehouse.phone) ?? "",
         },
       },
       {
@@ -252,7 +280,7 @@ export function buildClaimPayload(
           city: "Accra",
           ...(details.driver_note ? { comment: details.driver_note } : {}),
         },
-        contact: { name: dest.name, phone: dest.phone },
+        contact: { name: dest.name, phone: yangoPhone(dest.phone) ?? "" },
         external_order_id: orderRef.display,
       },
     ],
