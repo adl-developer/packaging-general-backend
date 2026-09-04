@@ -1,11 +1,18 @@
-import type { MedusaContainer } from "@medusajs/framework/types"
-import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import type { ILockingModule, MedusaContainer } from "@medusajs/framework/types"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { YangoClient } from "../../../../../../modules/yango-delivery/client"
-import type {
-  CheckPriceRequest,
-  ClaimCreateRequest,
-  YangoItem,
+import {
+  TERMINAL_STATUSES,
+  type CheckPriceRequest,
+  type ClaimCreateRequest,
+  type ClaimStatus,
+  type YangoItem,
 } from "../../../../../../modules/yango-delivery/types"
+import {
+  orderItemQuantity,
+  orderItemUnitPrice,
+} from "../../../../../../utils/order-items"
+import { isPlatformFeeLine } from "../../../../../../utils/platform-fee-config"
 import {
   readBusinessLocation,
   type BusinessLocation,
@@ -317,6 +324,99 @@ export async function pollUntilOffer(client: YangoClient, claimId: string) {
     }
     await new Promise((r) => setTimeout(r, 1_000))
   }
+}
+
+// ── booking start decision (pure) ───────────────────────────────────────────
+
+export type BookingStart =
+  | { mode: "booked"; claimId: string }
+  | { mode: "resume"; claimId: string }
+  | { mode: "create"; requestId: string }
+
+/**
+ * What a Book click should do given the FRESH assignment row (re-read under
+ * the lock, never the one loaded at the top of the request):
+ *
+ *   booked  → a live, ACCEPTED claim exists — refuse, cancel it first.
+ *   resume  → a claim exists that is neither terminal nor accepted (a
+ *             previous attempt died between create and accept). Skip
+ *             create; poll + accept the claim we already have. This is the
+ *             partial-failure recovery the review found missing.
+ *   create  → no usable claim. Reuse the stored request_id ONLY when no
+ *             claim ever came back for it (create itself failed); once a
+ *             claim id is stored — even a failed one — the next attempt is
+ *             a NEW intent and gets a new id, otherwise Yango keeps handing
+ *             back the same dead claim forever.
+ */
+export function decideBookingStart(fresh: {
+  yango_claim_id?: string | null
+  yango_status?: string | null
+  yango_request_id?: string | null
+  booked_at?: Date | string | null
+}, newId: () => string): BookingStart {
+  const status = (fresh.yango_status ?? "") as ClaimStatus
+  const live = Boolean(fresh.yango_claim_id) && !TERMINAL_STATUSES.has(status)
+  if (live && (fresh.booked_at || status === "accepted")) {
+    return { mode: "booked", claimId: fresh.yango_claim_id! }
+  }
+  if (live) {
+    return { mode: "resume", claimId: fresh.yango_claim_id! }
+  }
+  const reuse = fresh.yango_request_id && !fresh.yango_claim_id
+  return { mode: "create", requestId: reuse ? fresh.yango_request_id! : newId() }
+}
+
+// ── manifest from a raw graph order (pure) ──────────────────────────────────
+
+/**
+ * Order lines → booking lines. Two project rules the first cut missed
+ * (review 2026-09-04): quantity lives on `items.detail` (`items.quantity` is
+ * undefined via query.graph — the 800-unit test order booked as 1 carton),
+ * and the platform fee is a CHARGE, never a deliverable — it must not be
+ * handed to a courier as a box.
+ */
+export function manifestLines(
+  items: Array<Record<string, unknown> | null | undefined> | null | undefined
+): BookingLine[] {
+  return (items ?? [])
+    .filter((i): i is Record<string, unknown> => !!i && !isPlatformFeeLine(i))
+    .map((i) => ({
+      title: String(i.product_title || i.title || "Item"),
+      quantity: orderItemQuantity(i as Parameters<typeof orderItemQuantity>[0]),
+      unit_price: orderItemUnitPrice(i as Parameters<typeof orderItemUnitPrice>[0]),
+    }))
+    .filter((l) => l.quantity > 0)
+}
+
+// ── single-writer lock ──────────────────────────────────────────────────────
+
+/**
+ * Serialise Book per order. Two operators (or a double-click that beats the
+ * dialog's disabled state, or a browser retry of a slow POST) must not both
+ * mint request_ids and dispatch two couriers — the idempotency key only
+ * protects ONE caller's retries. `timeout` is the wait to ACQUIRE (seconds);
+ * the lock is held for the job's whole duration. Without a locking module
+ * (local dev without Redis) the job runs unlocked with a warning — never
+ * silently.
+ */
+export async function withBookingLock<T>(
+  container: MedusaContainer,
+  orderId: string,
+  job: () => Promise<T>
+): Promise<T> {
+  let locking: ILockingModule | null = null
+  try {
+    locking = container.resolve(Modules.LOCKING) as ILockingModule
+  } catch {
+    /* no locking module registered */
+  }
+  if (!locking) {
+    container
+      .resolve(ContainerRegistrationKeys.LOGGER)
+      .warn?.("[yango] no locking module — booking runs WITHOUT a per-order lock")
+    return job()
+  }
+  return locking.execute([`yango-book:${orderId}`], job, { timeout: 5 })
 }
 
 /** The claim's own price, wherever this account surfaces it. */

@@ -11,11 +11,8 @@ import { randomUUID } from "node:crypto"
 import { ORDER_OPS_MODULE } from "../../../../../../modules/order-ops"
 import type OrderOpsModuleService from "../../../../../../modules/order-ops/service"
 import { YangoApiError } from "../../../../../../modules/yango-delivery/client"
-import {
-  quoteCurrency,
-  TERMINAL_STATUSES,
-  type ClaimStatus,
-} from "../../../../../../modules/yango-delivery/types"
+import { quoteCurrency } from "../../../../../../modules/yango-delivery/types"
+import { ORDER_ITEM_DETAIL_FIELDS } from "../../../../../../utils/order-items"
 import { formatOrderNumber } from "../../../../../../utils/order-number"
 import { resolveActor } from "../../../helpers"
 import { syncMedusaToStage } from "../stage/medusa-sync"
@@ -31,9 +28,12 @@ import {
   buildClaimPayload,
   buildQuotePayload,
   claimPrice,
+  decideBookingStart,
+  manifestLines,
   pollUntilOffer,
   resolveWarehouse,
   resolveYangoClient,
+  withBookingLock,
 } from "./yango-booking"
 
 /**
@@ -233,98 +233,120 @@ export async function POST(
       res.status(400).json({ message: blocker })
       return
     }
-    const activeClaim =
-      assignment.yango_claim_id &&
-      !TERMINAL_STATUSES.has((assignment.yango_status ?? "") as ClaimStatus)
-    if (activeClaim) {
-      res.status(409).json({
-        message: `A courier is already booked for this order (claim ${assignment.yango_claim_id}). Cancel that booking first.`,
-      })
-      return
-    }
+    const claimPayload = buildClaimPayload(
+      warehouse,
+      dest,
+      { ...merged, delivery_class: merged.delivery_class! } as Parameters<
+        typeof buildClaimPayload
+      >[2],
+      bookingItems(manifestLines(order!.items)),
+      {
+        id: order!.id,
+        display: formatOrderNumber(order!.display_id, order!.created_at, order!.id),
+      }
+    )
 
-    // Reuse the stored request_id ONLY while no claim came back for it —
-    // that is the retry-after-network-failure case idempotency exists for.
-    // After a cancelled/failed claim a REBOOK is a new intent → new id.
-    const requestId =
-      assignment.yango_request_id && !assignment.yango_claim_id
-        ? assignment.yango_request_id
-        : randomUUID()
-    await orderOps.updateOrderAssignments({
-      id: assignment.id,
-      yango_request_id: requestId,
-    })
-
+    // ── the money section, single-writer per order ──────────────────────
+    // Everything below runs under a per-order lock and works from a FRESH
+    // re-read of the assignment: the `assignment` loaded at the top of the
+    // request is stale by the time two operators race, and that staleness
+    // is exactly how two couriers get dispatched (review 2026-09-04).
+    type BookOutcome =
+      | { kind: "ok"; assignment: unknown; price: string | null; currency: string | null }
+      | { kind: "refused"; status: number; message: string }
+    let outcome: BookOutcome
     try {
-      const created = await client.createClaim(
-        buildClaimPayload(
-          warehouse,
-          dest,
-          { ...merged, delivery_class: merged.delivery_class! } as Parameters<
-            typeof buildClaimPayload
-          >[2],
-          bookingItems(
-            (order!.items ?? []).map((i: any) => ({
-              title: i.product_title || i.title || "Item",
-              quantity: Number(i.quantity ?? 1),
-              unit_price: Number(i.unit_price ?? 0),
-            }))
-          ),
-          {
-            id: order!.id,
-            display: formatOrderNumber(
-              order!.display_id,
-              order!.created_at,
-              order!.id
-            ),
+      outcome = await withBookingLock(req.scope, req.params.id, async () => {
+        const [fresh] = await orderOps.listOrderAssignments({ id: assignment.id })
+        const start = decideBookingStart(fresh, randomUUID)
+        if (start.mode === "booked") {
+          return {
+            kind: "refused" as const,
+            status: 409,
+            message: `A courier is already booked for this order (claim ${start.claimId}). Cancel that booking first.`,
           }
-        ),
-        requestId
-      )
+        }
 
-      const ready = await pollUntilOffer(client, created.id)
-      const { price, currency } = claimPrice(ready)
-      await client.acceptClaim(ready.id, ready.version)
+        let claimId: string
+        if (start.mode === "resume") {
+          claimId = start.claimId
+        } else {
+          // Persist the request_id BEFORE the call so a retry after a
+          // network failure reuses it (Yango then returns the same claim).
+          await orderOps.updateOrderAssignments({
+            id: fresh.id,
+            yango_request_id: start.requestId,
+            // A previous claim (cancelled/failed) is history now.
+            yango_claim_id: null,
+            yango_status: null,
+            booked_at: null,
+          })
+          const created = await client.createClaim(claimPayload, start.requestId)
+          claimId = created.id
+          // Persist the claim id the MOMENT it exists — the review's key
+          // fix. From here on a crash anywhere leaves a record the retry
+          // can resume (and the operator can cancel), never an orphan.
+          await orderOps.updateOrderAssignments({
+            id: fresh.id,
+            yango_claim_id: created.id,
+            yango_status: created.status,
+          })
+        }
 
-      let trackingUrl: string | null = null
-      try {
-        const links = await client.getTrackingLinks(ready.id)
-        trackingUrl = links.sharing_url ?? null
-      } catch {
-        /* non-fatal — the poller retries visibility later */
-      }
+        const ready = await pollUntilOffer(client, claimId)
+        const { price, currency } = claimPrice(ready)
+        if (ready.status !== "accepted") {
+          await client.acceptClaim(ready.id, ready.version)
+        }
+        // Money is committed here — persist BEFORE anything else can fail.
+        await orderOps.updateOrderAssignments({
+          id: fresh.id,
+          yango_status: "accepted",
+          yango_price: price,
+          yango_currency: currency,
+          booked_at: new Date(),
+        })
 
-      // Booking implies scheduling: catch up the stage if the operator
-      // booked straight from Ready for Delivery.
-      if (assignment.stage !== "scheduled") {
-        await syncMedusaToStage(req.scope, req.params.id, "scheduled", actor.id)
-      }
-      const updated = await orderOps.updateOrderAssignments({
-        id: assignment.id,
-        ...merged,
-        stage: "scheduled" as const,
-        scheduled_at: assignment.scheduled_at ?? new Date(),
-        booked_at: new Date(),
-        yango_claim_id: ready.id,
-        yango_status: "accepted",
-        yango_price: price,
-        yango_currency: currency,
-        yango_tracking_url: trackingUrl,
+        let trackingUrl: string | null = null
+        try {
+          const links = await client.getTrackingLinks(ready.id)
+          trackingUrl = links.sharing_url ?? null
+        } catch {
+          /* non-fatal — the poller fills it in once a courier is assigned */
+        }
+
+        // Booking implies scheduling. Non-fatal AFTER accept: a refused
+        // Medusa transition must not hide a courier that is already coming.
+        let syncNote = ""
+        if (fresh.stage !== "scheduled") {
+          try {
+            await syncMedusaToStage(req.scope, req.params.id, "scheduled", actor.id)
+          } catch (e) {
+            syncNote = ` · ⚠ stage sync failed: ${(e as Error).message}`
+          }
+        }
+        const updated = await orderOps.updateOrderAssignments({
+          id: fresh.id,
+          ...merged,
+          stage: "scheduled" as const,
+          scheduled_at: fresh.scheduled_at ?? new Date(),
+          yango_tracking_url: trackingUrl,
+        })
+        await orderOps.createOrderActivities({
+          order_id: req.params.id,
+          type: "delivery_booked",
+          actor_id: actor.id,
+          actor_name: actor.name,
+          // "GHS 40.80", not the API's "40.8000 GHS" — the timeline is read
+          // by people.
+          detail: `${describeDelivery(merged)}${
+            price && Number.isFinite(Number(price))
+              ? ` · ${currency ?? "GHS"} ${Number(price).toFixed(2)}`
+              : ""
+          }${syncNote}`,
+        })
+        return { kind: "ok" as const, assignment: updated, price, currency }
       })
-      await orderOps.createOrderActivities({
-        order_id: req.params.id,
-        type: "delivery_booked",
-        actor_id: actor.id,
-        actor_name: actor.name,
-        // "GHS 40.80", not the API's "40.8000 GHS" — the timeline is read by
-        // people.
-        detail: `${describeDelivery(merged)}${
-          price && Number.isFinite(Number(price))
-            ? ` · ${currency ?? "GHS"} ${Number(price).toFixed(2)}`
-            : ""
-        }`,
-      })
-      res.json({ assignment: updated, price, currency })
     } catch (e) {
       if (e instanceof MedusaError) {
         res.status(400).json({ message: e.message })
@@ -334,7 +356,18 @@ export async function POST(
       // renders backend messages for 4xx — a 502 would show the generic
       // "Something went wrong" and hide the reason (seen live 2026-09-03).
       res.status(409).json({ message: yangoMessage(e) })
+      return
     }
+
+    if (outcome.kind === "refused") {
+      res.status(outcome.status).json({ message: outcome.message })
+      return
+    }
+    res.json({
+      assignment: outcome.assignment,
+      price: outcome.price,
+      currency: outcome.currency,
+    })
     return
   }
 
@@ -448,6 +481,12 @@ async function loadOrder(req: AuthenticatedMedusaRequest) {
       "items.title",
       "items.product_title",
       "items.unit_price",
+      // Quantity lives on items.detail (items.quantity is undefined via
+      // query.graph — the medusa-order-item-quantity gotcha), and metadata
+      // is where the platform-fee flag lives; without both, the manifest
+      // sent to Yango is 1 of everything plus the fee as a box.
+      ...ORDER_ITEM_DETAIL_FIELDS,
+      "items.metadata",
       "shipping_address.id",
       "shipping_address.first_name",
       "shipping_address.last_name",
