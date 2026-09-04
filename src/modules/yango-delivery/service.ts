@@ -12,36 +12,23 @@ import type {
   ValidateFulfillmentDataContext,
 } from "@medusajs/types"
 
-import { YangoApiError, YangoClient } from "./client"
+import { YangoClient } from "./client"
 import { quoteCurrency } from "./types"
-import type {
-  CheckPriceRequest,
-  ClaimCreateRequest,
-  ClientRequirements,
-  LatLng,
-  RoutePoint,
-  YangoItem,
-} from "./types"
+import type { CheckPriceRequest, LatLng, YangoItem } from "./types"
 
 /**
  * Yango Delivery fulfillment provider for Packaging General.
  *
- * Lifecycle:
- *   1. Storefront lists shipping options → `calculatePrice()` calls Yango
- *      `check-price` with the cart contents + a scheduled `due` time (today +
- *      `YANGO_PICKUP_LEAD_HOURS`), applies the configured markup, returns it.
- *   2. Order is placed (Paystack) → Medusa creates a fulfillment →
- *      `createFulfillment()` calls Yango `claims/create` + `claims/accept` +
- *      `claims/tracking-links` and persists `{ yango_claim_id, version,
- *      tracking_url, last_status, scheduled_for }` on `fulfillment.data`.
- *   3. The scheduled poller (`jobs/yango-poll-status.ts`) drives status sync
- *      by calling `claims/info` and emitting the standard Medusa events
- *      (`shipment.created`, `delivery.created`, `order.canceled`) so the
- *      existing SMS subscriber picks them up — no parallel notification code.
- *   4. Admin cancel → `cancelFulfillment()` calls `cancel-info` first; if a
- *      fee applies and the caller hasn't acknowledged it via
- *      `data.acknowledged_cancel_fee === true`, throws a typed error so the
- *      admin UI can surface the fee and retry.
+ * Scope (narrowed 2026-09-04): this provider QUOTES ONLY.
+ *   - Storefront lists shipping options → `calculatePrice()` calls Yango
+ *     `check-price` with the cart contents + a scheduled `due` time (today +
+ *     `YANGO_PICKUP_LEAD_HOURS`), applies the configured markup, returns it.
+ *   - Booking, acceptance, tracking and cancellation are owned by the
+ *     ORDER-OPS delivery route (`api/admin/pg/orders/[id]/delivery`) and the
+ *     status poller (`jobs/yango-poll-status.ts`), which persist on
+ *     `order_assignment`. `createFulfillment` / `cancelFulfillment` here are
+ *     deliberate no-ops — see the comment above them for why a second
+ *     booking path was dangerous.
  *
  * Pricing model: live Yango quote + configurable markup percentage. Quote is
  * cached for `QUOTE_CACHE_TTL_MS` per (origin, dest, weight) to absorb the
@@ -89,23 +76,6 @@ interface QuoteCacheEntry {
 
 const QUOTE_CACHE_TTL_MS = 30_000
 
-/** Thrown when an admin attempts a cancel that would incur a Yango fee and
- *  hasn't yet acknowledged it. The admin UI should re-prompt and pass
- *  `data.acknowledged_cancel_fee = true` on retry. */
-export class CancelRequiresAcknowledgmentError extends Error {
-  readonly fee: { amount: string; currency: string }
-  readonly raw: unknown
-  constructor(fee: { amount: string; currency: string }, raw: unknown) {
-    super(
-      `Yango cancel incurs a fee of ${fee.amount} ${fee.currency}. ` +
-        "Acknowledge by passing acknowledged_cancel_fee=true on retry."
-    )
-    this.name = "CancelRequiresAcknowledgmentError"
-    this.fee = fee
-    this.raw = raw
-  }
-}
-
 class YangoFulfillmentProviderService extends AbstractFulfillmentProviderService {
   static identifier = "yango"
 
@@ -123,8 +93,8 @@ class YangoFulfillmentProviderService extends AbstractFulfillmentProviderService
     this.configError_ = error
     if (error) {
       // Boot-safe: log and disable rather than crash the whole backend. The
-      // Yango shipping option becomes a no-op (calculatePrice → 0,
-      // createFulfillment → throws) until creds are configured.
+      // Yango shipping option becomes a no-op (calculatePrice → 0) until
+      // creds are configured.
       logger?.warn?.(`[yango] disabled — ${error}`)
       this.client_ = null
     } else {
@@ -230,125 +200,43 @@ class YangoFulfillmentProviderService extends AbstractFulfillmentProviderService
     }
   }
 
-  // ── Create the actual claim ───────────────────────────────────────────────
+  // ── Fulfillment hooks: deliberately NO-OP ─────────────────────────────
+  //
+  // Since 2026-08-19 the ORDER-OPS delivery route owns Yango booking
+  // (quote → confirm → claims/create → accept, with an idempotency key and a
+  // per-order lock, persisted on order_assignment and driven by the status
+  // poller). This provider used to book too — createFulfillment called
+  // claims/create + accept with a RANDOM request_id, invoked implicitly by
+  // Medusa whenever a fulfillment was created for an order whose shipping
+  // option uses this provider. That was a second, independent booking path
+  // for the same order: with the provider enabled it dispatched a second
+  // courier; with it disabled it threw and blocked every stage move
+  // (review 2026-09-04, H3). Not live in prod (no Yango shipping option
+  // there), but it must not be waiting for the day one is added.
+  //
+  // The provider now only quotes (calculatePrice) — fulfillment creation and
+  // cancellation succeed as no-ops carrying a marker so nothing downstream
+  // mistakes them for a booking.
 
   async createFulfillment(
     _data: Record<string, unknown>,
-    items: Partial<Omit<FulfillmentItemDTO, "fulfillment">>[],
+    _items: Partial<Omit<FulfillmentItemDTO, "fulfillment">>[],
     order: Partial<FulfillmentOrderDTO> | undefined,
     fulfillment: Partial<Omit<FulfillmentDTO, "provider_id" | "data" | "items">>
   ): Promise<CreateFulfillmentResult> {
-    if (!this.client_) {
-      throw new Error(
-        `[yango] cannot create claim — provider is not configured (${this.configError_})`
-      )
-    }
-    const client = this.client_
-    const dest = extractDestinationFromOrder(order, fulfillment)
-    if (!dest) {
-      throw new Error(
-        "[yango] cannot create claim — shipping address missing lat/lng. " +
-          "Geocode the address on the storefront before placing the order."
-      )
-    }
-
-    const yangoItems = itemsFromFulfillment(items, this.options_)
-    const payload: ClaimCreateRequest = {
-      ...this.buildPricingPayload(dest, yangoItems),
-      comment: buildComment(order, fulfillment),
-      referral_source: String(order?.id ?? fulfillment.id ?? "packaging-general"),
-    }
-
-    let claim
-    try {
-      claim = await client.createClaim(payload)
-    } catch (err) {
-      this.logger_?.error?.(`[yango] claims/create failed: ${(err as Error).message}`)
-      throw err
-    }
-
-    // Yango may return `new` or `estimating` — poll briefly until we have a
-    // version we can accept. We cap at ~8 seconds; longer means the API is
-    // misbehaving and we surface that to the caller.
-    const ready = await this.pollUntilAcceptable(claim.id)
-    if (!ready) {
-      throw new Error(
-        `[yango] claim ${claim.id} did not become ready_for_approval in time — aborting`
-      )
-    }
-
-    try {
-      await client.acceptClaim(ready.id, ready.version)
-    } catch (err) {
-      this.logger_?.error?.(
-        `[yango] claims/accept failed for ${ready.id}: ${(err as Error).message}`
-      )
-      throw err
-    }
-
-    let trackingUrl: string | undefined
-    try {
-      const links = await client.getTrackingLinks(ready.id)
-      trackingUrl = links.sharing_url
-    } catch (err) {
-      this.logger_?.warn?.(
-        `[yango] could not fetch tracking links for ${ready.id} (non-fatal): ${(err as Error).message}`
-      )
-    }
-
+    this.logger_?.info?.(
+      `[yango] createFulfillment no-op for ${order?.id ?? fulfillment.id ?? "order"} — booking is owned by the delivery route`
+    )
     return {
-      data: {
-        yango_claim_id: ready.id,
-        yango_version: ready.version,
-        last_status: ready.status,
-        scheduled_for: payload.due,
-        tracking_url: trackingUrl ?? null,
-        provider: "yango",
-      },
+      data: { provider: "yango", booked_via: "order-ops" },
       labels: [],
     }
   }
 
-  // ── Cancel ────────────────────────────────────────────────────────────────
-
-  async cancelFulfillment(data: Record<string, unknown>): Promise<unknown> {
-    if (!this.client_) {
-      this.logger_?.warn?.("[yango] cancelFulfillment called but provider is disabled — skipping")
-      return { skipped: true }
-    }
-    const client = this.client_
-    const claimId = data?.yango_claim_id as string | undefined
-    if (!claimId) {
-      this.logger_?.warn?.("[yango] cancelFulfillment called with no yango_claim_id — nothing to do")
-      return { skipped: true }
-    }
-
-    const info = await client.getCancelInfo(claimId)
-    if (info.cancel_state === "unavailable") {
-      throw new Error(
-        `[yango] claim ${claimId} cannot be cancelled (state=unavailable). ` +
-          `Contact Yango support — items may already be with the courier.`
-      )
-    }
-
-    if (
-      info.cancel_state === "paid" &&
-      data?.acknowledged_cancel_fee !== true
-    ) {
-      throw new CancelRequiresAcknowledgmentError(
-        { amount: info.price ?? "?", currency: info.currency ?? "GHS" },
-        info
-      )
-    }
-
-    // We need the latest version for the cancel call.
-    const claim = await client.getClaim(claimId)
-    await client.cancelClaim({
-      id: claimId,
-      version: claim.version,
-      cancel_state: info.cancel_state as "free" | "paid",
-    })
-    return { cancelled: true, cancel_state: info.cancel_state }
+  async cancelFulfillment(_data: Record<string, unknown>): Promise<unknown> {
+    // Cancelling a Medusa fulfillment never cancels a Yango claim — that is
+    // the delivery route's cancel_booking, which surfaces the fee first.
+    return { skipped: true, reason: "booking owned by order-ops" }
   }
 
   async createReturnFulfillment(): Promise<CreateFulfillmentResult> {
@@ -390,80 +278,6 @@ class YangoFulfillmentProviderService extends AbstractFulfillmentProviderService
     }
   }
 
-  private buildPricingPayload(dest: DestinationContact, items: YangoItem[]): ClaimCreateRequest {
-    const due = computeScheduledPickup(this.options_.pickupLeadHours)
-    const requirements: ClientRequirements = {
-      taxi_class: this.options_.defaultTaxiClass,
-    }
-    const route_points: RoutePoint[] = [
-      {
-        point_id: 1,
-        visit_order: 1,
-        type: "source",
-        address: {
-          fullname: this.options_.warehouse.address,
-          coordinates: [this.options_.warehouse.lng, this.options_.warehouse.lat],
-          country: this.options_.warehouse.country,
-          city: this.options_.warehouse.city,
-        },
-        contact: {
-          name: this.options_.warehouse.name,
-          phone: this.options_.warehouse.phone,
-        },
-      },
-      {
-        point_id: 2,
-        visit_order: 2,
-        type: "destination",
-        address: {
-          fullname: dest.address,
-          coordinates: [dest.coords[0], dest.coords[1]],
-          city: dest.city,
-          country: dest.country,
-          comment: dest.instructions,
-        },
-        contact: {
-          name: dest.name,
-          phone: dest.phone,
-          email: dest.email,
-        },
-      },
-    ]
-    return {
-      items,
-      route_points,
-      client_requirements: requirements,
-      requirements,
-      due,
-    }
-  }
-
-  private async pollUntilAcceptable(claimId: string) {
-    if (!this.client_) return null
-    const client = this.client_
-    const deadline = Date.now() + 8_000
-    let attempts = 0
-    while (Date.now() < deadline) {
-      attempts++
-      try {
-        const claim = await client.getClaim(claimId)
-        if (claim.status === "ready_for_approval" || claim.status === "accepted") {
-          return claim
-        }
-        if (claim.status === "estimating_failed" || claim.status === "failed") {
-          throw new Error(`Yango estimation failed for claim ${claimId} (status=${claim.status})`)
-        }
-      } catch (err) {
-        if (err instanceof YangoApiError && err.status >= 500 && attempts < 4) {
-          // transient, retry
-        } else {
-          throw err
-        }
-      }
-      await new Promise((r) => setTimeout(r, 1_000))
-    }
-    return null
-  }
 }
 
 // ── helpers (module-private) ─────────────────────────────────────────────────
@@ -521,21 +335,6 @@ function extractDestination(
   const addr = (context as { shipping_address?: Record<string, unknown> })?.shipping_address
   if (!addr) return null
   return addressToDestination(addr)
-}
-
-function extractDestinationFromOrder(
-  order: Partial<FulfillmentOrderDTO> | undefined,
-  fulfillment: Partial<Omit<FulfillmentDTO, "provider_id" | "data" | "items">>
-): DestinationContact | null {
-  const fAddr = (fulfillment as { delivery_address?: Record<string, unknown> })
-    ?.delivery_address
-  if (fAddr) {
-    const d = addressToDestination(fAddr)
-    if (d) return d
-  }
-  const oAddr = (order as { shipping_address?: Record<string, unknown> })?.shipping_address
-  if (oAddr) return addressToDestination(oAddr)
-  return null
 }
 
 function addressToDestination(addr: Record<string, unknown>): DestinationContact | null {
@@ -598,32 +397,6 @@ function extractItems(
   })
 }
 
-function itemsFromFulfillment(
-  items: Partial<Omit<FulfillmentItemDTO, "fulfillment">>[],
-  options: Required<YangoModuleOptions>
-): YangoItem[] {
-  if (!items?.length) {
-    return [
-      defaultYangoItem({
-        title: "Order",
-        quantity: 1,
-        unitPrice: 0,
-        weightKg: options.defaultItemWeightKg,
-        options,
-      }),
-    ]
-  }
-  return items.map((it) =>
-    defaultYangoItem({
-      title: String(it.title ?? "Item"),
-      quantity: Number((it as Record<string, unknown>).quantity ?? 1),
-      unitPrice: 0,
-      weightKg: options.defaultItemWeightKg,
-      options,
-    })
-  )
-}
-
 function defaultYangoItem(args: {
   title: string
   quantity: number
@@ -648,15 +421,6 @@ function defaultYangoItem(args: {
         }
       : undefined,
   }
-}
-
-function buildComment(
-  order: Partial<FulfillmentOrderDTO> | undefined,
-  fulfillment: Partial<Omit<FulfillmentDTO, "provider_id" | "data" | "items">>
-): string {
-  const orderId = order?.id ? `Order ${order.id}` : "Order"
-  const fId = fulfillment?.id ? `Fulfillment ${fulfillment.id}` : ""
-  return [orderId, fId].filter(Boolean).join(" · ")
 }
 
 function computeScheduledPickup(leadHours: number): string {

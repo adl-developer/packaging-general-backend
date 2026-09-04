@@ -121,9 +121,11 @@ export class YangoClient {
 
   /** Confirm a `ready_for_approval` claim — moves it to `accepted`. */
   async acceptClaim(claimId: string, version: number): Promise<Claim> {
+    // NO automatic retry — not idempotent (see `post`).
     return this.post(
       `/b2b/cargo/integration/v2/claims/accept?claim_id=${encodeURIComponent(claimId)}`,
-      { version }
+      { version },
+      false
     )
   }
 
@@ -142,9 +144,11 @@ export class YangoClient {
 
   /** Cancel a previously accepted claim. */
   async cancelClaim(req: CancelRequest): Promise<Claim> {
+    // NO automatic retry — not idempotent (see `post`).
     return this.post(
       `/b2b/cargo/integration/v2/claims/cancel?claim_id=${encodeURIComponent(req.id)}`,
-      { version: req.version, cancel_state: req.cancel_state }
+      { version: req.version, cancel_state: req.cancel_state },
+      false
     )
   }
 
@@ -157,27 +161,43 @@ export class YangoClient {
 
   // ── HTTP plumbing ──────────────────────────────────────────────────────────
 
-  private async post<T>(endpoint: string, payload: unknown): Promise<T> {
-    return this.request<T>("POST", endpoint, payload)
+  /**
+   * `retry` — one automatic retry on 5xx. ONLY for calls that are safe to
+   * repeat: reads, check-price, and claims/create (its request_id dedups at
+   * Yango). accept and cancel are state transitions with no idempotency
+   * key: a 5xx on a request Yango actually processed, followed by an
+   * automatic re-send, is a double accept — the transport-level twin of the
+   * double-booking bug (review 2026-09-04). Those callers pass `false` and
+   * let the route's resume logic decide from the claim's real status.
+   */
+  private async post<T>(endpoint: string, payload: unknown, retry = true): Promise<T> {
+    return this.request<T>("POST", endpoint, payload, retry)
   }
 
   private async get<T>(endpoint: string, query?: Record<string, string>): Promise<T> {
     const qs = query ? `?${new URLSearchParams(query).toString()}` : ""
-    return this.request<T>("GET", `${endpoint}${qs}`)
+    return this.request<T>("GET", `${endpoint}${qs}`, undefined, true)
   }
 
-  private async request<T>(method: "GET" | "POST", endpoint: string, body?: unknown): Promise<T> {
+  private async request<T>(
+    method: "GET" | "POST",
+    endpoint: string,
+    body: unknown,
+    retry: boolean
+  ): Promise<T> {
     const url = `${this.baseUrl}${endpoint}`
 
-    // One retry on 5xx. Yango's B2B is generally stable — don't hammer.
+    // At most one retry on 5xx, and only when `retry` says the call is safe
+    // to repeat. Yango's B2B is generally stable — don't hammer.
+    const attempts = retry ? 2 : 1
     let lastErr: unknown
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
       try {
         return await this.fetchOnce<T>(method, url, body)
       } catch (err) {
         lastErr = err
         if (err instanceof YangoApiError && err.status < 500) throw err
-        if (attempt === 0) {
+        if (attempt < attempts - 1) {
           await new Promise((r) => setTimeout(r, 200 + Math.random() * 300))
           continue
         }
