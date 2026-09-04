@@ -70,13 +70,33 @@ describe("deliveryBodySchema", () => {
     }
   })
 
-  it("carries acknowledged_fee for cancel_booking", () => {
+  it("carries an amount-bound acknowledged_fee for cancel_booking", () => {
     const parsed = deliveryBodySchema.safeParse({
       action: "cancel_booking",
-      acknowledged_fee: true,
+      acknowledged_fee: { amount: "12.50", currency: "GHS" },
     })
     expect(parsed.success).toBe(true)
-    if (parsed.success) expect(parsed.data.acknowledged_fee).toBe(true)
+    if (parsed.success)
+      expect(parsed.data.acknowledged_fee).toEqual({
+        amount: "12.50",
+        currency: "GHS",
+      })
+    // an unknown fee is acknowledged explicitly with amount: null
+    expect(
+      deliveryBodySchema.safeParse({
+        action: "cancel_booking",
+        acknowledged_fee: { amount: null, currency: "GHS" },
+      }).success
+    ).toBe(true)
+  })
+
+  it("rejects the old bare-boolean acknowledgement (not bound to a fee)", () => {
+    expect(
+      deliveryBodySchema.safeParse({
+        action: "cancel_booking",
+        acknowledged_fee: true,
+      }).success
+    ).toBe(false)
   })
 })
 

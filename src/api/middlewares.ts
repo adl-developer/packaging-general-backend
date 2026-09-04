@@ -55,8 +55,40 @@ const resetRequestRateLimit = createRateLimiter({
   },
 })
 
+/**
+ * Shipping-option quotes. A calculated option (the Yango provider) turns each
+ * listing into a paid-for upstream call, and the endpoint is anonymous — a
+ * script rotating cart ids could run up Yango traffic for free. Keyed per
+ * cart (storefront users share one egress IP); the per-IP ceiling catches
+ * cart-id rotation. Generous for real checkouts: the storefront lists options
+ * ONCE per address save. Latent today (prod's only option is flat-priced),
+ * armed for the day a Yango option is added (review 2026-09-04).
+ */
+const shippingQuoteRateLimit = createRateLimiter({
+  name: "shipping-quote",
+  windowMs: 5 * 60 * 1000,
+  max: 30,
+  maxPerTrusted: 600,
+  key: (req) => {
+    const fromQuery = req.query?.cart_id
+    const fromBody = (req.body as { cart_id?: unknown } | undefined)?.cart_id
+    const value = fromQuery ?? fromBody
+    return typeof value === "string" ? value.trim() : ""
+  },
+})
+
 export default defineMiddlewares({
   routes: [
+    {
+      matcher: "/store/shipping-options",
+      method: "GET",
+      middlewares: [shippingQuoteRateLimit],
+    },
+    {
+      matcher: "/store/shipping-options/:id/calculate",
+      method: "POST",
+      middlewares: [shippingQuoteRateLimit],
+    },
     // Logout revocation: a denylisted JWT must die everywhere it could be
     // used — every store route and the auth routes that could mint a fresh
     // token from it (e.g. /auth/token/refresh). No-op for anonymous traffic.

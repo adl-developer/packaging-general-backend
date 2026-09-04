@@ -1,8 +1,10 @@
 import type { ILockingModule, MedusaContainer } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
+import { randomUUID } from "node:crypto"
 import { YangoClient } from "../../../../../../modules/yango-delivery/client"
 import {
   TERMINAL_STATUSES,
+  type CancelInfoResponse,
   type CheckPriceRequest,
   type ClaimCreateRequest,
   type ClaimStatus,
@@ -33,6 +35,19 @@ import { composeDue } from "./compose-due"
  * Payload builders are pure and unit-tested; everything touching the
  * container lives in small resolvers the route composes.
  */
+
+/**
+ * A refusal whose message is written FOR the operator and safe to show
+ * verbatim. Everything else that escapes the booking route (a DB error, a
+ * TypeError, an infrastructure message) is logged and replaced by a generic
+ * sentence — those texts are for logs, not the dialog (review 2026-09-04).
+ */
+export class BookingRefusedError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "BookingRefusedError"
+  }
+}
 
 // ── container resolvers ─────────────────────────────────────────────────────
 
@@ -312,13 +327,13 @@ export async function pollUntilOffer(client: YangoClient, claimId: string) {
       return claim
     }
     if (claim.status === "estimating_failed" || claim.status === "failed") {
-      throw new Error(
+      throw new BookingRefusedError(
         `Yango could not price this delivery (status=${claim.status}). ` +
           "Check the pickup and delivery pins are correct and try again."
       )
     }
     if (Date.now() >= deadline) {
-      throw new Error(
+      throw new BookingRefusedError(
         `Yango is still estimating claim ${claimId} — try again in a moment.`
       )
     }
@@ -390,14 +405,30 @@ export function manifestLines(
 
 // ── single-writer lock ──────────────────────────────────────────────────────
 
+/** How long the per-order lock may outlive a crashed holder (seconds). The
+ *  worst honest booking is ~1 min of Yango round trips; a crashed request
+ *  frees the order within two. */
+export const BOOKING_LOCK_EXPIRE_S = 120
+/** How long a second caller waits for the lock before being refused (ms). */
+export const BOOKING_LOCK_WAIT_MS = 5_000
+const BOOKING_LOCK_RETRY_MS = 400
+
 /**
- * Serialise Book per order. Two operators (or a double-click that beats the
- * dialog's disabled state, or a browser retry of a slow POST) must not both
- * mint request_ids and dispatch two couriers — the idempotency key only
- * protects ONE caller's retries. `timeout` is the wait to ACQUIRE (seconds);
- * the lock is held for the job's whole duration. Without a locking module
- * (local dev without Redis) the job runs unlocked with a warning — never
- * silently.
+ * Serialise Book / cancel per order. Two operators (or a double-click that
+ * beats the dialog's disabled state, or a browser retry of a slow POST) must
+ * not both mint request_ids and dispatch two couriers — the idempotency key
+ * only protects ONE caller's retries.
+ *
+ * ⚠ Deliberately NOT `locking.execute(keys, job, { timeout })`: in both of
+ * Medusa's providers that `timeout` is ALSO the lock's expiry, so the first
+ * cut (`{ timeout: 5 }`) held the lock for five seconds while the job it
+ * guarded — create → poll up to 10 s → accept — ran on unlocked for the rest
+ * (found reading `redis-lock.js`, 2026-09-04). This acquires with an explicit
+ * `expire`, polls for it for a bounded wait, and releases by owner so a
+ * timed-out request can never delete a lock someone else now holds.
+ *
+ * Without a locking module (local dev without Redis) the job runs unlocked
+ * with a warning — never silently.
  */
 export async function withBookingLock<T>(
   container: MedusaContainer,
@@ -416,7 +447,97 @@ export async function withBookingLock<T>(
       .warn?.("[yango] no locking module — booking runs WITHOUT a per-order lock")
     return job()
   }
-  return locking.execute([`yango-book:${orderId}`], job, { timeout: 5 })
+  const key = `yango-book:${orderId}`
+  const ownerId = randomUUID()
+  const deadline = Date.now() + BOOKING_LOCK_WAIT_MS
+  for (;;) {
+    try {
+      await locking.acquire(key, { ownerId, expire: BOOKING_LOCK_EXPIRE_S })
+      break
+    } catch {
+      if (Date.now() >= deadline) {
+        throw new BookingRefusedError(
+          "Someone else is booking or cancelling a courier for this order right now — try again in a moment."
+        )
+      }
+      await new Promise((r) => setTimeout(r, BOOKING_LOCK_RETRY_MS))
+    }
+  }
+  try {
+    return await job()
+  } finally {
+    await locking.release(key, { ownerId }).catch(() => undefined)
+  }
+}
+
+// ── cancellation fee binding (pure) ─────────────────────────────────────────
+
+export type FeeAcknowledgement = { amount: string | null; currency: string }
+
+export type CancelFeeDecision =
+  | { kind: "proceed"; state: "free" | "paid"; fee: FeeAcknowledgement | null }
+  | { kind: "unavailable" }
+  | { kind: "acknowledge"; fee: FeeAcknowledgement; changed: boolean }
+
+/**
+ * Whether a cancel may go ahead given Yango's CURRENT cancel-info and what
+ * the operator acknowledged. The fee is re-read on every call and can grow
+ * between the prompt and the confirm (a courier reaching the pickup point
+ * moves it from free → paid, or paid → a higher paid), so a bare `true` is
+ * not consent — the acknowledgement carries the amount the operator saw and
+ * is only honoured for that amount or less (review 2026-09-04).
+ *
+ *   free        → proceed, nothing to acknowledge.
+ *   unavailable → the courier has the items; support-only.
+ *   paid        → proceed only when the acknowledged fee is at least what
+ *                 Yango charges now, in the same currency. Otherwise ask
+ *                 again with the new fee; `changed` tells the caller the
+ *                 operator HAD acknowledged something (so the dialog can say
+ *                 the fee moved rather than just showing a fee).
+ *
+ * An unknown current fee (paid state without a price — never seen live, but
+ * the field is optional in the contract) is bindable only by an explicit
+ * `amount: null` acknowledgement: the operator accepted an unknown fee.
+ */
+export function cancelFeeDecision(
+  info: Pick<CancelInfoResponse, "cancel_state" | "price" | "currency">,
+  ack: FeeAcknowledgement | null | undefined
+): CancelFeeDecision {
+  if (info.cancel_state === "unavailable") return { kind: "unavailable" }
+  if (info.cancel_state === "free") {
+    return { kind: "proceed", state: "free", fee: null }
+  }
+  const fee: FeeAcknowledgement = {
+    amount: info.price ?? null,
+    currency: info.currency ?? "GHS",
+  }
+  if (!ack) return { kind: "acknowledge", fee, changed: false }
+  const sameCurrency =
+    ack.currency.trim().toUpperCase() === fee.currency.trim().toUpperCase()
+  let covered: boolean
+  if (fee.amount == null) {
+    covered = ack.amount == null
+  } else if (ack.amount == null) {
+    covered = false
+  } else {
+    const now = Number(fee.amount)
+    const seen = Number(ack.amount)
+    covered =
+      Number.isFinite(now) && Number.isFinite(seen) && now <= seen + 1e-9
+  }
+  if (sameCurrency && covered) {
+    return { kind: "proceed", state: "paid", fee }
+  }
+  return { kind: "acknowledge", fee, changed: true }
+}
+
+/** "GHS 12.00" for people — never the API's "12.0000 GHS". */
+export function formatFee(fee: FeeAcknowledgement | null | undefined): string {
+  if (!fee || fee.amount == null) return "an unknown amount"
+  const n = Number(fee.amount)
+  return Number.isFinite(n)
+    ? `${fee.currency} ${n.toFixed(2)}`
+    : `${fee.amount} ${fee.currency}`
 }
 
 /** The claim's own price, wherever this account surfaces it. */

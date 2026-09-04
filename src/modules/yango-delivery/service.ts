@@ -75,6 +75,8 @@ interface QuoteCacheEntry {
 }
 
 const QUOTE_CACHE_TTL_MS = 30_000
+/** Entry count at which `calculatePrice` sweeps the quote cache. */
+const QUOTE_CACHE_SWEEP_AT = 500
 
 class YangoFulfillmentProviderService extends AbstractFulfillmentProviderService {
   static identifier = "yango"
@@ -180,6 +182,24 @@ class YangoFulfillmentProviderService extends AbstractFulfillmentProviderService
         throw new Error(`Yango returned a non-numeric price: ${res.price}`)
       }
       const withMarkup = round2(raw * (1 + this.options_.markupPercent / 100))
+      // The cache only ever grew (every distinct pin+weight key stayed for
+      // the life of the process). Sweep expired entries once it is large —
+      // a bounded, cheap pass, not a timer.
+      if (this.quoteCache_.size >= QUOTE_CACHE_SWEEP_AT) {
+        const now = Date.now()
+        for (const [k, v] of this.quoteCache_) {
+          if (v.expiresAt <= now) this.quoteCache_.delete(k)
+        }
+        if (this.quoteCache_.size >= QUOTE_CACHE_SWEEP_AT) {
+          // Still full of LIVE entries (a burst of distinct carts): drop the
+          // oldest-inserted half rather than let it grow without bound.
+          let drop = Math.ceil(this.quoteCache_.size / 2)
+          for (const k of this.quoteCache_.keys()) {
+            if (drop-- <= 0) break
+            this.quoteCache_.delete(k)
+          }
+        }
+      }
       this.quoteCache_.set(cacheKey, {
         expiresAt: Date.now() + QUOTE_CACHE_TTL_MS,
         price: withMarkup,

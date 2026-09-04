@@ -22,13 +22,16 @@ import {
   missingForSchedule,
 } from "./delivery-details"
 import {
+  BookingRefusedError,
   bookingBlocker,
   bookingDestination,
   bookingItems,
   buildClaimPayload,
   buildQuotePayload,
+  cancelFeeDecision,
   claimPrice,
   decideBookingStart,
+  formatFee,
   manifestLines,
   pollUntilOffer,
   resolveWarehouse,
@@ -57,12 +60,20 @@ import {
  *                    assignment and writes a delivery_booked activity.
  *   cancel_booking → quickstart cancel: cancel-info first; free cancels run;
  *                    paid ones 409 with the fee until the operator resends
- *                    with acknowledged_fee:true; couriers already carrying
- *                    items are support-only ("unavailable").
+ *                    acknowledged_fee {amount, currency} — honoured only for
+ *                    that amount or less, since Yango re-prices every call
+ *                    (`cancelFeeDecision`); couriers already carrying items
+ *                    are support-only ("unavailable").
  *
  * Open to every authenticated portal user like the stage route — booking
  * spends the CLIENT's Yango balance, which every operator is trusted with;
- * only order-money (refunds) stays role-gated.
+ * only order-money (refunds) stays role-gated. ⚠ Recorded as a client
+ * policy decision still pending (review 2026-09-04): Business Location is
+ * admin-only while spending the balance is not.
+ *
+ * Book and cancel_booking run under the same per-order lock with a fresh
+ * re-read of the assignment; set_pin refuses while a claim is live (a courier
+ * is already driving to the old pin).
  */
 export async function POST(
   req: AuthenticatedMedusaRequest,
@@ -79,9 +90,11 @@ export async function POST(
   const { action, delivery, acknowledged_fee, pin } = parsed.data
 
   const orderOps = req.scope.resolve<OrderOpsModuleService>(ORDER_OPS_MODULE)
-  const actor = await resolveActor(req)
-
-  const assignment = await orderOps.ensureAssignment(req.params.id)
+  // Independent reads — one round trip, not two in series.
+  const [actor, assignment] = await Promise.all([
+    resolveActor(req),
+    orderOps.ensureAssignment(req.params.id),
+  ])
   if (assignment.stage === "cancelled") {
     res.status(400).json({
       message: "This order is cancelled — delivery cannot be set up.",
@@ -119,6 +132,17 @@ export async function POST(
       res.status(400).json({ message: "Missing pin coordinates." })
       return
     }
+    // A live claim was booked FOR the current pin — moving it now would
+    // leave the courier driving to the old one while our record says the
+    // new. Cancel the booking first (the dialog hides the map while booked;
+    // this is the API-level guard behind it).
+    if (decideBookingStart(assignment, () => "").mode !== "create") {
+      res.status(409).json({
+        message:
+          "A courier is booked against the current pin — cancel the booking before moving it.",
+      })
+      return
+    }
     const order = await loadOrder(req)
     const addressId = (order as { shipping_address?: { id?: string } } | null)
       ?.shipping_address?.id
@@ -132,6 +156,11 @@ export async function POST(
     const existingMeta =
       (order!.shipping_address?.metadata as Record<string, unknown> | null) ??
       {}
+    // Overwriting an existing (unbooked) pin is a legitimate correction —
+    // but the timeline must say it was a MOVE, with the pin it replaced.
+    const prevLat = Number(existingMeta.lat ?? existingMeta.latitude)
+    const prevLng = Number(existingMeta.lng ?? existingMeta.longitude ?? existingMeta.lon)
+    const hadPin = Number.isFinite(prevLat) && Number.isFinite(prevLng)
     await orderModule.updateOrderAddresses([
       {
         id: addressId,
@@ -143,7 +172,9 @@ export async function POST(
       type: "delivery_updated",
       actor_id: actor.id,
       actor_name: actor.name,
-      detail: `set the delivery map pin (${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)})`,
+      detail: hadPin
+        ? `moved the delivery map pin from (${prevLat.toFixed(5)}, ${prevLng.toFixed(5)}) to (${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)})`
+        : `set the delivery map pin (${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)})`,
     })
     res.json({ ok: true, pin })
     return
@@ -152,8 +183,10 @@ export async function POST(
   // ── read-only quote ───────────────────────────────────────────────────
   if (action === "quote") {
     const client = resolveYangoClient(req.scope)
-    const warehouse = await resolveWarehouse(req.scope)
-    const order = await loadOrder(req)
+    const [warehouse, order] = await Promise.all([
+      resolveWarehouse(req.scope),
+      loadOrder(req),
+    ])
     const dest = order ? bookingDestination(order) : null
     if (!client || !warehouse || !dest || !merged.delivery_class) {
       res.json({
@@ -193,7 +226,7 @@ export async function POST(
             : null,
       })
     } catch (e) {
-      res.json({ enabled: true, price: null, currency: null, error: yangoMessage(e) })
+      res.json({ enabled: true, price: null, currency: null, error: yangoMessage(req, e) })
     }
     return
   }
@@ -212,14 +245,16 @@ export async function POST(
       })
       return
     }
-    const warehouse = await resolveWarehouse(req.scope)
+    const [warehouse, order] = await Promise.all([
+      resolveWarehouse(req.scope),
+      loadOrder(req),
+    ])
     if (!warehouse) {
       res.status(400).json({
         message: "Set the Business Location in Settings before booking.",
       })
       return
     }
-    const order = await loadOrder(req)
     const dest = order ? bookingDestination(order) : null
     if (!dest) {
       res.status(400).json({
@@ -355,7 +390,7 @@ export async function POST(
       // 409, not 502: Yango refused (external state), and the admin only
       // renders backend messages for 4xx — a 502 would show the generic
       // "Something went wrong" and hide the reason (seen live 2026-09-03).
-      res.status(409).json({ message: yangoMessage(e) })
+      res.status(409).json({ message: yangoMessage(req, e) })
       return
     }
 
@@ -378,51 +413,84 @@ export async function POST(
       res.status(400).json({ message: "There is no active courier booking." })
       return
     }
+    type CancelOutcome =
+      | { kind: "ok"; assignment: unknown }
+      | { kind: "refused"; status: number; body: Record<string, unknown> }
+    let outcome: CancelOutcome
     try {
-      const info = await client.getCancelInfo(assignment.yango_claim_id)
-      if (info.cancel_state === "unavailable") {
-        res.status(409).json({
-          message:
-            "The courier already has the items — this booking can only be cancelled through Yango support.",
+      // Same lock as Book, same fresh re-read: a cancel racing a resume (or
+      // a second cancel) must see the claim the other writer left behind.
+      outcome = await withBookingLock(req.scope, req.params.id, async () => {
+        const [fresh] = await orderOps.listOrderAssignments({ id: assignment.id })
+        const claimId = fresh?.yango_claim_id
+        if (!claimId) {
+          return {
+            kind: "refused" as const,
+            status: 400,
+            body: { message: "There is no active courier booking." },
+          }
+        }
+        const info = await client.getCancelInfo(claimId)
+        const decision = cancelFeeDecision(info, acknowledged_fee)
+        if (decision.kind === "unavailable") {
+          return {
+            kind: "refused" as const,
+            status: 409,
+            body: {
+              message:
+                "The courier already has the items — this booking can only be cancelled through Yango support.",
+            },
+          }
+        }
+        if (decision.kind === "acknowledge") {
+          return {
+            kind: "refused" as const,
+            status: 409,
+            body: {
+              message: decision.changed
+                ? `The cancellation fee has changed to ${formatFee(decision.fee)} since you were asked — confirm again to proceed.`
+                : `Cancelling now incurs a fee of ${formatFee(decision.fee)}.`,
+              requires_acknowledgement: true,
+              fee_changed: decision.changed,
+              fee: decision.fee,
+            },
+          }
+        }
+        const claim = await client.getClaim(claimId)
+        await client.cancelClaim({
+          id: claimId,
+          version: claim.version,
+          cancel_state: decision.state,
         })
-        return
-      }
-      if (info.cancel_state === "paid" && acknowledged_fee !== true) {
-        res.status(409).json({
-          message: `Cancelling now incurs a fee of ${info.price ?? "?"} ${info.currency ?? "GHS"}.`,
-          requires_acknowledgement: true,
-          fee: { amount: info.price ?? null, currency: info.currency ?? "GHS" },
+        const updated = await orderOps.updateOrderAssignments({
+          id: fresh.id,
+          yango_status: "cancelled",
+          booked_at: null,
         })
-        return
-      }
-      const claim = await client.getClaim(assignment.yango_claim_id)
-      await client.cancelClaim({
-        id: assignment.yango_claim_id,
-        version: claim.version,
-        cancel_state: info.cancel_state as "free" | "paid",
+        await orderOps.createOrderActivities({
+          order_id: req.params.id,
+          type: "delivery_booking_cancelled",
+          actor_id: actor.id,
+          actor_name: actor.name,
+          detail:
+            decision.state === "paid"
+              ? `cancellation fee ${formatFee(decision.fee)}`
+              : "cancelled free of charge",
+        })
+        return { kind: "ok" as const, assignment: updated }
       })
-      const updated = await orderOps.updateOrderAssignments({
-        id: assignment.id,
-        yango_status: "cancelled",
-        booked_at: null,
-      })
-      await orderOps.createOrderActivities({
-        order_id: req.params.id,
-        type: "delivery_booking_cancelled",
-        actor_id: actor.id,
-        actor_name: actor.name,
-        detail:
-          info.cancel_state === "paid"
-            ? `cancellation fee ${info.price ?? "?"} ${info.currency ?? "GHS"}`
-            : "cancelled free of charge",
-      })
-      res.json({ assignment: updated })
     } catch (e) {
       // 409, not 502: Yango refused (external state), and the admin only
       // renders backend messages for 4xx — a 502 would show the generic
       // "Something went wrong" and hide the reason (seen live 2026-09-03).
-      res.status(409).json({ message: yangoMessage(e) })
+      res.status(409).json({ message: yangoMessage(req, e) })
+      return
     }
+    if (outcome.kind === "refused") {
+      res.status(outcome.status).json(outcome.body)
+      return
+    }
+    res.json({ assignment: outcome.assignment })
     return
   }
 
@@ -499,10 +567,15 @@ async function loadOrder(req: AuthenticatedMedusaRequest) {
   return order ?? null
 }
 
-/** Operator-safe wording for a Yango failure — never the raw upstream blob
- *  (YangoApiError.message embeds the full URL and response body; that is a
- *  log line, not a sentence for the dialog). */
-function yangoMessage(e: unknown): string {
+/** Operator-safe wording for a failure in the Yango path — never the raw
+ *  upstream blob (YangoApiError.message embeds the full URL and response
+ *  body; that is a log line, not a sentence for the dialog), and never an
+ *  arbitrary internal error's text either: only refusals WRITTEN for the
+ *  operator (`BookingRefusedError`, Medusa's own messages) pass through;
+ *  anything else is logged here and replaced by a generic sentence. */
+function yangoMessage(req: AuthenticatedMedusaRequest, e: unknown): string {
+  if (e instanceof BookingRefusedError) return e.message
+  if (e instanceof MedusaError) return e.message
   if (e instanceof YangoApiError) {
     const code = (e.body as { code?: string } | null)?.code
     // No trailing periods — callers (the dialog's quote panel) compose these
@@ -523,5 +596,12 @@ function yangoMessage(e: unknown): string {
     }
     return `Yango refused the request (${e.status}${code ? ` · ${code}` : ""}).`
   }
-  return e instanceof Error ? e.message : "Yango request failed."
+  req.scope
+    .resolve(ContainerRegistrationKeys.LOGGER)
+    .error?.(
+      `[yango] delivery action failed for order ${req.params.id}: ${
+        e instanceof Error ? (e.stack ?? e.message) : String(e)
+      }`
+    )
+  return "The delivery request failed on our side — nothing was booked or cancelled. Try again, and contact support if it keeps happening."
 }

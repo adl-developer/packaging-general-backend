@@ -53,7 +53,9 @@ export interface YangoItem {
   dropoff_point: number
   title: string
   quantity: number
-  /** Per-unit cost in minor units of `cost_currency` (e.g. GHS pesewas). */
+  /** Per-unit declared value as a decimal string in MAJOR units of
+   *  `cost_currency` ("12.50" = GHS 12.50). Every price on this API is major
+   *  units (validated live 2026-09-03) — never pesewas. */
   cost_value: string
   cost_currency: string
   /** Weight in kg. */

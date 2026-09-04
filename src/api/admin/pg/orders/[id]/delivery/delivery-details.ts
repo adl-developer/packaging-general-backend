@@ -70,9 +70,17 @@ export const deliveryBodySchema = z.object({
   /** Optional for quote/book/cancel_booking/set_pin — they read the STORED
    *  state, optionally overlaid by whatever the dialog sends. */
   delivery: deliveryDetailsSchema.optional().default({}),
-  /** cancel_booking only: the operator saw the cancellation fee and accepted
-   *  it. Ignored (and harmless) elsewhere. */
-  acknowledged_fee: z.boolean().optional(),
+  /** cancel_booking only: the fee the operator SAW and accepted. Bound to the
+   *  amount — Yango re-prices on every call and the fee can grow between the
+   *  prompt and the confirm, so a bare boolean was never consent to the
+   *  charge actually taken (review 2026-09-04). `amount: null` = the operator
+   *  accepted a fee Yango reported without a figure. Ignored elsewhere. */
+  acknowledged_fee: z
+    .object({
+      amount: z.string().max(32).nullable(),
+      currency: z.string().min(1).max(8),
+    })
+    .optional(),
   /** set_pin only: the customer's delivery coordinates, fixed by ops when
    *  checkout captured none. Ghana bounds — a sea pin books a courier to
    *  nowhere. */
