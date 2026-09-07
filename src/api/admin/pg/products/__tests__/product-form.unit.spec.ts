@@ -82,7 +82,7 @@ const base = (over: Partial<ProductFormPayload> = {}): ProductFormPayload => ({
   title: "Test Carton",
   category: "Die Cut Boxes",
   sizes: [{ value: "Small", length: 30, width: 20, height: 15, unit: "cm" }],
-  variants: [{ size: "Small", sku: "PG-T-001", price: 12.5 }],
+  variants: [{ size: "Small", sku: "PG-T-001", price: 12.5, weight: 400 }],
   ...over,
 })
 
@@ -112,7 +112,7 @@ describe("validateProductForm", () => {
         title: "Test Void Fill",
         category: "Packaging Accessories",
         sizes: [],
-        variants: [{ size: "", sku: "PG-ACC-010", price: 30 }],
+        variants: [{ size: "", sku: "PG-ACC-010", price: 30, weight: 400 }],
       })
     ).toEqual([])
   })
@@ -124,7 +124,7 @@ describe("validateProductForm", () => {
         category: "Packaging Accessories",
         sizes: [],
         materials: [{ value: "Bubble" }],
-        variants: [{ size: "", material: "Bubble", sku: "PG-ACC-011", price: 35 }],
+        variants: [{ size: "", material: "Bubble", sku: "PG-ACC-011", price: 35, weight: 400 }],
       })
     ).toEqual([])
   })
@@ -1020,5 +1020,133 @@ describe("comboLabel", () => {
 
   it("drops blank values", () => {
     expect(comboLabel({ Size: "24mm", Material: "" })).toBe("24mm")
+  })
+})
+
+// ── Unit weight (required per variant, 2026-09-07) ──────────────────────────
+//
+// Order weight at checkout — and from it the Yango vehicle class — is the
+// sum of `variant.weight × quantity`. A variant without a weight makes that
+// sum a guess, so the form refuses it. Grams, Medusa's own unit and what
+// `import-catalog` wrote.
+
+describe("validateProductForm — unit weight", () => {
+  const withWeight = (weight: unknown) =>
+    base({
+      variants: [{ size: "Small", sku: "PG-T-001", price: 12.5, weight } as VariantInput],
+    })
+
+  it("accepts a whole number of grams above zero", () => {
+    expect(validateProductForm(withWeight(400))).toEqual([])
+  })
+
+  it("names the variant that has no weight", () => {
+    const errors = validateProductForm(withWeight(undefined))
+    expect(errors).toContainEqual({
+      field: "variants",
+      message:
+        'Variant "PG-T-001" needs a unit weight in grams (a whole number above zero).',
+    })
+  })
+
+  it.each([0, -5, 12.5, "400", NaN])("rejects %p as a weight", (weight) => {
+    expect(validateProductForm(withWeight(weight)).map((e) => e.field)).toContain(
+      "variants"
+    )
+  })
+
+  it("applies the same rule to v2 (attributes) payloads", () => {
+    const errors = validateProductForm({
+      title: "Wrap",
+      category: "Packaging Accessories",
+      sizes: [],
+      attributes: [],
+      variants: [{ options: {}, sku: "PG-W-001", price: 3 } as VariantInputV2],
+    })
+    expect(errors.map((e) => e.message)).toContain(
+      'Variant "PG-W-001" needs a unit weight in grams (a whole number above zero).'
+    )
+  })
+})
+
+describe("buildProduct — unit weight", () => {
+  it("puts each variant's weight on the variant", () => {
+    const built = buildProduct(
+      base({
+        sizes: [{ value: "Small" }, { value: "Large" }],
+        variants: [
+          { size: "Small", sku: "S", price: 1, weight: 400 },
+          { size: "Large", sku: "L", price: 2, weight: 900 },
+        ],
+      })
+    )
+    expect(built.variants.map((v) => v.weight)).toEqual([400, 900])
+  })
+
+  it("writes the HEAVIEST variant as the product weight for legacy readers", () => {
+    const built = buildProduct(
+      base({
+        sizes: [{ value: "Small" }, { value: "Large" }],
+        variants: [
+          { size: "Small", sku: "S", price: 1, weight: 400 },
+          { size: "Large", sku: "L", price: 2, weight: 900 },
+        ],
+      })
+    )
+    expect(built.weight).toBe(900)
+  })
+
+  it("does the same for v2 payloads", () => {
+    const built = buildProduct({
+      title: "Wrap",
+      category: "Packaging Accessories",
+      sizes: [],
+      attributes: [],
+      variants: [{ options: {}, sku: "PG-W-001", price: 3, weight: 250 } as VariantInputV2],
+    })
+    expect(built.variants[0].weight).toBe(250)
+    expect(built.weight).toBe(250)
+  })
+})
+
+describe("toProductForm — unit weight", () => {
+  it("reads each variant's own weight", () => {
+    const raw = legacyRawProduct()
+    raw.weight = 100
+    raw.variants![0].weight = 120
+    raw.variants![1].weight = 130
+    raw.variants![2].weight = 250
+    const form = toProductForm(raw)
+    expect(form.variants.map((v) => (v as VariantInputV2).weight)).toEqual([120, 130, 250])
+  })
+
+  // Every product imported before this rule has a product weight and no
+  // variant weights: the editor must open pre-filled, not empty, so the
+  // first save is a confirmation rather than fresh data entry.
+  it("falls back to the product weight for a variant that has none", () => {
+    const raw = legacyRawProduct()
+    raw.weight = 100
+    raw.variants![2].weight = 250
+    const form = toProductForm(raw)
+    expect(form.variants.map((v) => (v as VariantInputV2).weight)).toEqual([100, 100, 250])
+  })
+
+  it("leaves the weight undefined when neither exists", () => {
+    const form = toProductForm(legacyRawProduct())
+    expect((form.variants[0] as VariantInputV2).weight).toBeUndefined()
+  })
+})
+
+describe("matchVariants — unit weight", () => {
+  it("carries the submitted weight onto the update", () => {
+    const key = variantComboKeyV2({ Size: "24mm" })
+    const match = matchVariants(
+      [{ options: { Size: "24mm" }, sku: "A", price: 9, weight: 120 }],
+      {
+        variants: [{ options: { Size: "24mm" }, sku: "A", price: 8 }],
+        variantIds: { [key]: "var_1" },
+      }
+    )
+    expect(match.updates).toEqual([{ id: "var_1", sku: "A", price: 9, weight: 120 }])
   })
 })

@@ -47,6 +47,7 @@ const PRODUCT_FIELDS = [
   "variants.id",
   "variants.title",
   "variants.sku",
+  "variants.weight",
   "variants.length",
   "variants.width",
   "variants.height",
@@ -204,7 +205,8 @@ export async function POST(
   // is written in exactly one place. Spread over the EXISTING metadata so keys
   // this form knows nothing about (cross_sell, unit_label, catalog_version on
   // imported products) survive — a plain replace would quietly strip them.
-  const { metadata: rebuilt } = buildProduct(form)
+  const built = buildProduct(form)
+  const { metadata: rebuilt } = built
 
   // ⚠⚠ THE METADATA MERGE BELOW IS SHALLOW, so any key `rebuilt` contains
   // REPLACES the stored one wholesale. Every key the form does not actually
@@ -260,7 +262,9 @@ export async function POST(
         title: form.title.trim(),
         description: form.description?.trim() ?? "",
         status: form.status ?? "draft",
-        ...(form.weight ? { weight: form.weight } : {}),
+        // The heaviest variant, derived by the builder — never a stale
+        // product-level number the form no longer edits.
+        ...(built.weight ? { weight: built.weight } : {}),
         images: (form.images ?? []).map((url) => ({ url })),
         thumbnail: form.thumbnail ?? null,
         ...(categoryId ? { category_ids: [categoryId] } : {}),
@@ -290,7 +294,7 @@ export async function POST(
   // Printing for a legacy product, whatever `form.attributes` names for a v2
   // one) against what's stored, generically, by title. Nothing here is
   // hard-coded to a fixed trio of axes.
-  const { options: desiredOptions, variants: builtVariants } = buildProduct(form)
+  const { options: desiredOptions, variants: builtVariants } = built
   const storedOptions = existing.options ?? []
   const optionIdByTitle = new Map(
     storedOptions
@@ -363,6 +367,7 @@ export async function POST(
         product_variants: match.updates.map((u) => ({
           id: u.id,
           sku: u.sku,
+          ...(u.weight !== undefined ? { weight: u.weight } : {}),
           prices: [{ currency_code: "ghs", amount: u.price }],
         })),
       },

@@ -98,7 +98,15 @@ export function variantComboKeyV2(options: VariantOptions): string {
   );
 }
 
-export type VariantInputV2 = { options: VariantOptions; sku: string; price: number };
+export type VariantInputV2 = {
+  options: VariantOptions;
+  sku: string;
+  price: number;
+  /** Unit weight in GRAMS (Medusa's unit; what `import-catalog` wrote).
+   *  Required to save — order weight at checkout is the sum of
+   *  `weight × quantity`, and from it the Yango vehicle class. */
+  weight?: number;
+};
 
 /**
  * Converts legacy VariantInput format (size/material/printing) to the new V2 format (options map).
@@ -110,5 +118,5 @@ export function normalizeVariant(v: VariantInput | VariantInputV2): VariantInput
   if (v.size?.trim()) options.Size = v.size.trim();
   if (v.material?.trim()) options.Material = v.material.trim();
   if (v.printing?.trim()) options.Printing = v.printing.trim();
-  return { options, sku: v.sku, price: v.price };
+  return { options, sku: v.sku, price: v.price, ...(v.weight !== undefined ? { weight: v.weight } : {}) };
 }

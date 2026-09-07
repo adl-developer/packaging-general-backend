@@ -80,6 +80,8 @@ export type VariantInput = {
   sku: string
   /** GHS, major units — what the operator typed. */
   price: number
+  /** Unit weight in grams — see `VariantInputV2.weight`. */
+  weight?: number
 }
 
 /** A tier as the form submits it — `label` and `maxQuantity` may be blank;
@@ -204,6 +206,19 @@ export function validateProductForm(
   // never filled in. `import-catalog` has no zero prices either.
   if (variants.some((v) => !Number.isFinite(v.price) || v.price <= 0)) {
     push("variants", "Every variant needs a price greater than zero.")
+  }
+  // Unit weight is REQUIRED (2026-09-07): checkout sums `weight × quantity`
+  // to pick the Yango vehicle class, and a missing weight turns that into a
+  // guess. Whole grams, above zero — the unit Medusa stores and the catalog
+  // import wrote. Named per variant so a 30-row matrix tells the operator
+  // which one is blank.
+  for (const v of variants) {
+    if (!isValidWeightGrams(v.weight)) {
+      push(
+        "variants",
+        `Variant "${v.sku ?? ""}" needs a unit weight in grams (a whole number above zero).`
+      )
+    }
   }
 
   if (isV2(form)) {
@@ -483,6 +498,9 @@ export type BuiltProduct = {
     sku: string
     options: Record<string, string>
     prices: { currency_code: string; amount: number }[]
+    /** Grams. Always present after validation; optional in the type only so
+     *  a legacy fixture without one still type-checks. */
+    weight?: number
     length?: number
     width?: number
     height?: number
@@ -551,6 +569,7 @@ export function buildProduct(
       sku: v.sku.trim(),
       options: opts,
       prices: [{ currency_code: currencyCode, amount: v.price }],
+      ...(isValidWeightGrams(v.weight) ? { weight: v.weight } : {}),
       ...dims,
     }
   })
@@ -560,7 +579,7 @@ export function buildProduct(
     handle,
     description: form.description?.trim() ?? "",
     status: form.status ?? "draft",
-    ...(form.weight ? { weight: form.weight } : {}),
+    ...productWeight(variants, form.weight),
     images: (form.images ?? []).map((url) => ({ url })),
     ...(form.thumbnail ? { thumbnail: form.thumbnail } : {}),
     options,
@@ -623,6 +642,7 @@ function buildProductV2(
       sku: v.sku.trim(),
       options: opts,
       prices: [{ currency_code: currencyCode, amount: v.price }],
+      ...(isValidWeightGrams(v.weight) ? { weight: v.weight } : {}),
       ...dims,
     }
   })
@@ -632,7 +652,7 @@ function buildProductV2(
     handle,
     description: form.description?.trim() ?? "",
     status: form.status ?? "draft",
-    ...(form.weight ? { weight: form.weight } : {}),
+    ...productWeight(variants, form.weight),
     images: (form.images ?? []).map((url) => ({ url })),
     ...(form.thumbnail ? { thumbnail: form.thumbnail } : {}),
     options,
@@ -647,6 +667,7 @@ export type RawProductVariant = {
   id: string
   title?: string | null
   sku?: string | null
+  weight?: number | null
   length?: number | null
   width?: number | null
   height?: number | null
@@ -768,7 +789,16 @@ export function toProductForm(product: RawProduct): ProductFormPayload & {
       const value = o?.value?.trim()
       if (title && value) options[title] = value
     }
-    return { options, sku: v.sku ?? "", price: priceOf(v) }
+    // A variant saved before weights were required has none of its own;
+    // the product weight (which every imported product has) pre-fills it so
+    // the editor opens confirmable rather than blank.
+    const weight = v.weight ?? product.weight ?? undefined
+    return {
+      options,
+      sku: v.sku ?? "",
+      price: priceOf(v),
+      ...(weight != null ? { weight } : {}),
+    }
   })
 
   // ⚠ Keyed by combo, not sku — mirrors `matchVariants`' reasoning: this is
@@ -930,7 +960,7 @@ export function comboLabel(options: VariantOptions): string {
   return parts.length ? parts.join(" / ") : "the single variant"
 }
 
-export type VariantUpdate = { id: string; sku: string; price: number }
+export type VariantUpdate = { id: string; sku: string; price: number; weight?: number }
 
 export type VariantMatch = {
   /** Submitted rows paired with the stored variant they belong to. */
@@ -1029,7 +1059,12 @@ export function matchVariants(
       unresolved.push(match.label)
       continue
     }
-    updates.push({ id: match.id, sku: v.sku.trim(), price: v.price })
+    updates.push({
+      id: match.id,
+      sku: v.sku.trim(),
+      price: v.price,
+      ...(v.weight !== undefined ? { weight: v.weight } : {}),
+    })
   }
 
   const removedVariants = [...pending.values()].map((p) => ({
@@ -1077,6 +1112,27 @@ function asRecordArray(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value)
     ? value.filter((v): v is Record<string, unknown> => !!v && typeof v === "object")
     : []
+}
+
+/** Whole grams above zero. */
+export function isValidWeightGrams(weight: unknown): weight is number {
+  return typeof weight === "number" && Number.isInteger(weight) && weight > 0
+}
+
+/** Product-level weight = the HEAVIEST variant. Medusa's product weight is
+ *  informational, but two readers still fall back to it (the Yango
+ *  provider's item weight, and the edit-form pre-fill above), so it must be
+ *  a conservative real number, never stale. Falls back to the form's own
+ *  product weight only when no variant carries one (legacy payloads). */
+function productWeight(
+  variants: BuiltProduct["variants"],
+  formWeight: number | undefined
+): { weight?: number } {
+  const weights = variants
+    .map((v) => v.weight)
+    .filter((w): w is number => isValidWeightGrams(w))
+  if (weights.length) return { weight: Math.max(...weights) }
+  return formWeight ? { weight: formWeight } : {}
 }
 
 /** cm/m converted to mm — the unit `import-catalog` stores and the storefront
