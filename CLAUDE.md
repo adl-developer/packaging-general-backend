@@ -67,6 +67,21 @@ rejected basePrice×size×material model.
   route strips `tiers` from the rebuilt metadata **only when the payload omitted the
   field** (deploy-skew guard) — a submitted empty list legitimately clears tiers.
 
+## Product weight — REQUIRED per variant, in grams (2026-09-07)
+
+Every variant must carry `weight` as whole grams > 0 (`validateProductForm` refuses
+otherwise, naming the SKU). Checkout will sum `variant.weight × quantity` to choose the
+Yango vehicle class, so a missing weight is a wrong courier, not a cosmetic gap.
+
+- ⚠ **`product.weight` is DERIVED** — the heaviest variant (`productWeight()` in
+  `product-form.ts`). Never write it from a form field; it exists for the two readers
+  that still fall back to it (the Yango provider's item weight, the edit-form pre-fill).
+- Products imported before this rule have a product weight and no variant weights.
+  `toProductForm` pre-fills from the product weight; `scripts/backfill-variant-weights.ts`
+  writes the same onto stored variants (preview by default, `-- apply` to write).
+- Deploy skew: the portal must ship its weight field BEFORE this backend, or every
+  product save 400s until it does.
+
 ## Payments — Paystack (`medusa-payment-paystack` 2.1.0)
 
 - Provider id resolves to **`pp_paystack`**. Medusa builds `pp_${identifier}${id?'_'+id:''}` and the plugin's `identifier="paystack"` → **do NOT pass `id`** in the provider config (would become `pp_paystack_paystack`).
