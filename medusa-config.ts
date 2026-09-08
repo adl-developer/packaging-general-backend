@@ -217,14 +217,14 @@ module.exports = defineConfig({
     // The fulfillment module is included with Medusa core; we register it
     // explicitly here to attach our Yango provider alongside manual.
     //
-    // Yango Delivery requires:
-    //   • an OAuth token (issued from the Yango personal account → Integration tab;
-    //     invalidated whenever the account password is rotated)
-    //   • configured warehouse coordinates (Yango has no geocoder)
-    // The storefront's delivery-form persists customer lat/lng onto
-    // shipping_address.metadata (geocoded via Google Places). All claims are
-    // SCHEDULED with a configurable pickup lead time (default 24h);
-    // storefront copy reads "2–3 business days".
+    // Yango Delivery needs only the OAuth token here (issued from the Yango
+    // personal account → Integration tab; invalidated whenever the account
+    // password is rotated). Warehouse pin, markup, fallback fee and the
+    // weight ladder are edited in the portal (Settings → Business Location
+    // and Settings → Platform → Delivery quotes) and reach the provider on
+    // the shipping option's `data` via utils/yango-option-sync.ts — no
+    // deploy to change them. Checkout charges the configured fallback fee
+    // whenever a live quote is impossible.
     {
       resolve: "@medusajs/medusa/fulfillment",
       options: {
@@ -239,23 +239,6 @@ module.exports = defineConfig({
             options: {
               oauthToken: process.env.YANGO_OAUTH_TOKEN,
               baseUrl: process.env.YANGO_BASE_URL,
-              warehouse: {
-                name: process.env.YANGO_WAREHOUSE_NAME || "Packaging General — Accra",
-                phone: process.env.YANGO_WAREHOUSE_PHONE || "",
-                address: process.env.YANGO_WAREHOUSE_ADDRESS || "",
-                city: process.env.YANGO_WAREHOUSE_CITY || "Accra",
-                country: process.env.YANGO_WAREHOUSE_COUNTRY || "Ghana",
-                lat: Number(process.env.YANGO_WAREHOUSE_LAT),
-                lng: Number(process.env.YANGO_WAREHOUSE_LNG),
-              },
-              markupPercent: process.env.YANGO_MARKUP_PERCENT != null
-                ? Number(process.env.YANGO_MARKUP_PERCENT)
-                : 15,
-              defaultTaxiClass: process.env.YANGO_TAXI_CLASS || "express",
-              pickupLeadHours: process.env.YANGO_PICKUP_LEAD_HOURS != null
-                ? Number(process.env.YANGO_PICKUP_LEAD_HOURS)
-                : 24,
-              itemCostCurrency: process.env.YANGO_ITEM_COST_CURRENCY || "GHS",
             },
           },
         ],

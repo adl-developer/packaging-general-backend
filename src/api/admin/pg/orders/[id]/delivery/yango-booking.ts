@@ -63,12 +63,10 @@ type YangoProviderShape = {
 /**
  * A usable Yango client, or null when no token is configured.
  *
- * Prefers the provider's own client, but ⚠ the provider gates itself on the
- * ENV warehouse coords (`YANGO_WAREHOUSE_LAT/LNG`) — a leftover from before
- * Business Location moved to Settings — so with token-only config it boots
- * disabled. The booking path reads its warehouse from Settings and only
- * needs the TOKEN, so it falls back to constructing a client directly.
- * (Found live 2026-08-19: token set, quote still "not configured".)
+ * Prefers the provider's own client (since 2026-09-08 the provider is
+ * enabled by the token alone, so this is the normal path); falls back to
+ * constructing a client from the env token when the provider is not
+ * registered (a test container) so booking never depends on module wiring.
  */
 let fallbackClient: YangoClient | null = null
 export function resolveYangoClient(container: MedusaContainer): YangoClient | null {
