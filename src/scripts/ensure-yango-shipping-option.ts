@@ -1,5 +1,5 @@
 import type { ExecArgs } from "@medusajs/framework/types"
-import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { createShippingOptionsWorkflow } from "@medusajs/medusa/core-flows"
 import {
   syncYangoShippingOptionData,
@@ -14,8 +14,15 @@ import {
  *
  * Idempotent: an existing Yango option is left as it is (only its data is
  * re-synced); nothing else in the store is touched — Standard Delivery stays
- * in place as the manual option. Production was seeded without the Yango
- * option (`seed-ghana.ts` defines the same shape for fresh stores), so this
+ * in place as the manual option.
+ *
+ * ⚠ Medusa refuses a shipping option whose provider is not LINKED to the
+ * zone's stock location ("Providers (yango_yango) are not enabled for the
+ * service location" — hit on Render 2026-09-08: the Accra location was
+ * seeded with manual_manual only). So the script links yango_yango to every
+ * stock location behind the zone's fulfillment set first, when missing.
+ *
+ * Production was seeded without the Yango option (`seed-ghana.ts` defines the same shape for fresh stores), so this
  * is the go-live step for live checkout quotes, run once on Render after the
  * backend that reads `pg_quote` has deployed.
  *
@@ -53,6 +60,24 @@ export default async function ensureYangoShippingOption({ container }: ExecArgs)
       )
       return
     }
+    // Link the provider to the location(s) behind this fulfillment set —
+    // the precondition Medusa validates when the option is created.
+    const { data: locations } = await query.graph({
+      entity: "stock_location",
+      fields: ["id", "name", "fulfillment_sets.id", "fulfillment_providers.id"],
+    })
+    const link = container.resolve(ContainerRegistrationKeys.LINK)
+    for (const loc of locations) {
+      const servesSet = (loc.fulfillment_sets ?? []).some((fs) => fs?.id === set.id)
+      const linked = (loc.fulfillment_providers ?? []).some((fp) => fp?.id === YANGO_PROVIDER_ID)
+      if (!servesSet || linked) continue
+      await link.create({
+        [Modules.STOCK_LOCATION]: { stock_location_id: loc.id },
+        [Modules.FULFILLMENT]: { fulfillment_provider_id: YANGO_PROVIDER_ID },
+      })
+      logger.info(`Linked ${YANGO_PROVIDER_ID} to stock location "${loc.name ?? loc.id}".`)
+    }
+
     const { data: profiles } = await query.graph({
       entity: "shipping_profile",
       fields: ["id", "name", "type"],
