@@ -1,6 +1,5 @@
-import type { MedusaContainer } from "@medusajs/framework/types"
-import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
-import { updateShippingOptionsWorkflow } from "@medusajs/medusa/core-flows"
+import type { IFulfillmentModuleService, MedusaContainer } from "@medusajs/framework/types"
+import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import {
   readBusinessLocation,
   type BusinessLocation,
@@ -24,6 +23,13 @@ import {
  * `scripts/ensure-yango-shipping-option.ts` has run) is a no-op. Callers
  * must not let a sync failure fail the settings save — the metadata is
  * already written and the next save re-syncs.
+ *
+ * ⚠ Written through the fulfillment MODULE, not `updateShippingOptionsWorkflow`:
+ * the workflow's upsert step derives "relations to load" from every nested
+ * object in the update (only `metadata` is exempt), so `data.pg_quote.warehouse`
+ * became a populate path and MikroORM crashed with "Cannot read properties
+ * of undefined (reading 'properties')" — hit on Render 2026-09-08. The module
+ * service lists with fixed relations and assigns the JSON column directly.
  */
 
 export const YANGO_PROVIDER_ID = "yango_yango"
@@ -73,12 +79,12 @@ export async function syncYangoShippingOptionData(
   const { location } = readBusinessLocation(metadata)
   const now = new Date()
 
-  await updateShippingOptionsWorkflow(container).run({
-    input: options.map((o: { id: string; data?: Record<string, unknown> | null }) => ({
-      id: o.id,
+  const fulfillment = container.resolve<IFulfillmentModuleService>(Modules.FULFILLMENT)
+  for (const o of options as { id: string; data?: Record<string, unknown> | null }[]) {
+    await fulfillment.updateShippingOptions(o.id, {
       data: buildYangoOptionData(o.data, config, location, now),
-    })),
-  })
+    })
+  }
   container
     .resolve(ContainerRegistrationKeys.LOGGER)
     .info?.(
