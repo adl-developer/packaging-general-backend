@@ -22,6 +22,13 @@ import {
   validatePlatformFee,
   type PlatformFee,
 } from "../platform-fee"
+import {
+  DELIVERY_QUOTE_KEY,
+  readDeliveryQuote,
+  validateDeliveryQuote,
+  type DeliveryQuoteConfig,
+} from "../delivery-quote"
+import { syncYangoShippingOptionDataSafely } from "../../../../../utils/yango-option-sync"
 
 const COUNTRY = "gh"
 
@@ -132,6 +139,11 @@ export async function GET(
     platform_fee: readPlatformFee(
       (stores[0]?.metadata as Record<string, unknown> | null) ?? null
     ),
+    /** What checkout charges for delivery: Yango's live quote + markup, or
+     *  the fallback fee. Copied onto the Yango shipping option on save. */
+    delivery_quote: readDeliveryQuote(
+      (stores[0]?.metadata as Record<string, unknown> | null) ?? null
+    ),
     shipping_options: shippingOptions.map(
       (o: { id: string; name?: string; price_type?: string }) => ({
         id: o.id,
@@ -163,6 +175,7 @@ export async function POST(
 
   const body = req.body as Partial<Levies> & {
     platform_fee?: Partial<PlatformFee>
+    delivery_quote?: Partial<DeliveryQuoteConfig>
   }
   const errors = validateLevies(body)
   if (errors.length) {
@@ -186,6 +199,27 @@ export async function POST(
     platformFee = {
       percent: body.platform_fee!.percent as number,
       fixed: body.platform_fee!.fixed as number,
+    }
+  }
+
+  // Same optional-means-untouched rule as the fee: an older portal build
+  // that sends no delivery_quote leaves the stored one alone.
+  const wantsQuoteWrite = body.delivery_quote !== undefined
+  let deliveryQuote: DeliveryQuoteConfig | null = null
+  if (wantsQuoteWrite) {
+    const quoteErrors = validateDeliveryQuote(body.delivery_quote)
+    if (quoteErrors.length) {
+      res.status(400).json({ message: quoteErrors[0].message, errors: quoteErrors })
+      return
+    }
+    const q = body.delivery_quote as DeliveryQuoteConfig
+    deliveryQuote = {
+      enabled: q.enabled,
+      markup_percent: q.markup_percent,
+      fallback_fee: q.fallback_fee,
+      courier_max_kg: q.courier_max_kg,
+      cargo_s_max_kg: q.cargo_s_max_kg,
+      cargo_m_max_kg: q.cargo_m_max_kg,
     }
   }
 
@@ -227,7 +261,7 @@ export async function POST(
   // between them. Levies first: they are what customers are charged today, and
   // a fee that failed to save leaves the store charging LESS than intended,
   // never more.
-  if (platformFee) {
+  if (platformFee || deliveryQuote) {
     const { data: stores } = await query.graph({
       entity: "store",
       fields: ["id", "metadata"],
@@ -240,22 +274,29 @@ export async function POST(
       })
       return
     }
+    // The fee and the delivery-quote config are both store metadata, so they
+    // land in ONE update — the screen saves them with one button.
     await updateStoresWorkflow(req.scope).run({
       input: {
         selector: { id: store.id },
         update: {
           metadata: {
             ...((store.metadata as Record<string, unknown> | null) ?? {}),
-            [PLATFORM_FEE_KEY]: platformFee,
+            ...(platformFee ? { [PLATFORM_FEE_KEY]: platformFee } : {}),
+            ...(deliveryQuote ? { [DELIVERY_QUOTE_KEY]: deliveryQuote } : {}),
           },
         },
       },
     })
+    // The provider reads the Yango shipping option's data, not the store —
+    // copy the new config there. Never fails the save (logged instead).
+    if (deliveryQuote) await syncYangoShippingOptionDataSafely(req.scope)
   }
 
   res.json({
     levies,
     effective_rate: effectiveRate(levies),
     ...(platformFee ? { platform_fee: platformFee } : {}),
+    ...(deliveryQuote ? { delivery_quote: deliveryQuote } : {}),
   })
 }

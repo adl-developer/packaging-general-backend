@@ -11,6 +11,7 @@ import {
   businessLocationSchema,
   readBusinessLocation,
 } from "../business-location"
+import { syncYangoShippingOptionDataSafely } from "../../../../../utils/yango-option-sync"
 
 /** See `../business-location.ts` for what this is and why it exists. */
 
@@ -63,6 +64,10 @@ export async function POST(
       },
     },
   })
+
+  // The checkout provider reads the warehouse pin off the Yango shipping
+  // option's data — keep it in step with what was just saved.
+  await syncYangoShippingOptionDataSafely(req.scope)
 
   res.json({ location: parsed.data, source: "settings" })
 }
