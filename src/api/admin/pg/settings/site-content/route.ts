@@ -4,6 +4,10 @@ import type {
 } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { updateStoresWorkflow } from "@medusajs/medusa/core-flows"
+import {
+  STOREFRONT_CACHE_TAGS,
+  notifyStorefrontRevalidate,
+} from "../../../../../utils/storefront-revalidate"
 import { resolveActorRole } from "../../helpers"
 import { roleAtLeast } from "../../roles"
 import {
@@ -146,6 +150,13 @@ export async function POST(
       },
     },
   })
+
+  // The storefronts cache this content for an hour — tell them it changed so
+  // the edit shows on the next load. Never throws, never blocks the save.
+  await notifyStorefrontRevalidate([
+    STOREFRONT_CACHE_TAGS.siteContent,
+    STOREFRONT_CACHE_TAGS.promotions,
+  ])
 
   // Re-read through the same readers the GET uses so the caller sees exactly
   // what will now be served, `customized` flags included.

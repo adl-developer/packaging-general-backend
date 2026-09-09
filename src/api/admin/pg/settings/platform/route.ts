@@ -7,6 +7,10 @@ import {
   updateStoresWorkflow,
   updateTaxRatesWorkflow,
 } from "@medusajs/medusa/core-flows"
+import {
+  STOREFRONT_CACHE_TAGS,
+  notifyStorefrontRevalidate,
+} from "../../../../../utils/storefront-revalidate"
 import { resolveActorRole } from "../../helpers"
 import { roleAtLeast } from "../../roles"
 import {
@@ -292,6 +296,13 @@ export async function POST(
     // copy the new config there. Never fails the save (logged instead).
     if (deliveryQuote) await syncYangoShippingOptionDataSafely(req.scope)
   }
+
+  // The promo banner and site content the storefronts cache may have moved —
+  // never throws, never blocks the save.
+  await notifyStorefrontRevalidate([
+    STOREFRONT_CACHE_TAGS.promotions,
+    STOREFRONT_CACHE_TAGS.siteContent,
+  ])
 
   res.json({
     levies,
