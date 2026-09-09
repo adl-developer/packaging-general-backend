@@ -1,5 +1,13 @@
 import { DEFAULT_DELIVERY_QUOTE } from "../../../api/admin/pg/settings/delivery-quote"
-import { applyMarkup, planCheckoutQuote, type QuoteContext } from "../quote-plan"
+import {
+  applyMarkup,
+  bucketGrams,
+  planCheckoutQuote,
+  quoteCacheKey,
+  QUOTE_CACHE_PIN_DECIMALS,
+  QUOTE_CACHE_WEIGHT_BUCKET_GRAMS,
+  type QuoteContext,
+} from "../quote-plan"
 
 const WAREHOUSE = { lat: 5.5712, lng: -0.1812, address: "14 Ring Road East", city: "Accra" }
 const OPTION_DATA = {
@@ -131,14 +139,61 @@ describe("planCheckoutQuote — the quote", () => {
     if (plan.kind === "quote") expect(plan.payload.route_points[1].coordinates).toEqual([-0.19, 5.6])
   })
 
-  it("keys the cache on class, destination, weight and line count", () => {
-    const a = planCheckoutQuote(OPTION_DATA, ctx([line(1, 400)]), NOW)
-    const b = planCheckoutQuote(OPTION_DATA, ctx([line(2, 200)]), NOW)
-    const c = planCheckoutQuote(OPTION_DATA, ctx([line(1, 400), line(1, 1)]), NOW)
-    if (a.kind !== "quote" || b.kind !== "quote" || c.kind !== "quote") throw new Error("expected quotes")
-    expect(a.cacheKey).toBe(b.cacheKey) // same class, pin, total weight, one line each
-    expect(a.cacheKey).not.toBe(c.cacheKey)
-    expect(a.cacheKey).toContain("courier")
+  it("keys the cache on class, pin (~110 m), 500 g weight bucket and pickup day — not line count", () => {
+    const key = (items: QuoteContext["items"], address = PIN, now = NOW) => {
+      const plan = planCheckoutQuote(OPTION_DATA, ctx(items, address), now)
+      if (plan.kind !== "quote") throw new Error("expected a quote")
+      return plan.cacheKey
+    }
+    const near = { metadata: { lat: PIN.metadata.lat + 0.00027, lng: PIN.metadata.lng } } // ~30 m north
+
+    // 1.2 kg and 1.4 kg, pins 30 m apart, one line vs two lines → one entry
+    expect(key([line(1, 1200)])).toBe(key([line(2, 700)], near))
+    // the next 500 g bucket is a different entry
+    expect(key([line(1, 1200)])).not.toBe(key([line(1, 1600)]))
+    // a different class is a different entry (25 kg → Small van)
+    expect(key([line(1, 1200)])).not.toBe(key([line(50, 500)]))
+    // the pickup day is part of the key: quoting after midnight prices the NEXT morning
+    expect(key([line(1, 1200)])).not.toBe(key([line(1, 1200)], PIN, new Date("2026-09-09T00:02:00Z")))
+    // a pin ~1 km away is a different entry
+    const far = { metadata: { lat: PIN.metadata.lat + 0.009, lng: PIN.metadata.lng } }
+    expect(key([line(1, 1200)])).not.toBe(key([line(1, 1200)], far))
+
+    expect(key([line(1, 1200)])).toBe("courier|-0.187,5.604|w:1500|d:2026-09-09")
+    expect(key([line(50, 500)])).toBe("cargo:van|-0.187,5.604|w:25000|d:2026-09-09")
+  })
+})
+
+describe("quote cache key helpers", () => {
+  it("bucketGrams rounds UP to the next 500 g", () => {
+    expect(QUOTE_CACHE_WEIGHT_BUCKET_GRAMS).toBe(500)
+    expect(bucketGrams(1)).toBe(500)
+    expect(bucketGrams(499)).toBe(500)
+    expect(bucketGrams(500)).toBe(500)
+    expect(bucketGrams(1200)).toBe(1500)
+    expect(bucketGrams(1400)).toBe(1500)
+    expect(bucketGrams(1500)).toBe(1500)
+    expect(bucketGrams(1600)).toBe(2000)
+    expect(bucketGrams(0)).toBe(0)
+  })
+
+  it("quoteCacheKey rounds the pin to 3 decimals and keys on the due DAY", () => {
+    expect(QUOTE_CACHE_PIN_DECIMALS).toBe(3)
+    const key = quoteCacheKey({
+      deliveryClass: { taxi_class: "courier" },
+      pin: [-0.18701, 5.60371],
+      totalGrams: 1200,
+      due: "2026-09-09T09:00:00Z",
+    })
+    expect(key).toBe("courier|-0.187,5.604|w:1500|d:2026-09-09")
+    expect(
+      quoteCacheKey({
+        deliveryClass: { taxi_class: "cargo", cargo_type: "lcv_m" },
+        pin: [-0.0004, 5.6],
+        totalGrams: 400_000,
+        due: "2026-09-14T09:00:00Z",
+      })
+    ).toBe("cargo:lcv_m|0.000,5.600|w:400000|d:2026-09-14") // no "-0.000"
   })
 
   it("uses the option's own ladder, not the defaults", () => {

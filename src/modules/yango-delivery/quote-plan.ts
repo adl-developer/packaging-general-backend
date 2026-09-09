@@ -55,6 +55,7 @@ export type QuotePlan =
       markupPercent: number
       /** The fee to charge if the live call fails. */
       fee: number
+      /** Provider-side quote cache key — see `quoteCacheKey`. */
       cacheKey: string
       totalGrams: number
       deliveryClass: DeliveryClass
@@ -118,6 +119,49 @@ export function applyMarkup(price: number, markupPercent: number): number {
   return Math.round(price * (1 + markupPercent / 100) * 100) / 100
 }
 
+/**
+ * Quote cache key granularity (2026-09-09, backend performance plan).
+ *
+ * Medusa re-prices the Yango option three times across the delivery step and
+ * again on every cart mutation while it is attached, so the provider caches
+ * quotes. Yango prices by DISTANCE and vehicle class, not by exact address
+ * or exact weight, which is why the key is deliberately coarse:
+ *   - the pin rounded to 3 decimals (~110 m) — the same street corner;
+ *   - the order weight rounded UP to the next 500 g bucket — a quantity edit
+ *     inside the bucket reuses the quote (any price step is at the CLASS
+ *     boundary, and the class is part of the key);
+ *   - the pickup DAY the quote is for (`due`), so an entry never crosses
+ *     into a different pickup morning;
+ *   - no line count — two lines of 700 g price exactly like one of 1.4 kg.
+ */
+export const QUOTE_CACHE_PIN_DECIMALS = 3
+export const QUOTE_CACHE_WEIGHT_BUCKET_GRAMS = 500
+
+/** Order weight rounded UP to the next 500 g bucket (1,200 g → 1,500). */
+export function bucketGrams(totalGrams: number): number {
+  return Math.ceil(totalGrams / QUOTE_CACHE_WEIGHT_BUCKET_GRAMS) * QUOTE_CACHE_WEIGHT_BUCKET_GRAMS
+}
+
+function roundCoordinate(n: number): string {
+  const f = 10 ** QUOTE_CACHE_PIN_DECIMALS
+  // round first so a tiny negative never prints as "-0.000"
+  return (Math.round(n * f) / f).toFixed(QUOTE_CACHE_PIN_DECIMALS)
+}
+
+/** `class|lng,lat|w:<500 g bucket>|d:<due day>`, e.g. `courier|-0.187,5.604|w:1500|d:2026-09-09`. */
+export function quoteCacheKey(input: {
+  deliveryClass: DeliveryClass
+  /** [lng, lat] — same order as the payload's coordinates. */
+  pin: [number, number]
+  totalGrams: number
+  /** ISO-8601 `due` of the quote; only its date part is keyed. */
+  due: string
+}): string {
+  const { deliveryClass, pin, totalGrams, due } = input
+  const classKey = deliveryClass.taxi_class === "cargo" ? `cargo:${deliveryClass.cargo_type}` : "courier"
+  return `${classKey}|${roundCoordinate(pin[0])},${roundCoordinate(pin[1])}|w:${bucketGrams(totalGrams)}|d:${due.slice(0, 10)}`
+}
+
 export function planCheckoutQuote(
   optionData: Record<string, unknown> | null | undefined,
   context: QuoteContext,
@@ -165,6 +209,7 @@ export function planCheckoutQuote(
     loaders: null,
   })
 
+  const due = nextPickupMorning(now)
   const payload: CheckPriceRequest = {
     items,
     route_points: [
@@ -176,16 +221,15 @@ export function planCheckoutQuote(
       { id: 2, coordinates: pin, fullname: "Delivery address" },
     ],
     requirements,
-    due: nextPickupMorning(now),
+    due,
   }
 
-  const classKey = deliveryClass.taxi_class === "cargo" ? `cargo:${deliveryClass.cargo_type}` : "courier"
   return {
     kind: "quote",
     payload,
     markupPercent: config.markup_percent,
     fee,
-    cacheKey: `${classKey}|${pin.join(",")}|g:${totalGrams}|n:${items.length}`,
+    cacheKey: quoteCacheKey({ deliveryClass, pin, totalGrams, due }),
     totalGrams,
     deliveryClass,
   }

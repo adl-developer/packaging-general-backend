@@ -2,11 +2,16 @@ import {
   authenticate,
   defineMiddlewares,
   errorHandler,
+  validateAndTransformBody,
+  validateAndTransformQuery,
   type MedusaNextFunction,
   type MedusaRequest,
   type MedusaResponse,
 } from "@medusajs/framework/http";
+import { StoreGetCartsCart } from "@medusajs/medusa/api/store/carts/validators";
+import { retrieveTransformQueryConfig } from "@medusajs/medusa/api/store/carts/query-config";
 import * as Sentry from "@sentry/node";
+import { DeliveryBody } from "./store/carts/[id]/delivery/validators";
 import { accountMiddlewares } from "./store/account/middlewares";
 import { emailVerificationMiddlewares } from "./store/email-verification/middlewares";
 import { orderCompletionFailedMiddlewares } from "./store/order-completion-failed/middlewares";
@@ -77,6 +82,22 @@ const shippingQuoteRateLimit = createRateLimiter({
   },
 })
 
+/**
+ * The one-request delivery step (`POST /store/carts/:id/delivery`) prices the
+ * calculated option like the two routes above do, so it gets the same quote
+ * rate limit, keyed on the cart id in the path.
+ */
+const deliveryRateLimit = createRateLimiter({
+  name: "delivery-step",
+  windowMs: 5 * 60 * 1000,
+  max: 30,
+  maxPerTrusted: 600,
+  key: (req) => {
+    const m = /\/store\/carts\/([^/]+)\/delivery/.exec(req.originalUrl ?? req.url ?? "")
+    return m?.[1] ?? ""
+  },
+})
+
 export default defineMiddlewares({
   routes: [
     {
@@ -88,6 +109,25 @@ export default defineMiddlewares({
       matcher: "/store/shipping-options/:id/calculate",
       method: "POST",
       middlewares: [shippingQuoteRateLimit],
+    },
+    // Custom cart routes that answer with a cart: reuse Medusa's own store
+    // cart query config so `?fields=` (incl. `*relation` / `+field`) and the
+    // default field set behave exactly like `GET /store/carts/:id`.
+    {
+      matcher: "/store/carts/:id/sync",
+      method: "POST",
+      middlewares: [
+        validateAndTransformQuery(StoreGetCartsCart, retrieveTransformQueryConfig),
+      ],
+    },
+    {
+      matcher: "/store/carts/:id/delivery",
+      method: "POST",
+      middlewares: [
+        deliveryRateLimit,
+        validateAndTransformBody(DeliveryBody),
+        validateAndTransformQuery(StoreGetCartsCart, retrieveTransformQueryConfig),
+      ],
     },
     // Logout revocation: a denylisted JWT must die everywhere it could be
     // used — every store route and the auth routes that could mint a fresh

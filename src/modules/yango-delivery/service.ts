@@ -49,8 +49,10 @@ import { applyMarkup, planCheckoutQuote, type QuoteContext } from "./quote-plan"
  * refresh). The env only carries the token now; warehouse, markup and the
  * ladder are edited in Settings and never need a deploy.
  *
- * Quotes are cached 30 s per (class, pin, weight, line count) to absorb the
- * repeated re-pricing one checkout session triggers.
+ * Quotes are cached for `QUOTE_CACHE_TTL_MS` per (class, pin ~110 m, 500 g
+ * weight bucket, pickup day) — see `quoteCacheKey` — to absorb the repeated
+ * re-pricing one checkout session triggers, and the checkout call gets a
+ * short timeout with no retry (`CHECKOUT_QUOTE_TIMEOUT_MS`).
  */
 
 export interface YangoModuleOptions {
@@ -67,9 +69,32 @@ interface QuoteCacheEntry {
   price: number
 }
 
-const QUOTE_CACHE_TTL_MS = 30_000
-/** Entry count at which `calculatePrice` sweeps the quote cache. */
-const QUOTE_CACHE_SWEEP_AT = 500
+/**
+ * Quote cache tuning (2026-09-09, backend performance plan).
+ *
+ * Medusa invokes `calculatePrice` three times across the checkout delivery
+ * step (the storefront prices the option, then `addShippingMethodToCart`
+ * attaches and refreshes it) and again on every later cart mutation while
+ * the method is attached — a quantity change, a promo code, the platform-fee
+ * sync. Every miss is a 0.5–1 s Yango round trip INSIDE the cart lock, so a
+ * hit has to survive a slow customer and a quantity edit: entries live ten
+ * minutes and are keyed coarsely (`quoteCacheKey` in quote-plan.ts). Ten
+ * minutes is short enough that a Yango tariff change reaches new carts
+ * within minutes; the pickup day is part of the key, so no entry outlives
+ * the morning it was priced for.
+ */
+export const QUOTE_CACHE_TTL_MS = 10 * 60_000
+/** Hard cap on cached entries: `remember_` sweeps once it is reached, so
+ *  memory stays bounded whatever the mix of pins and weights. */
+export const QUOTE_CACHE_MAX_ENTRIES = 500
+/**
+ * Timeout for the CHECKOUT check-price call, with NO retry. The fallback fee
+ * already covers an outage, and a stall inside the cart lock freezes
+ * add-to-cart for everyone touching that cart — a retry there is worse than
+ * the fallback. The booking path (claims/create, accept, cancel, info) keeps
+ * the client's defaults (15 s, one 5xx retry): see `YangoRequestOptions`.
+ */
+export const CHECKOUT_QUOTE_TIMEOUT_MS = 5_000
 
 class YangoFulfillmentProviderService extends AbstractFulfillmentProviderService {
   static identifier = "yango"
@@ -154,7 +179,10 @@ class YangoFulfillmentProviderService extends AbstractFulfillmentProviderService
     }
 
     try {
-      const res = await this.client_.checkPrice(plan.payload)
+      const res = await this.client_.checkPrice(plan.payload, {
+        timeoutMs: CHECKOUT_QUOTE_TIMEOUT_MS,
+        retry: false,
+      })
       const raw = Number(res.price)
       if (!Number.isFinite(raw)) {
         return this.fallback_(`yango_error: non-numeric price ${JSON.stringify(res.price)}`, plan.fee)
@@ -184,12 +212,12 @@ class YangoFulfillmentProviderService extends AbstractFulfillmentProviderService
     // The cache only ever grew (every distinct pin+weight key stayed for the
     // life of the process). Sweep expired entries once it is large — a
     // bounded, cheap pass, not a timer.
-    if (this.quoteCache_.size >= QUOTE_CACHE_SWEEP_AT) {
+    if (this.quoteCache_.size >= QUOTE_CACHE_MAX_ENTRIES) {
       const now = Date.now()
       for (const [k, v] of this.quoteCache_) {
         if (v.expiresAt <= now) this.quoteCache_.delete(k)
       }
-      if (this.quoteCache_.size >= QUOTE_CACHE_SWEEP_AT) {
+      if (this.quoteCache_.size >= QUOTE_CACHE_MAX_ENTRIES) {
         // Still full of LIVE entries (a burst of distinct carts): drop the
         // oldest-inserted half rather than let it grow without bound.
         let drop = Math.ceil(this.quoteCache_.size / 2)

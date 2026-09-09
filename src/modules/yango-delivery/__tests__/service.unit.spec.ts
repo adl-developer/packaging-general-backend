@@ -1,5 +1,9 @@
 import { DEFAULT_DELIVERY_QUOTE } from "../../../api/admin/pg/settings/delivery-quote"
-import YangoFulfillmentProviderService from "../service"
+import YangoFulfillmentProviderService, {
+  CHECKOUT_QUOTE_TIMEOUT_MS,
+  QUOTE_CACHE_MAX_ENTRIES,
+  QUOTE_CACHE_TTL_MS,
+} from "../service"
 
 const OPTION_DATA = {
   id: "yango-scheduled",
@@ -9,10 +13,18 @@ const OPTION_DATA = {
     warehouse: { lat: 5.5712, lng: -0.1812, address: "14 Ring Road East", city: "Accra" },
   },
 }
+const PIN = { lat: 5.60371, lng: -0.18701 }
 const CONTEXT = {
   items: [{ quantity: 10, variant: { weight: 400 }, product: { weight: 400 } }],
-  shipping_address: { metadata: { lat: 5.60371, lng: -0.18701 } },
+  shipping_address: { metadata: PIN },
 } as never
+
+/** A one-line cart of `grams` per unit shipped to `pin`. */
+const cart = (pin: { lat: number; lng: number }, grams: number, quantity = 1) =>
+  ({
+    items: [{ quantity, variant: { weight: grams }, product: { weight: grams } }],
+    shipping_address: { metadata: pin },
+  }) as never
 
 function makeService(options: Record<string, unknown>, checkPrice?: jest.Mock) {
   const svc = new YangoFulfillmentProviderService({ logger: undefined }, options as never)
@@ -22,8 +34,26 @@ function makeService(options: Record<string, unknown>, checkPrice?: jest.Mock) {
   return svc
 }
 
+function cacheSize(svc: YangoFulfillmentProviderService): number {
+  return (svc as unknown as { quoteCache_: Map<string, unknown> }).quoteCache_.size
+}
+
+/** A `fetch` that never answers but honours the abort signal, like a stalled upstream. */
+function stalledFetch() {
+  return jest.fn(
+    (_url: string, init: { signal: AbortSignal }) =>
+      new Promise((_resolve, reject) => {
+        init.signal.addEventListener("abort", () => {
+          const err = new Error("This operation was aborted")
+          err.name = "AbortError"
+          reject(err)
+        })
+      })
+  )
+}
+
 describe("YangoFulfillmentProviderService.calculatePrice", () => {
-  it("prices a quotable cart at Yango's quote plus the markup", async () => {
+  it("prices a quotable cart at the Yango quote plus the markup", async () => {
     const checkPrice = jest.fn().mockResolvedValue({ price: "40.80", currency_rules: { code: "GHS" } })
     const svc = makeService({ oauthToken: "t" }, checkPrice)
     const res = await svc.calculatePrice(OPTION_DATA, {}, CONTEXT)
@@ -67,5 +97,104 @@ describe("YangoFulfillmentProviderService.calculatePrice", () => {
     await svc.calculatePrice(OPTION_DATA, {}, CONTEXT)
     await svc.calculatePrice(OPTION_DATA, {}, CONTEXT)
     expect(checkPrice).toHaveBeenCalledTimes(1)
+  })
+
+  it("asks Yango for the checkout quote with the 5 s / no-retry option", async () => {
+    const checkPrice = jest.fn().mockResolvedValue({ price: "10.00" })
+    const svc = makeService({ oauthToken: "t" }, checkPrice)
+    await svc.calculatePrice(OPTION_DATA, {}, CONTEXT)
+    expect(CHECKOUT_QUOTE_TIMEOUT_MS).toBe(5_000)
+    expect(checkPrice).toHaveBeenCalledWith(expect.objectContaining({ route_points: expect.any(Array) }), {
+      timeoutMs: CHECKOUT_QUOTE_TIMEOUT_MS,
+      retry: false,
+    })
+  })
+})
+
+describe("YangoFulfillmentProviderService — quote cache", () => {
+  beforeEach(() => {
+    jest.useFakeTimers({ now: new Date("2026-09-08T10:00:00Z") })
+  })
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  it("pins 30 m apart at 1.2 kg and 1.4 kg share one entry (one HTTP call)", async () => {
+    const checkPrice = jest.fn().mockResolvedValue({ price: "10.00" })
+    const svc = makeService({ oauthToken: "t" }, checkPrice)
+    const near = { lat: PIN.lat + 0.00027, lng: PIN.lng } // ~30 m north
+    await svc.calculatePrice(OPTION_DATA, {}, cart(PIN, 1200))
+    await svc.calculatePrice(OPTION_DATA, {}, cart(near, 700, 2)) // 1.4 kg as two units
+    expect(checkPrice).toHaveBeenCalledTimes(1)
+    expect(cacheSize(svc)).toBe(1)
+  })
+
+  it("1.6 kg is the next 500 g bucket → its own entry", async () => {
+    const checkPrice = jest.fn().mockResolvedValue({ price: "10.00" })
+    const svc = makeService({ oauthToken: "t" }, checkPrice)
+    await svc.calculatePrice(OPTION_DATA, {}, cart(PIN, 1200))
+    await svc.calculatePrice(OPTION_DATA, {}, cart(PIN, 1600))
+    expect(checkPrice).toHaveBeenCalledTimes(2)
+    expect(cacheSize(svc)).toBe(2)
+  })
+
+  it("keeps an entry for 10 minutes, then re-fetches", async () => {
+    expect(QUOTE_CACHE_TTL_MS).toBe(10 * 60_000)
+    const checkPrice = jest.fn().mockResolvedValue({ price: "10.00" })
+    const svc = makeService({ oauthToken: "t" }, checkPrice)
+    await svc.calculatePrice(OPTION_DATA, {}, cart(PIN, 1200))
+    jest.advanceTimersByTime(9 * 60_000)
+    await svc.calculatePrice(OPTION_DATA, {}, cart(PIN, 1200))
+    expect(checkPrice).toHaveBeenCalledTimes(1)
+    jest.advanceTimersByTime(60_000 + 1)
+    await svc.calculatePrice(OPTION_DATA, {}, cart(PIN, 1200))
+    expect(checkPrice).toHaveBeenCalledTimes(2)
+  })
+
+  it("a different pickup day is a different entry, even inside the TTL", async () => {
+    const checkPrice = jest.fn().mockResolvedValue({ price: "10.00" })
+    const svc = makeService({ oauthToken: "t" }, checkPrice)
+    jest.setSystemTime(new Date("2026-09-08T23:58:00Z")) // pickup 09-09
+    await svc.calculatePrice(OPTION_DATA, {}, cart(PIN, 1200))
+    jest.setSystemTime(new Date("2026-09-08T23:59:00Z"))
+    await svc.calculatePrice(OPTION_DATA, {}, cart(PIN, 1200))
+    expect(checkPrice).toHaveBeenCalledTimes(1)
+    jest.setSystemTime(new Date("2026-09-09T00:02:00Z")) // pickup 09-10, four minutes later
+    await svc.calculatePrice(OPTION_DATA, {}, cart(PIN, 1200))
+    expect(checkPrice).toHaveBeenCalledTimes(2)
+  })
+
+  it("a stalled Yango returns the fallback fee after 5 s, with no retry and without throwing", async () => {
+    const realFetch = global.fetch
+    const fetchMock = stalledFetch()
+    global.fetch = fetchMock as unknown as typeof fetch
+    try {
+      const svc = makeService({ oauthToken: "t" }) // the real client
+      let settled = false
+      const pending = svc.calculatePrice(OPTION_DATA, {}, CONTEXT)
+      void pending.then(() => (settled = true))
+      await jest.advanceTimersByTimeAsync(CHECKOUT_QUOTE_TIMEOUT_MS - 1)
+      expect(settled).toBe(false)
+      await jest.advanceTimersByTimeAsync(1)
+      await expect(pending).resolves.toEqual({ calculated_amount: 30, is_calculated_price_tax_inclusive: false })
+      // past the retry back-off window: still a single request
+      await jest.advanceTimersByTimeAsync(2_000)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    } finally {
+      global.fetch = realFetch
+    }
+  })
+
+  it("the sweep keeps the cache bounded under a burst of distinct carts", async () => {
+    const checkPrice = jest.fn().mockResolvedValue({ price: "10.00" })
+    const svc = makeService({ oauthToken: "t" }, checkPrice)
+    const n = QUOTE_CACHE_MAX_ENTRIES + 100
+    for (let i = 0; i < n; i++) {
+      // every pin its own 3-decimal cell
+      await svc.calculatePrice(OPTION_DATA, {}, cart({ lat: 5 + i * 0.001, lng: -0.187 }, 1000))
+    }
+    expect(checkPrice).toHaveBeenCalledTimes(n)
+    expect(cacheSize(svc)).toBeLessThanOrEqual(QUOTE_CACHE_MAX_ENTRIES)
+    expect(cacheSize(svc)).toBeGreaterThan(0)
   })
 })

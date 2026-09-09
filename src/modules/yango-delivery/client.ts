@@ -53,6 +53,19 @@ export interface YangoClientOptions {
   logger?: Logger
 }
 
+/**
+ * Per-call overrides of the client's defaults (15 s timeout, one 5xx retry).
+ * Used by the CHECKOUT quote path, which runs inside Medusa's cart lock and
+ * has a fallback fee to fall back on; the booking path (claims/create,
+ * accept, cancel, info) keeps the defaults.
+ */
+export interface YangoRequestOptions {
+  /** Request timeout for this call only. */
+  timeoutMs?: number
+  /** `false` disables the single 5xx retry for this call only. */
+  retry?: boolean
+}
+
 export class YangoClient {
   private readonly baseUrl: string
   private readonly token: string
@@ -70,8 +83,8 @@ export class YangoClient {
   }
 
   /** Estimate the delivery cost without creating a claim. */
-  async checkPrice(payload: CheckPriceRequest): Promise<CheckPriceResponse> {
-    return this.post("/b2b/cargo/integration/v2/check-price", payload)
+  async checkPrice(payload: CheckPriceRequest, opts?: YangoRequestOptions): Promise<CheckPriceResponse> {
+    return this.post("/b2b/cargo/integration/v2/check-price", payload, opts?.retry ?? true, opts?.timeoutMs)
   }
 
   /**
@@ -170,8 +183,8 @@ export class YangoClient {
    * double-booking bug (review 2026-09-04). Those callers pass `false` and
    * let the route's resume logic decide from the claim's real status.
    */
-  private async post<T>(endpoint: string, payload: unknown, retry = true): Promise<T> {
-    return this.request<T>("POST", endpoint, payload, retry)
+  private async post<T>(endpoint: string, payload: unknown, retry = true, timeoutMs?: number): Promise<T> {
+    return this.request<T>("POST", endpoint, payload, retry, timeoutMs)
   }
 
   private async get<T>(endpoint: string, query?: Record<string, string>): Promise<T> {
@@ -183,7 +196,8 @@ export class YangoClient {
     method: "GET" | "POST",
     endpoint: string,
     body: unknown,
-    retry: boolean
+    retry: boolean,
+    timeoutMs: number = this.timeoutMs
   ): Promise<T> {
     const url = `${this.baseUrl}${endpoint}`
 
@@ -193,7 +207,7 @@ export class YangoClient {
     let lastErr: unknown
     for (let attempt = 0; attempt < attempts; attempt++) {
       try {
-        return await this.fetchOnce<T>(method, url, body)
+        return await this.fetchOnce<T>(method, url, body, timeoutMs)
       } catch (err) {
         lastErr = err
         if (err instanceof YangoApiError && err.status < 500) throw err
@@ -207,9 +221,14 @@ export class YangoClient {
     throw lastErr
   }
 
-  private async fetchOnce<T>(method: "GET" | "POST", url: string, body?: unknown): Promise<T> {
+  private async fetchOnce<T>(
+    method: "GET" | "POST",
+    url: string,
+    body: unknown,
+    timeoutMs: number
+  ): Promise<T> {
     const ctrl = new AbortController()
-    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs)
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs)
     try {
       const res = await fetch(url, {
         method,
@@ -234,7 +253,7 @@ export class YangoClient {
     } catch (err) {
       if (err instanceof YangoApiError) throw err
       if ((err as Error).name === "AbortError") {
-        throw new YangoApiError(url, 0, null, `Yango request timed out after ${this.timeoutMs}ms`)
+        throw new YangoApiError(url, 0, null, `Yango request timed out after ${timeoutMs}ms`)
       }
       throw new YangoApiError(url, 0, null, `Yango request failed: ${(err as Error).message}`)
     } finally {
