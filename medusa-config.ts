@@ -12,11 +12,33 @@ const requireEnv = (name: string): string => {
   return value
 }
 
-/** Managed Postgres (Neon/Render) requires TLS; the local Docker PG does not.
- *  Key off the DB host rather than NODE_ENV so SSL is applied correctly in
- *  every context (Pre-Deploy migrate, runtime, local dev). */
+/** TLS for Postgres is decided by the DB HOST, not NODE_ENV, so it is right in
+ *  every context (Pre-Deploy migrate, runtime, local dev):
+ *   - ON  for a managed PG reached over the public internet — Render's EXTERNAL
+ *         host (`dpg-….oregon-postgres.render.com`), Neon, etc.
+ *   - OFF for the local Docker PG (localhost / 127.0.0.1) and for Render's
+ *         INTERNAL host (`dpg-…-a`: a bare, dot-less name on Render's private
+ *         network that does not speak TLS and never leaves the datacenter).
+ *  The internal host is what prod should use — the external proxy path was
+ *  measured at 45–70 ms per SQL statement on 2026-09-08 (docs/perf/), which
+ *  made every cart write 4–5 s. `DATABASE_SSL=true|false` overrides the host
+ *  heuristic from the dashboard if it ever guesses wrong. An unparseable URL
+ *  fails toward TLS ON (the previous behaviour for anything non-local). */
 const dbUrl = process.env.DATABASE_URL || ""
-const dbIsLocal = dbUrl.includes("localhost") || dbUrl.includes("127.0.0.1")
+const dbHost = (() => {
+  try {
+    return new URL(dbUrl).hostname
+  } catch {
+    return ""
+  }
+})()
+const dbIsPrivate =
+  dbHost === "localhost" ||
+  dbHost === "127.0.0.1" ||
+  (dbHost !== "" && !dbHost.includes("."))
+const dbUseSsl =
+  process.env.DATABASE_SSL === "true" ||
+  (process.env.DATABASE_SSL !== "false" && !dbIsPrivate)
 
 module.exports = defineConfig({
   // Experimental admin "view configurations" — allows customizing the Orders
@@ -35,20 +57,23 @@ module.exports = defineConfig({
     databaseUrl: process.env.DATABASE_URL,
     // Admin sessions stored in Redis (parity with Ink2Screen). Requires REDIS_URL.
     redisUrl: process.env.REDIS_URL,
-    // pg pool sized for the Standard 2 GB Render instance (upgraded from the
-    // 512 MB Starter 2026-07-20). max:10 allows real-traffic concurrency while
-    // staying under Neon's connection cap. ⚠ KEEP min:0 — it lets the pool
-    // drain to zero when idle so Neon can scale-to-zero (free-tier CU-hour
-    // budget — see the neon-cost-scale-to-zero memory). Do NOT raise min.
+    // pg pool sized for the Standard 2 GB Render instance (1 vCPU). max:10
+    // allows real-traffic concurrency well under Render Postgres' 100-connection
+    // cap. min:2 keeps two warm connections: the old `min: 0` was a Neon
+    // scale-to-zero rule (the DB moved to always-on Render Postgres 2026-08-18)
+    // and it cost a fresh TLS handshake — measured +530 ms — on the first
+    // request after ~40 s idle, i.e. on almost every real customer action.
+    // Idle connections above min are kept for 10 minutes instead of knex's
+    // 30-second default for the same reason.
     databaseDriverOptions: {
       // Once databaseDriverOptions is set, MikroORM no longer derives ssl from
-      // the URL's sslmode, so set it explicitly for managed PG. Skipped for the
-      // local Docker PG (no TLS). rejectUnauthorized:false because managed PG
-      // certs aren't in Node's default CA chain (connection is still encrypted).
-      ...(dbIsLocal
-        ? {}
-        : { connection: { ssl: { rejectUnauthorized: false } } }),
-      pool: { min: 0, max: 10 },
+      // the URL's sslmode, so set it explicitly (see dbUseSsl above).
+      // rejectUnauthorized:false because managed PG certs aren't in Node's
+      // default CA chain (the connection is still encrypted).
+      ...(dbUseSsl
+        ? { connection: { ssl: { rejectUnauthorized: false } } }
+        : {}),
+      pool: { min: 2, max: 10, idleTimeoutMillis: 600_000 },
     },
     http: {
       // CORS lists are security boundaries — fail fast when unset instead of
