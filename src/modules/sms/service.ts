@@ -71,6 +71,20 @@ const ARKESEL_HTTP_REASONS: Record<number, string> = {
   422: "validation error",
 }
 
+/** Arkesel legacy v1 status codes (developers.arkesel.com → SMS V1). v1 answers
+ *  HTTP 200 with `{ code: "ok" | "<code>", message? }`. */
+const ARKESEL_V1_CODES: Record<string, string> = {
+  "100": "bad gateway request",
+  "101": "wrong action",
+  "102": "authentication failed",
+  "103": "invalid phone number",
+  "104": "phone coverage not active",
+  "105": "insufficient balance",
+  "106": "invalid sender ID",
+  "109": "invalid schedule time",
+  "111": "SMS contains a spam word, held for approval",
+}
+
 /**
  * Shared SMS service. Wraps an SMS gateway so subscribers/routes can send
  * transactional text messages without knowing the provider. Mirrors the email
@@ -88,6 +102,8 @@ const ARKESEL_HTTP_REASONS: Record<number, string> = {
  *
  *   ── Arkesel (current production gateway) ──
  *   SMS_API_KEY                 Arkesel API key (dashboard → SMS API)
+ *   SMS_ARKESEL_API             v2 (default) | v1 — v1 = legacy GET /sms/api?action=send-sms; no message
+ *                               id, no delivery callback. See `arkeselV1_` for why it exists.
  *   SMS_SANDBOX                 "true" → Arkesel sandbox: accepted + visible in the SMS history, never
  *                               forwarded to the networks, never billed. Use on staging / first deploy.
  *   SMS_CALLBACK_SECRET         Unguessable token; with MEDUSA_BACKEND_URL set, every send registers
@@ -406,6 +422,39 @@ class SmsModuleService extends MedusaService({ SmsMessage }) {
     return "updated"
   }
 
+  /**
+   * Arkesel legacy v1 send. Kept because, on 2026-09-11, the v2 endpoint
+   * accepted + BILLED three real messages on this account that then never
+   * appeared in SMS history, never reached the network and never fired the
+   * callback, while the same message via v1 was DELIVERED in seconds. v1 is
+   * a GET with the key in the query string, returns no message id and has no
+   * delivery callback, so rows recorded from this path keep `provider_id`
+   * null and stay at "sent". Selected with SMS_ARKESEL_API=v1; flip back to
+   * v2 (the default) once Arkesel resolves the v2 behaviour.
+   */
+  private async arkeselV1_(msisdn: string, body: string): Promise<undefined> {
+    const params = new URLSearchParams({
+      action: "send-sms",
+      api_key: process.env.SMS_API_KEY as string,
+      to: msisdn,
+      from: this.senderId_,
+      sms: body,
+    })
+    const res = await fetch(`https://sms.arkesel.com/sms/api?${params.toString()}`)
+    const json: any = await res.json().catch(() => ({}))
+    const code = json?.code != null ? String(json.code) : ""
+    if (!res.ok || code !== "ok") {
+      const reason = ARKESEL_V1_CODES[code]
+      throw new Error(
+        json?.message ||
+          (code
+            ? `Arkesel v1 code ${code}${reason ? ` (${reason})` : ""}`
+            : `Arkesel v1 HTTP ${res.status}`)
+      )
+    }
+    return undefined
+  }
+
   /** Provider dispatch. Throws on transport/API failure so `send` can log it. */
   private async dispatch_(msisdn: string, body: string): Promise<string | undefined> {
     switch (this.provider_) {
@@ -446,6 +495,9 @@ class SmsModuleService extends MedusaService({ SmsMessage }) {
       }
 
       case "arkesel": {
+        if (process.env.SMS_ARKESEL_API === "v1") {
+          return this.arkeselV1_(msisdn, body)
+        }
         // Arkesel SMS v2 (developers.arkesel.com, verified 2026-09-03):
         //   POST https://sms.arkesel.com/api/v2/sms/send, header `api-key`,
         //   body { sender (<=11 chars), message, recipients: ["233…"],

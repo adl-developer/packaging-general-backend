@@ -277,3 +277,89 @@ describe("SmsModuleService — WhatsApp provider is independent of SMS_PROVIDER"
     expect(svc.isWhatsappEnabled()).toBe(false)
   })
 })
+
+describe("SmsModuleService — Arkesel legacy v1 path (SMS_ARKESEL_API=v1)", () => {
+  beforeEach(() => {
+    process.env = { ...ORIGINAL_ENV }
+    process.env.SMS_ENABLED = "true"
+    process.env.SMS_PROVIDER = "arkesel"
+    process.env.SMS_API_KEY = "ak_live"
+    process.env.SMS_SENDER_ID = "PackGeneral"
+    process.env.SMS_ARKESEL_API = "v1"
+    // Set so the test proves the v1 path ignores them (v1 has no callback).
+    process.env.MEDUSA_BACKEND_URL = "https://api.example.com"
+    process.env.SMS_CALLBACK_SECRET = "sekret"
+  })
+  afterEach(() => {
+    process.env = ORIGINAL_ENV
+    jest.restoreAllMocks()
+  })
+
+  it("GETs /sms/api?action=send-sms with api_key/to/from/sms and reports sent (v1 returns no id)", async () => {
+    const fetchMock = fetchWith({ code: "ok", message: "Successfully Sent", balance: 1818 })
+    ;(global as any).fetch = fetchMock
+    const svc = makeService()
+
+    const res = await svc.send({ to: "0240000000", body: "hello & bye", tag: "t" })
+
+    expect(res).toEqual({ sent: true, id: undefined })
+    const call = fetchMock.mock.calls[fetchMock.mock.calls.length - 1] as any
+    const url = new URL(call[0])
+    expect(url.origin + url.pathname).toBe("https://sms.arkesel.com/sms/api")
+    expect(url.searchParams.get("action")).toBe("send-sms")
+    expect(url.searchParams.get("api_key")).toBe("ak_live")
+    expect(url.searchParams.get("to")).toBe(MSISDN)
+    expect(url.searchParams.get("from")).toBe("PackGeneral")
+    expect(url.searchParams.get("sms")).toBe("hello & bye")
+    expect(url.searchParams.has("callback_url")).toBe(false)
+    expect(call[1]?.method ?? "GET").toBe("GET")
+  })
+
+  it("surfaces Arkesel's v1 message on a non-ok code", async () => {
+    ;(global as any).fetch = fetchWith({ code: "106", message: "Invalid Sender ID" })
+    const svc = makeService()
+
+    const res = await svc.send({ to: "0240000000", body: "hello" })
+
+    expect(res.sent).toBe(false)
+    expect(res.error).toBe("Invalid Sender ID")
+  })
+
+  it("maps a bare v1 code to a readable reason", async () => {
+    ;(global as any).fetch = fetchWith({ code: "105" })
+    const svc = makeService()
+
+    const res = await svc.send({ to: "0240000000", body: "hello" })
+
+    expect(res.error).toBe("Arkesel v1 code 105 (insufficient balance)")
+  })
+
+  it("records the row with a null provider_id", async () => {
+    ;(global as any).fetch = fetchWith({ code: "ok", message: "Successfully Sent" })
+    const svc = makeService()
+
+    await svc.send({ to: "0240000000", body: "hello", tag: "order-confirmation", orderId: "order_1" })
+
+    expect((svc as any).createSmsMessages).toHaveBeenCalledWith({
+      provider: "arkesel",
+      provider_id: null,
+      order_id: "order_1",
+      tag: "order-confirmation",
+      recipient: MSISDN,
+      status: "sent",
+    })
+  })
+
+  it("v2 stays the default when SMS_ARKESEL_API is unset", async () => {
+    delete process.env.SMS_ARKESEL_API
+    const fetchMock = fetchWith(okPayload)
+    ;(global as any).fetch = fetchMock
+    const svc = makeService()
+
+    await svc.send({ to: "0240000000", body: "hello" })
+
+    const call = fetchMock.mock.calls[fetchMock.mock.calls.length - 1] as any
+    expect(call[0]).toBe("https://sms.arkesel.com/api/v2/sms/send")
+    expect(call[1].method).toBe("POST")
+  })
+})
