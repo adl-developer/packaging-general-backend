@@ -118,3 +118,34 @@ export function mapPayment(
     mode: domain ? (domain === "test" ? "test" : "live") : null,
   }
 }
+
+/**
+ * The platform fee is charged as a cart LINE (Medusa can only carry money on
+ * lines and shipping methods) but it is a service charge, not a product: it
+ * is `requires_shipping: false` and flagged `pg_platform_fee` by
+ * utils/cart-charges.ts. The admin must show it under Totals, never under
+ * Items — and the stage route fulfils it separately (stage/fulfillment-items.ts).
+ */
+export function isServiceLine(item: {
+  metadata?: Record<string, unknown> | null
+  requires_shipping?: boolean | null
+}): boolean {
+  return item.metadata?.pg_platform_fee === true || item.requires_shipping === false
+}
+
+/**
+ * Medusa's computed `order.total` (query.graph field) re-adds tax on
+ * tax-inclusive goods lines, so on a real order it overstates what was paid
+ * (PG-2026-024: 658.12 vs 563.12 charged). The order SUMMARY's
+ * `current_order_total` is the accounting figure the payment was taken
+ * against — prefer it whenever present.
+ */
+export function resolveOrderTotal(
+  computedTotal: number,
+  summaryTotals: { current_order_total?: unknown } | null | undefined
+): number {
+  const current = Number(summaryTotals?.current_order_total)
+  return Number.isFinite(current) && summaryTotals?.current_order_total != null
+    ? current
+    : computedTotal
+}

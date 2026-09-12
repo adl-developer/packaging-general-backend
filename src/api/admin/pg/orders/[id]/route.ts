@@ -11,7 +11,12 @@ import {
   orderItemQuantity,
   orderItemUnitPrice,
 } from "../../../../../utils/order-items"
-import { mapPayment, resolveCustomization } from "./order-detail"
+import {
+  isServiceLine,
+  mapPayment,
+  resolveCustomization,
+  resolveOrderTotal,
+} from "./order-detail"
 
 const num = (v: unknown): number => {
   const n = Number(v ?? 0)
@@ -64,6 +69,9 @@ export async function GET(
       "shipping_methods.name",
       "shipping_methods.amount",
       "items.id",
+      // Service-line detection (platform fee) — see isServiceLine().
+      "items.metadata",
+      "items.requires_shipping",
       "items.title",
       "items.product_title",
       "items.variant_title",
@@ -143,6 +151,8 @@ export async function GET(
       quantity,
       unit_price: unitPrice,
       line_total: unitPrice * quantity,
+      // true = platform fee (service charge): render under Totals, not Items.
+      is_service: isServiceLine(i),
       customization: resolveCustomization(i),
       tax_lines: (i.tax_lines ?? []).map((t: any) => ({
         description: t?.description ?? null,
@@ -212,7 +222,13 @@ export async function GET(
       shipping_total: num((order as any).shipping_total),
       tax_total: num((order as any).tax_total),
       discount_total: num((order as any).discount_total),
-      total: num((order as any).total),
+      // Pre-tax fee amount, summed from the service lines, so the admin can
+      // show it as its own row like VAT and delivery.
+      platform_fee_total: items
+        .filter((i) => i.is_service)
+        .reduce((sum, i) => sum + i.line_total, 0),
+      // What the customer paid — NOT Medusa's computed field (see helper).
+      total: resolveOrderTotal(num((order as any).total), summaryTotals),
       paid_total: num(summaryTotals?.paid_total),
       refunded_total: num(summaryTotals?.refunded_total),
       pending_difference: num(summaryTotals?.pending_difference),

@@ -1,3 +1,4 @@
+import { isServiceLine, resolveOrderTotal } from "../order-detail"
 import { mapPayment, resolveCustomization } from "../order-detail"
 
 describe("resolveCustomization", () => {
@@ -119,5 +120,32 @@ describe("mapPayment", () => {
     )!
     expect(JSON.stringify(result)).not.toContain("233203770957")
     expect(JSON.stringify(result)).not.toContain("154.161.185.239")
+  })
+})
+
+describe("isServiceLine — the platform fee is a service charge, not a product", () => {
+  it("flags the platform-fee line by its metadata flag", () => {
+    expect(isServiceLine({ metadata: { pg_platform_fee: true }, requires_shipping: false })).toBe(true)
+  })
+
+  it("flags any non-shippable line even without the flag", () => {
+    expect(isServiceLine({ metadata: {}, requires_shipping: false })).toBe(true)
+  })
+
+  it("does not flag goods (shippable, no flag) or lines with no data", () => {
+    expect(isServiceLine({ metadata: {}, requires_shipping: true })).toBe(false)
+    expect(isServiceLine({})).toBe(false)
+    expect(isServiceLine({ metadata: null, requires_shipping: null })).toBe(false)
+  })
+})
+
+describe("resolveOrderTotal — the figure the customer actually paid", () => {
+  it("prefers the order summary's current total (Medusa's computed `total` re-taxes tax-inclusive goods)", () => {
+    expect(resolveOrderTotal(658.12, { current_order_total: 563.116 })).toBe(563.116)
+  })
+
+  it("falls back to the computed total when there is no summary", () => {
+    expect(resolveOrderTotal(658.12, null)).toBe(658.12)
+    expect(resolveOrderTotal(658.12, {})).toBe(658.12)
   })
 })

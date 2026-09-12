@@ -12,6 +12,7 @@ import {
 import type { OrderStage } from "../../../../../../modules/order-ops/models/order-assignment"
 import { cancelOrderNoRefundWorkflow } from "../../../../../../workflows/cancel-order-no-refund"
 import { checkOrderCancelAllowed } from "./cancel-guard"
+import { partitionFulfillmentItems, silentFor } from "./fulfillment-items"
 
 /**
  * Drive Medusa's NATIVE order/fulfillment state from an order-ops stage move,
@@ -78,10 +79,14 @@ export async function syncMedusaToStage(
       // medusa-order-item-quantity-gotcha memory / order-status-email.ts)
       "items.detail.quantity",
       "items.detail.fulfilled_quantity",
+      // Service lines (platform fee) are requires_shipping=false and MUST go
+      // in their own fulfillment — see fulfillment-items.ts.
+      "items.requires_shipping",
       "fulfillments.id",
       "fulfillments.canceled_at",
       "fulfillments.shipped_at",
       "fulfillments.delivered_at",
+      "fulfillments.requires_shipping",
     ],
   })
   if (!order) {
@@ -93,6 +98,8 @@ export async function syncMedusaToStage(
     shipped_at?: Date | string | null
     delivered_at?: Date | string | null
     canceled_at?: Date | string | null
+    /** false = service-line fulfillment (platform fee): progressed silently. */
+    requires_shipping?: boolean | null
   }
   const active: FulfillmentState[] = (order.fulfillments ?? []).flatMap(
     (f): FulfillmentState[] =>
@@ -103,6 +110,7 @@ export async function syncMedusaToStage(
               shipped_at: f.shipped_at,
               delivered_at: f.delivered_at,
               canceled_at: f.canceled_at,
+              requires_shipping: f.requires_shipping,
             },
           ]
         : []
@@ -120,28 +128,32 @@ export async function syncMedusaToStage(
     if (active.length) {
       return active
     }
-    const items = (order.items ?? [])
-      .map((i: any) => ({
-        id: i.id as string,
-        quantity: Math.max(
-          0,
-          Number(i.detail?.quantity ?? 0) -
-            Number(i.detail?.fulfilled_quantity ?? 0)
-        ),
-      }))
-      .filter((i: { quantity: number }) => i.quantity > 0)
-    if (!items.length) {
-      return []
+    // Medusa refuses a fulfillment mixing shippable goods with non-shippable
+    // lines, so the platform-fee service line gets its own — always silent,
+    // the goods fulfillment is the one that talks to the customer.
+    const { goods, services } = partitionFulfillmentItems(order.items)
+    const created: FulfillmentState[] = []
+    for (const [items, requires_shipping] of [
+      [goods, true],
+      [services, false],
+    ] as const) {
+      if (!items.length) continue
+      const { result } = await createOrderFulfillmentWorkflow(container).run({
+        input: {
+          order_id: order.id,
+          items: [...items],
+          created_by: actorId ?? undefined,
+          no_notification: silentFor({ requires_shipping }, silent),
+        },
+      })
+      created.push({
+        id: result.id,
+        shipped_at: null,
+        delivered_at: null,
+        requires_shipping,
+      })
     }
-    const { result } = await createOrderFulfillmentWorkflow(container).run({
-      input: {
-        order_id: order.id,
-        items,
-        created_by: actorId ?? undefined,
-        no_notification: silent || undefined,
-      },
-    })
-    return [{ id: result.id, shipped_at: null, delivered_at: null }]
+    return created
   }
 
   switch (stage) {
@@ -171,6 +183,8 @@ export async function syncMedusaToStage(
             fulfillment_id: f.id,
             items: [],
             created_by: actorId ?? undefined,
+            // The fee fulfillment ships silently; one "shipped" SMS/email.
+            no_notification: silentFor(f, false),
           },
         })
       }
@@ -182,7 +196,12 @@ export async function syncMedusaToStage(
       for (const f of fulfillments) {
         if (f.delivered_at) continue
         await markOrderFulfillmentAsDeliveredWorkflow(container).run({
-          input: { orderId: order.id, fulfillmentId: f.id },
+          input: {
+            orderId: order.id,
+            fulfillmentId: f.id,
+            // Same rule: the fee fulfillment's delivery never notifies.
+            no_notification: silentFor(f, false),
+          },
         })
       }
       return
