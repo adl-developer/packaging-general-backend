@@ -2,51 +2,22 @@ import type { SubscriberArgs, SubscriberConfig } from "@medusajs/framework"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { EMAIL_MODULE } from "../modules/email"
 import EmailModuleService from "../modules/email/service"
-import type { OrderStatusEmailStatus } from "../modules/email/templates/order-status"
 import { formatOrderNumber } from "../utils/order-number"
+import {
+  resolveOrderId,
+  resolveStatusEvent,
+  type StatusEventData,
+} from "../utils/order-status-events"
 import { buildTrackUrl } from "../utils/order-tracking-token"
 
 /**
  * Customer-facing order-status EMAIL — the email twin of order-status-sms.
- * Same event → status mapping; keep the two in sync:
- *   order.fulfillment_created  → "processing"  (data: { order_id, fulfillment_id })
- *   shipment.created           → "shipped"     (data: { id: fulfillmentId, no_notification })
- *   delivery.created           → "delivered"   (data: { id: fulfillmentId, no_notification })
- *   order.canceled             → "canceled"    (data: { id: orderId })
+ * The event → status mapping and the fulfillment → order lookup are shared
+ * via utils/order-status-events.ts so the two channels can't drift.
  *
  * Honors the customer's stored channel preference: metadata.notify_email
  * (written by /store/order-lookup/notification-preferences). Absent → send.
  */
-
-type StatusEventData = {
-  id?: string
-  order_id?: string
-  no_notification?: boolean
-}
-
-function resolve(
-  eventName: string,
-  data: StatusEventData
-): { status: OrderStatusEmailStatus; filters: Record<string, unknown> } | null {
-  switch (eventName) {
-    case "order.fulfillment_created":
-      return data.order_id
-        ? { status: "processing", filters: { id: data.order_id } }
-        : null
-    case "shipment.created":
-      return data.id
-        ? { status: "shipped", filters: { fulfillments: { id: data.id } } }
-        : null
-    case "delivery.created":
-      return data.id
-        ? { status: "delivered", filters: { fulfillments: { id: data.id } } }
-        : null
-    case "order.canceled":
-      return data.id ? { status: "canceled", filters: { id: data.id } } : null
-    default:
-      return null
-  }
-}
 
 export default async function orderStatusEmailHandler({
   event,
@@ -71,15 +42,23 @@ export default async function orderStatusEmailHandler({
     return
   }
 
-  const mapped = resolve(event.name, data)
+  const mapped = resolveStatusEvent(event.name, data)
   if (!mapped) {
     logger.warn?.(`[order-status-email] unhandled event ${event.name} — skipping`)
     return
   }
 
+  const orderId = await resolveOrderId(query, mapped.lookup)
+  if (!orderId) {
+    logger.warn?.(
+      `[order-status-email] no order for ${event.name} (${mapped.lookup.kind} ${mapped.lookup.id})`
+    )
+    return
+  }
+
   const { data: orders } = await query.graph({
     entity: "order",
-    filters: mapped.filters,
+    filters: { id: orderId },
     fields: [
       "id",
       "display_id",
@@ -108,7 +87,7 @@ export default async function orderStatusEmailHandler({
   const order = orders?.[0]
   if (!order || !order.email) {
     logger.warn?.(
-      `[order-status-email] no order/email for ${event.name} (${JSON.stringify(mapped.filters)})`
+      `[order-status-email] no order/email for ${event.name} (order ${orderId})`
     )
     return
   }

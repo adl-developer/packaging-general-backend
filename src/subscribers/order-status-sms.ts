@@ -2,52 +2,22 @@ import type { SubscriberArgs, SubscriberConfig } from "@medusajs/framework"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { SMS_MODULE } from "../modules/sms"
 import SmsModuleService from "../modules/sms/service"
-import type { OrderSmsStatus } from "../modules/sms/templates/order-sms"
 import { formatOrderNumber } from "../utils/order-number"
+import {
+  resolveOrderId,
+  resolveStatusEvent,
+  type StatusEventData,
+} from "../utils/order-status-events"
 import { buildTrackUrl } from "../utils/order-tracking-token"
 
 /**
  * Customer-facing order-status SMS. One handler bound to the status-change
- * events Medusa emits when an admin progresses an order:
- *   order.fulfillment_created  → "processing"  (data: { order_id, fulfillment_id })
- *   shipment.created           → "shipped"     (data: { id: fulfillmentId, no_notification })
- *   delivery.created           → "delivered"   (data: { id: fulfillmentId, no_notification })
- *   order.canceled             → "canceled"    (data: { id: orderId })
+ * events Medusa emits when an admin progresses an order — the event → status
+ * mapping (and the fulfillment → order lookup) lives in
+ * utils/order-status-events.ts, shared with the email twin.
  *
  * Order confirmation itself is handled separately by order-placed-sms.
  */
-
-type StatusEventData = {
-  id?: string
-  order_id?: string
-  no_notification?: boolean
-}
-
-/** Map the firing event → status + how to locate the owning order. */
-function resolve(
-  eventName: string,
-  data: StatusEventData
-): { status: OrderSmsStatus; filters: Record<string, unknown> } | null {
-  switch (eventName) {
-    case "order.fulfillment_created":
-      return data.order_id
-        ? { status: "processing", filters: { id: data.order_id } }
-        : null
-    case "shipment.created":
-      return data.id
-        ? { status: "shipped", filters: { fulfillments: { id: data.id } } }
-        : null
-    case "delivery.created":
-      return data.id
-        ? { status: "delivered", filters: { fulfillments: { id: data.id } } }
-        : null
-    case "order.canceled":
-      return data.id ? { status: "canceled", filters: { id: data.id } } : null
-    default:
-      return null
-  }
-}
-
 export default async function orderStatusSmsHandler({
   event,
   container,
@@ -69,15 +39,23 @@ export default async function orderStatusSmsHandler({
     return
   }
 
-  const mapped = resolve(event.name, data)
+  const mapped = resolveStatusEvent(event.name, data)
   if (!mapped) {
     logger.warn?.(`[order-status-sms] unhandled event ${event.name} — skipping`)
     return
   }
 
+  const orderId = await resolveOrderId(query, mapped.lookup)
+  if (!orderId) {
+    logger.warn?.(
+      `[order-status-sms] no order for ${event.name} (${mapped.lookup.kind} ${mapped.lookup.id})`
+    )
+    return
+  }
+
   const { data: orders } = await query.graph({
     entity: "order",
-    filters: mapped.filters,
+    filters: { id: orderId },
     fields: [
       "id",
       "display_id",
@@ -92,9 +70,7 @@ export default async function orderStatusSmsHandler({
 
   const order = orders?.[0]
   if (!order) {
-    logger.warn?.(
-      `[order-status-sms] no order for ${event.name} (${JSON.stringify(mapped.filters)})`
-    )
+    logger.warn?.(`[order-status-sms] order ${orderId} not found for ${event.name}`)
     return
   }
 
