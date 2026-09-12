@@ -1,3 +1,4 @@
+import { primaryFrontendUrl } from "./frontend-url"
 import { createHmac, timingSafeEqual } from "crypto"
 
 /**
@@ -63,9 +64,7 @@ export function verifyOrderTrackingToken(token: string): string | null {
 
 /** Absolute storefront tracking URL for an order — the only link emails/SMS use. */
 export function buildTrackUrl(orderId: string): string {
-  const site = (
-    process.env.FRONTEND_URL || "https://www.packaginggeneral.com"
-  ).replace(/\/+$/, "")
+  const site = primaryFrontendUrl()
   return `${site}/track-order?t=${encodeURIComponent(orderTrackingToken(orderId))}`
 }
 

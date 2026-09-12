@@ -1,3 +1,4 @@
+import { primaryFrontendUrl } from "./frontend-url"
 import { createHash, randomBytes } from "crypto"
 import type { MedusaContainer } from "@medusajs/framework/types"
 import type {
@@ -52,9 +53,7 @@ export function isUnverified(
 }
 
 export function buildVerifyUrl(email: string, token: string): string {
-  const frontendUrl = (
-    process.env.FRONTEND_URL || "https://www.packaginggeneral.com"
-  ).replace(/\/+$/, "")
+  const frontendUrl = primaryFrontendUrl()
   return `${frontendUrl}/verify-email?token=${encodeURIComponent(
     token
   )}&email=${encodeURIComponent(email)}`

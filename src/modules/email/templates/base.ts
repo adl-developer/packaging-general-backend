@@ -1,3 +1,4 @@
+import { primaryFrontendUrl } from "../../../utils/frontend-url"
 /**
  * Branded responsive email layout for Packaging General.
  *
@@ -42,7 +43,7 @@ const COLORS = {
 const FONT = "Arial, Helvetica, sans-serif"
 
 export function siteUrl(): string {
-  return process.env.FRONTEND_URL || "https://www.packaginggeneral.com"
+  return primaryFrontendUrl()
 }
 
 /**

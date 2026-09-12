@@ -1,3 +1,4 @@
+import { primaryFrontendUrl } from "../utils/frontend-url"
 import type { SubscriberArgs, SubscriberConfig } from "@medusajs/framework"
 import type { IUserModuleService } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
@@ -97,9 +98,7 @@ export default async function passwordResetEmailHandler({
     /* non-fatal — send without a name */
   }
 
-  const frontendUrl = (
-    process.env.FRONTEND_URL || "https://www.packaginggeneral.com"
-  ).replace(/\/+$/, "")
+  const frontendUrl = primaryFrontendUrl()
   const resetUrl = `${frontendUrl}/reset-password?token=${encodeURIComponent(
     data.token
   )}&email=${encodeURIComponent(email)}`
