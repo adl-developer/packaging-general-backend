@@ -92,6 +92,9 @@ const OrderAssignment = model
     yango_request_id: model.text().nullable(),
     yango_status: model.text().nullable(),
     yango_tracking_url: model.text().nullable(),
+    /** Courier / vehicle / ETA / stop-visit snapshot from claims/info
+     *  (modules/yango-delivery/claim-progress.ts). Migration 20260914120000. */
+    yango_progress: model.json().nullable(),
     /** The claim's own offer price at accept time (quickstart: the claim is
      *  the authoritative quote), major units as returned. */
     yango_price: model.text().nullable(),

@@ -213,19 +213,33 @@ export interface Claim {
     currency: string
     final_price?: string
   }
+  /** Estimated minutes to complete the claim (documented: int64 minutes). */
   eta?: number
+  /** Present from `performer_found` onward. */
   performer_info?: {
     courier_name?: string
     car_model?: string
     car_number?: string
     legal_name?: string
+    /** e.g. "motorcycle", "car", "pedestrian" — Yango's vocabulary. */
+    transport_type?: string
   }
   /** ISO-8601 of last status change. */
   updated_ts?: string
   created_ts?: string
-  /** Echo of the request. */
+  /** Echo of the request, plus the courier's progress per stop. */
   items?: YangoItem[]
-  route_points?: RoutePoint[]
+  route_points?: ClaimRoutePoint[]
+}
+
+/** A route point as claims/info returns it: the request echo plus visit
+ *  progress. `id` is what the response carries; `point_id` is our request
+ *  field — either may be present depending on the account's API revision. */
+export type ClaimRoutePoint = Partial<RoutePoint> & {
+  id?: number
+  type?: "source" | "destination" | "return"
+  visit_status?: "pending" | "arrived" | "visited" | "skipped"
+  visited_at?: { expected?: string; actual?: string }
 }
 
 export interface TrackingLinksResponse {

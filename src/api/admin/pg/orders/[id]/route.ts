@@ -17,6 +17,7 @@ import {
   resolveCustomization,
   resolveOrderTotal,
 } from "./order-detail"
+import { describeProgress } from "../../../../../modules/yango-delivery/claim-progress"
 
 const num = (v: unknown): number => {
   const n = Number(v ?? 0)
@@ -258,6 +259,12 @@ export async function GET(
       yango_price: assignment.yango_price ?? null,
       yango_currency: assignment.yango_currency ?? null,
       yango_tracking_url: assignment.yango_tracking_url ?? null,
+      yango_progress: assignment.yango_progress ?? null,
+      // The banner's live line ("Kwame A. · motorcycle GR 1234-24 · heading to
+      // your pickup, ETA 25 min"), worded here so the portal never re-derives it.
+      yango_progress_text: assignment.yango_claim_id
+        ? describeProgress(String(assignment.yango_status ?? "accepted"), (assignment.yango_progress as never) ?? null)
+        : null,
       booked_at: assignment.booked_at ?? null,
     },
     activities: activities.map((a: any) => ({

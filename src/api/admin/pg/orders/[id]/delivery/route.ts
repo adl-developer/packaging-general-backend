@@ -16,6 +16,7 @@ import { ORDER_ITEM_DETAIL_FIELDS } from "../../../../../../utils/order-items"
 import { formatOrderNumber } from "../../../../../../utils/order-number"
 import { resolveActor } from "../../../helpers"
 import { syncMedusaToStage } from "../stage/medusa-sync"
+import { applyClaimUpdate } from "./claim-sync"
 import {
   deliveryBodySchema,
   describeDelivery,
@@ -58,6 +59,10 @@ import {
  *                    for the offer → claims/accept starts the courier search.
  *                    Persists claim id/status/price/tracking on the
  *                    assignment and writes a delivery_booked activity.
+ *   refresh_status → read claims/info NOW (instead of waiting for the
+ *                    5-minute poller) and apply it through the same
+ *                    claim-sync the poller uses: status, courier/ETA
+ *                    snapshot, tracking link, forward-only stage moves.
  *   cancel_booking → quickstart cancel: cancel-info first; free cancels run;
  *                    paid ones 409 with the fee until the operator resends
  *                    acknowledged_fee {amount, currency} — honoured only for
@@ -403,6 +408,30 @@ export async function POST(
       price: outcome.price,
       currency: outcome.currency,
     })
+    return
+  }
+
+  // ── refresh the courier state on demand ───────────────────────────────
+  if (action === "refresh_status") {
+    const client = resolveYangoClient(req.scope)
+    if (!client || !assignment.yango_claim_id) {
+      res.status(400).json({ message: "There is no courier booking to refresh." })
+      return
+    }
+    try {
+      const claim = await client.getClaim(assignment.yango_claim_id)
+      const result = await applyClaimUpdate({
+        container: req.scope,
+        orderOps,
+        assignment,
+        claim,
+        client,
+      })
+      const [updated] = await orderOps.listOrderAssignments({ id: assignment.id })
+      res.json({ assignment: updated, status: result.status, changed: result.statusChanged })
+    } catch (e) {
+      res.status(409).json({ message: yangoMessage(req, e) })
+    }
     return
   }
 

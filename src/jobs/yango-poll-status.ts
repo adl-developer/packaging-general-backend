@@ -4,14 +4,11 @@ import {
   Modules,
 } from "@medusajs/framework/utils"
 
+import { applyClaimUpdate } from "../api/admin/pg/orders/[id]/delivery/claim-sync"
 import { resolveYangoClient } from "../api/admin/pg/orders/[id]/delivery/yango-booking"
-import { syncMedusaToStage } from "../api/admin/pg/orders/[id]/stage/medusa-sync"
 import { ORDER_OPS_MODULE } from "../modules/order-ops"
 import type OrderOpsModuleService from "../modules/order-ops/service"
-import {
-  TERMINAL_STATUSES,
-  type ClaimStatus,
-} from "../modules/yango-delivery/types"
+import { TERMINAL_STATUSES } from "../modules/yango-delivery/types"
 
 /**
  * Scheduled status sync for Yango Delivery claims (quickstart step 4 —
@@ -100,58 +97,17 @@ export default async function pollYangoStatuses(container: MedusaContainer) {
       const claimId = String(a.yango_claim_id)
       try {
         const claim = await client.getClaim(claimId)
-        if (claim.status === a.yango_status) continue
-
-        logger.info?.(
-          `[yango-poll] order ${a.order_id}: ${a.yango_status ?? "—"} → ${claim.status}`
-        )
-        // The tracking page only exists once a courier is assigned —
-        // tracking-links returns bare route points before that (seen live
-        // 2026-09-03), so the booking stores null and we fill it in here on
-        // the first status change that has one.
-        let tracking = a.yango_tracking_url ?? null
-        if (!tracking) {
-          try {
-            tracking = (await client.getTrackingLinks(claimId)).sharing_url ?? null
-          } catch {
-            /* still not available — try again next tick */
-          }
-        }
-        await orderOps.updateOrderAssignments({
-          id: a.id,
-          yango_status: claim.status,
-          ...(tracking ? { yango_tracking_url: tracking } : {}),
-        })
-
-        if (
-          (claim.status === "pickuped" ||
-            claim.status === "delivery_arrived" ||
-            claim.status === "ready_for_delivery_confirmation") &&
-          a.stage !== "in_transit"
-        ) {
-          await advanceStage(container, orderOps, a, "in_transit", claim.status)
-        }
-
-        if (
-          claim.status === "delivered" ||
-          claim.status === "delivered_finish"
-        ) {
-          await advanceStage(container, orderOps, a, "delivered", claim.status)
-        }
-
-        if (
-          claim.status.startsWith("cancelled") ||
-          claim.status === "failed" ||
-          claim.status === "performer_not_found" ||
-          claim.status === "estimating_failed"
-        ) {
-          await orderOps.createOrderActivities({
-            order_id: a.order_id,
-            type: "delivery_booking_cancelled",
-            actor_id: null,
-            actor_name: "Yango Delivery",
-            detail: `Yango reported: ${claim.status.replace(/_/g, " ")} — the order stays with the operator.`,
-          })
+        // Written on EVERY tick, not only on a status change: the courier's
+        // ETA and stop visits move within a status, and the banner shows
+        // them. All the writing lives in applyClaimUpdate, shared with the
+        // dialog's Refresh status action.
+        const result = await applyClaimUpdate({ container, orderOps, assignment: a, claim, client })
+        if (result.statusChanged) {
+          logger.info?.(
+            `[yango-poll] order ${a.order_id}: ${a.yango_status ?? "—"} → ${claim.status}${
+              result.stageAdvancedTo ? ` (stage → ${result.stageAdvancedTo})` : ""
+            }`
+          )
         }
       } catch (err) {
         logger.error?.(
@@ -166,45 +122,6 @@ export default async function pollYangoStatuses(container: MedusaContainer) {
         .catch(() => undefined)
     }
   }
-}
-
-/** Stage move + Medusa sync + timeline row, attributed to Yango — the same
- *  three writes an operator's stage click produces, minus the HTTP layer. */
-/** Stage order — a courier update must never move an order BACKWARDS. */
-const STAGE_RANK: Record<string, number> = {
-  new: 0,
-  in_progress: 1,
-  ready_for_delivery: 2,
-  scheduled: 3,
-  in_transit: 4,
-  delivered: 5,
-  cancelled: 9,
-}
-
-async function advanceStage(
-  container: MedusaContainer,
-  orderOps: OrderOpsModuleService,
-  a: { id: string; order_id: string; stage: string },
-  stage: "in_transit" | "delivered",
-  yangoStatus: string
-) {
-  // Re-read RIGHT before writing: `a` is a snapshot from the start of the
-  // cycle, and each claim costs a network round trip. An operator who marked
-  // the order delivered meanwhile must not be regressed to in_transit (with a
-  // duplicate "shipped" SMS) by a courier update that was true earlier
-  // (review 2026-09-04).
-  const [current] = await orderOps.listOrderAssignments({ id: a.id })
-  const from = current?.stage ?? a.stage
-  if ((STAGE_RANK[from] ?? 0) >= (STAGE_RANK[stage] ?? 0)) return
-  await syncMedusaToStage(container, a.order_id, stage, null)
-  await orderOps.updateOrderAssignments({ id: a.id, stage })
-  await orderOps.createOrderActivities({
-    order_id: a.order_id,
-    type: "stage_changed",
-    actor_id: null,
-    actor_name: "Yango Delivery",
-    detail: `${from} → ${stage} (courier: ${yangoStatus.replace(/_/g, " ")})`,
-  })
 }
 
 export const config = {

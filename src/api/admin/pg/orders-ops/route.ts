@@ -35,6 +35,7 @@ import {
   intersectIds,
   parseDateWindow,
 } from "./date-window"
+import { describeProgress } from "../../../../modules/yango-delivery/claim-progress"
 
 /**
  * Orders joined with their ops assignment for the Team Orders admin page
@@ -389,6 +390,10 @@ export async function GET(
         yango_price: a?.yango_price ?? null,
         yango_currency: a?.yango_currency ?? null,
         yango_tracking_url: a?.yango_tracking_url ?? null,
+        yango_progress: a?.yango_progress ?? null,
+        yango_progress_text: a?.yango_claim_id
+          ? describeProgress(String(a.yango_status ?? "accepted"), (a.yango_progress as never) ?? null)
+          : null,
         booked_at: a?.booked_at ?? null,
       },
       first_item_title: items[0]?.product_title || items[0]?.title || null,

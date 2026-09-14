@@ -66,6 +66,7 @@ export const deliveryBodySchema = z.object({
     "book",
     "cancel_booking",
     "set_pin",
+    "refresh_status",
   ]),
   /** Optional for quote/book/cancel_booking/set_pin — they read the STORED
    *  state, optionally overlaid by whatever the dialog sends. */
