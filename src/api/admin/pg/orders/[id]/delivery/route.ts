@@ -316,9 +316,12 @@ export async function POST(
           await orderOps.updateOrderAssignments({
             id: fresh.id,
             yango_request_id: start.requestId,
-            // A previous claim (cancelled/failed) is history now.
+            // A previous claim (cancelled/failed) is history now — including
+            // its courier snapshot, or the new banner would open on the OLD
+            // claim's "checked" time (seen live 2026-09-14).
             yango_claim_id: null,
             yango_status: null,
+            yango_progress: null,
             booked_at: null,
           })
           const created = await client.createClaim(claimPayload, start.requestId)
