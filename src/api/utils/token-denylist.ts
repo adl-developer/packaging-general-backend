@@ -27,20 +27,112 @@ function denyKey(token: string): string {
   return `auth:deny:${createHash("sha256").update(token).digest("hex")}`;
 }
 
-/** Remaining lifetime from the JWT's own exp claim (no signature check needed
- *  — we only use it to bound the denylist entry's TTL). */
-function tokenTtlMs(token: string, now: number): number {
+type TokenClaims = { exp?: unknown; iat?: unknown; auth_identity_id?: unknown };
+
+/** Decode the JWT payload WITHOUT verifying the signature. Only ever used to
+ *  bound a TTL or pre-filter a token — Medusa's authenticate middleware still
+ *  verifies the signature downstream, so a forged claim buys nothing. */
+function decodeClaims(token: string): TokenClaims | null {
   try {
-    const payload = JSON.parse(
+    return JSON.parse(
       Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")
-    ) as { exp?: unknown };
-    if (typeof payload.exp === "number") {
-      return Math.max(payload.exp * 1000 - now, 0);
-    }
+    ) as TokenClaims;
   } catch {
-    /* not a parseable JWT — use the fallback window */
+    return null;
+  }
+}
+
+/** Remaining lifetime from the JWT's own exp claim. */
+function tokenTtlMs(token: string, now: number): number {
+  const exp = decodeClaims(token)?.exp;
+  if (typeof exp === "number") {
+    return Math.max(exp * 1000 - now, 0);
   }
   return FALLBACK_TTL_MS;
+}
+
+/* ─── Password-change session invalidation ─── */
+
+/**
+ * "Sign out other devices": a password change records the change time
+ * (seconds) per auth identity; any JWT for that identity ISSUED BEFORE it is
+ * rejected by `rejectRevokedTokens`. The marker lives exactly one JWT
+ * lifetime — after that every pre-change token has expired on its own.
+ *
+ * Same storage story as the denylist: Redis when present (all instances,
+ * survives deploys) mirrored in memory so a Redis outage still protects the
+ * instance that handled the change.
+ */
+const passwordChangedAt = new Map<string, { at: number; expiresAt: number }>();
+
+function pwChangeKey(authIdentityId: string): string {
+  return `auth:pwchange:${authIdentityId}`;
+}
+
+export async function markPasswordChanged(
+  authIdentityId: string,
+  atSeconds: number = Math.floor(Date.now() / 1000)
+): Promise<void> {
+  const now = Date.now();
+  if (passwordChangedAt.size > 10_000) {
+    for (const [k, v] of passwordChangedAt) {
+      if (v.expiresAt <= now) passwordChangedAt.delete(k);
+    }
+  }
+  passwordChangedAt.set(authIdentityId, {
+    at: atSeconds,
+    expiresAt: now + FALLBACK_TTL_MS,
+  });
+
+  const redis = getRedis();
+  if (redis) {
+    try {
+      await redis.set(
+        pwChangeKey(authIdentityId),
+        String(atSeconds),
+        "PX",
+        FALLBACK_TTL_MS
+      );
+    } catch (err) {
+      console.warn(
+        `[token-denylist] redis pwchange write failed — in-memory only: ${(err as Error).message}`
+      );
+    }
+  }
+}
+
+/** True when the token's identity changed its password AFTER the token was
+ *  issued. Tokens without an `iat`/identity claim are left to the signature
+ *  check downstream. */
+export async function isIssuedBeforePasswordChange(
+  token: string
+): Promise<boolean> {
+  const claims = decodeClaims(token);
+  const id = claims?.auth_identity_id;
+  const iat = claims?.iat;
+  if (typeof id !== "string" || !id || typeof iat !== "number") return false;
+
+  const now = Date.now();
+  const local = passwordChangedAt.get(id);
+  if (local) {
+    if (local.expiresAt > now) {
+      if (iat < local.at) return true;
+    } else {
+      passwordChangedAt.delete(id);
+    }
+  }
+
+  const redis = getRedis();
+  if (redis) {
+    try {
+      const raw = await redis.get(pwChangeKey(id));
+      const at = raw == null ? NaN : Number(raw);
+      if (Number.isFinite(at) && iat < at) return true;
+    } catch {
+      /* Redis down — the memory mirror already answered for this instance */
+    }
+  }
+  return false;
 }
 
 export async function revokeToken(token: string): Promise<void> {
@@ -111,7 +203,11 @@ export async function rejectRevokedTokens(
 ) {
   try {
     const token = bearerToken(req);
-    if (token && (await isTokenRevoked(token))) {
+    if (
+      token &&
+      ((await isTokenRevoked(token)) ||
+        (await isIssuedBeforePasswordChange(token)))
+    ) {
       return res.status(401).json({
         type: "unauthorized",
         message: "This session has been signed out. Please sign in again.",
