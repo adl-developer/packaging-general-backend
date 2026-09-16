@@ -1,5 +1,6 @@
 import { Logger } from "@medusajs/framework/types"
 import Redis from "ioredis"
+import { REDIS_LIVENESS_OPTIONS } from "../../utils/redis-options"
 
 // One socket per Redis URL, shared across all instantiations in the same process.
 const clientPool = new Map<string, Redis>()
@@ -74,7 +75,11 @@ export class StackedCacheService {
     this.l2Enabled = true
     if (!clientPool.has(redisUrl)) {
       const isTls = redisUrl.startsWith("rediss://")
+      // Liveness options: a half-open socket must surface as a caught L2
+      // error (→ miss) within commandTimeout, never as a stalled read. See
+      // utils/redis-options.ts for the 2026-09-16 incident this guards.
       const client = new Redis(redisUrl, {
+        ...REDIS_LIVENESS_OPTIONS,
         ...(isTls && { tls: { rejectUnauthorized: false } }),
       })
       client.on("error", (err) => {
