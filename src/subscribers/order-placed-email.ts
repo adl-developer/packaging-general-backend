@@ -36,7 +36,9 @@ export default async function orderPlacedEmailHandler({
       "created_at",
       "email",
       "currency_code",
-      "subtotal",
+      // Goods (+ fee line) before tax and before discounts — NOT `subtotal`,
+      // which Medusa defines as item_subtotal + shipping_subtotal.
+      "item_subtotal",
       "shipping_subtotal",
       "tax_total",
       "discount_total",
@@ -46,12 +48,22 @@ export default async function orderPlacedEmailHandler({
       "items.product_title",
       "items.variant_title",
       "items.unit_price",
+      // ⚠ Load-bearing for the totals. Medusa's decorator reads
+      // `item.is_tax_inclusive ?? false` off the LOADED row; unselected, a
+      // tax-inclusive line is re-taxed and `total` overstates the charge.
+      "items.is_tax_inclusive",
       "items.thumbnail",
       // Carries the platform-fee flag — without it the fee is emailed as a
       // product AND left inside Subtotal, i.e. billed twice on the document.
       "items.metadata",
       ...ORDER_ITEM_DETAIL_FIELDS,
       "shipping_methods.name",
+      // ⚠ Selecting ANY shipping_methods field loads the relation with only
+      // those columns, and the totals decorator prices delivery off the loaded
+      // `amount`. With `name` alone every confirmation email said "Delivery:
+      // Free" and its Total Paid was short by the delivery (PG-2026-027).
+      "shipping_methods.amount",
+      "shipping_methods.is_tax_inclusive",
       "shipping_address.first_name",
       "shipping_address.last_name",
       "shipping_address.address_1",
@@ -99,8 +111,13 @@ export default async function orderPlacedEmailHandler({
     order_date: order.created_at,
     delivery_method: order.shipping_methods?.[0]?.name || null,
     items,
+    // Every figure here is EX-VAT except `total`, and they foot:
+    //   subtotal + platform_fee − discount + delivery + VAT & Levies = total.
+    // Catalogue prices are ex-VAT (user decision 2026-09-16); the item rows
+    // above show ex-VAT unit prices, so the goods subtotal must be ex-VAT too
+    // or the rows stop summing to it.
     subtotal:
-      Math.round((Number(order.subtotal || 0) - platformFee) * 100) / 100,
+      Math.round((Number(order.item_subtotal || 0) - platformFee) * 100) / 100,
     platform_fee: platformFee,
     shipping_total: Number(order.shipping_subtotal || 0),
     tax_total: Number(order.tax_total || 0),

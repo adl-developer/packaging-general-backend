@@ -91,6 +91,13 @@ describe("RECEIPT_ORDER_FIELDS", () => {
     expect(RECEIPT_ORDER_FIELDS).toContain("items.detail.unit_price")
   })
 
+  // Medusa's totals decorator reads `item.is_tax_inclusive ?? false` off the
+  // LOADED row. Unselected, a tax-inclusive line is re-taxed and every total
+  // overstates the charge (PG-2026-027: 837.36 on the receipt, 710.16 paid).
+  it("requests items.is_tax_inclusive so the totals equal the charge", () => {
+    expect(RECEIPT_ORDER_FIELDS).toContain("items.is_tax_inclusive")
+  })
+
   it("requests every total the breakdown foots from", () => {
     for (const f of [
       "item_total",

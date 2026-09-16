@@ -63,6 +63,11 @@ export const RECEIPT_ORDER_FIELDS: string[] = [
   "items.product_handle",
   "items.variant_title",
   "items.unit_price",
+  // ⚠ Load-bearing for the totals, not for display. Medusa's totals decorator
+  // reads `item.is_tax_inclusive ?? false` off the LOADED row — when the field
+  // isn't selected, a tax-inclusive line is re-taxed and every total above
+  // overstates what was charged (PG-2026-027: receipt 837.36 vs 710.16 paid).
+  "items.is_tax_inclusive",
   "items.thumbnail",
   "items.metadata",
   ...ORDER_ITEM_DETAIL_FIELDS,

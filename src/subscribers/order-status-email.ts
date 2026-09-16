@@ -75,6 +75,15 @@ export default async function orderStatusEmailHandler({
       "items.variant_title",
       "items.thumbnail",
       "items.detail.quantity",
+      // Load-bearing for `total`: unselected, a tax-inclusive line is re-taxed.
+      "items.is_tax_inclusive",
+      // The "Delivery Option" row. ⚠ Selecting any shipping_methods field
+      // loads the relation with only those columns and the totals decorator
+      // prices delivery off the loaded `amount` — so `amount` and the
+      // tax flag ride along or `total` drops the delivery.
+      "shipping_methods.name",
+      "shipping_methods.amount",
+      "shipping_methods.is_tax_inclusive",
       // Only consumed for status "canceled" (real refund figure below), but
       // reading it here — rather than threading it through from the caller —
       // means it's correct regardless of what triggered the cancellation
@@ -134,6 +143,9 @@ export default async function orderStatusEmailHandler({
     customer_name:
       order.shipping_address?.first_name || order.customer?.first_name || null,
     track_url: buildTrackUrl(order.id),
+    // "Delivery Option: Yango Delivery" on the Delivery Details card — the
+    // method the customer chose at checkout, never re-derived.
+    delivery_option: order.shipping_methods?.[0]?.name || null,
     products: goods
       .filter((i: any) => i.title)
       .map((i: any) => ({

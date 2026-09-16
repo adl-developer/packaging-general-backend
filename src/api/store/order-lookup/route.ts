@@ -75,6 +75,10 @@ export async function GET(
     "items.variant_title",
     "items.unit_price",
     "items.total",
+    // ⚠ Load-bearing for every total above: Medusa's decorator reads
+    // `item.is_tax_inclusive ?? false` off the LOADED row, so an unselected
+    // flag re-taxes tax-inclusive lines (PG-2026-027 read 837.36 vs 710.16 paid).
+    "items.is_tax_inclusive",
     "items.metadata",
     ...ORDER_ITEM_DETAIL_FIELDS,
     "items.variant.options.value",
