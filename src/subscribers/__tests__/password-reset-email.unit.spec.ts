@@ -1,0 +1,149 @@
+/**
+ * Staff password-reset emails go ONLY to addresses that hold a staff (`user`)
+ * account.
+ *
+ * Why this test exists (prod, 2026-09-16): Medusa issues a `user` reset token
+ * for ANY email that has an emailpass identity — the identity is shared
+ * between customers and staff — and it emits `auth.password_reset` without
+ * checking a staff account sits behind it. A storefront CUSTOMER's address
+ * typed into the portal's forgot-password form therefore received a staff
+ * reset link, the reset rewrote the customer's storefront password, and the
+ * follow-up staff sign-in produced a token with an empty actor id that the
+ * portal stored as a session — every screen then rendered the
+ * backend-unreachable panel.
+ */
+import { Modules } from "@medusajs/framework/utils"
+import passwordResetEmailHandler from "../password-reset-email"
+
+const STAFF_EMAIL = "ama@packaginggeneral.com"
+const CUSTOMER_EMAIL = "shopper@example.com"
+
+function makeContainer(opts: {
+  users?: Array<{ email: string; first_name?: string | null }>
+  listUsers?: jest.Mock
+  emailEnabled?: boolean
+}) {
+  const logger = { warn: jest.fn(), info: jest.fn(), error: jest.fn() }
+  const emailSvc = {
+    isEnabled: () => opts.emailEnabled ?? true,
+    sendStaffPasswordReset: jest.fn().mockResolvedValue(undefined),
+    sendPasswordReset: jest.fn().mockResolvedValue(undefined),
+  }
+  const listUsers =
+    opts.listUsers ??
+    jest.fn(async (filter: { email: string }) =>
+      (opts.users ?? []).filter((u) => u.email === filter.email)
+    )
+  const query = { graph: jest.fn().mockResolvedValue({ data: [] }) }
+
+  const container = {
+    resolve: (key: string) => {
+      switch (key) {
+        case "logger":
+          return logger
+        case "query":
+          return query
+        case "email":
+          return emailSvc
+        case Modules.USER:
+          return { listUsers }
+        default:
+          throw new Error(`unexpected resolve(${key})`)
+      }
+    },
+  }
+  return { container, logger, emailSvc, listUsers }
+}
+
+function run(
+  container: unknown,
+  data: { entity_id: string; actor_type: string; token: string }
+) {
+  return passwordResetEmailHandler({
+    event: { data, name: "auth.password_reset" },
+    container,
+  } as never)
+}
+
+const ORIGINAL_ADMIN_URL = process.env.ADMIN_URL
+
+beforeEach(() => {
+  process.env.ADMIN_URL = "https://admin.example.com"
+})
+
+afterAll(() => {
+  process.env.ADMIN_URL = ORIGINAL_ADMIN_URL
+})
+
+describe("passwordResetEmailHandler — staff branch", () => {
+  it("sends the staff reset link when a staff account holds the address", async () => {
+    const { container, emailSvc } = makeContainer({
+      users: [{ email: STAFF_EMAIL, first_name: "Ama" }],
+    })
+
+    await run(container, {
+      entity_id: STAFF_EMAIL,
+      actor_type: "user",
+      token: "tok",
+    })
+
+    expect(emailSvc.sendStaffPasswordReset).toHaveBeenCalledTimes(1)
+    expect(emailSvc.sendStaffPasswordReset).toHaveBeenCalledWith({
+      email: STAFF_EMAIL,
+      resetUrl: "https://admin.example.com/reset-password?token=tok",
+      firstName: "Ama",
+    })
+  })
+
+  // ⚠ The regression. A customer-only address must get NOTHING from the
+  // staff branch — not the staff email, and not the customer one either
+  // (this event was for actor_type `user`; the storefront flow raises its own).
+  it("sends nothing when no staff account holds the address", async () => {
+    const { container, emailSvc, logger } = makeContainer({ users: [] })
+
+    await run(container, {
+      entity_id: CUSTOMER_EMAIL,
+      actor_type: "user",
+      token: "tok",
+    })
+
+    expect(emailSvc.sendStaffPasswordReset).not.toHaveBeenCalled()
+    expect(emailSvc.sendPasswordReset).not.toHaveBeenCalled()
+    expect(logger.warn).toHaveBeenCalledTimes(1)
+    // The token is a credential — the log line must never carry it.
+    expect(String(logger.warn.mock.calls[0][0])).not.toContain("tok")
+  })
+
+  // Fail CLOSED: with the lookup unavailable we cannot know the address is
+  // staff, and mailing a customer a staff link is the bug this guards against.
+  it("sends nothing when the staff lookup itself fails", async () => {
+    const { container, emailSvc, logger } = makeContainer({
+      listUsers: jest.fn().mockRejectedValue(new Error("db down")),
+    })
+
+    await run(container, {
+      entity_id: STAFF_EMAIL,
+      actor_type: "user",
+      token: "tok",
+    })
+
+    expect(emailSvc.sendStaffPasswordReset).not.toHaveBeenCalled()
+    expect(logger.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it("still refuses to send with ADMIN_URL unset, even for a staff address", async () => {
+    process.env.ADMIN_URL = ""
+    const { container, emailSvc, logger } = makeContainer({
+      users: [{ email: STAFF_EMAIL }],
+    })
+
+    await run(container, {
+      entity_id: STAFF_EMAIL,
+      actor_type: "user",
+      token: "tok",
+    })
+
+    expect(emailSvc.sendStaffPasswordReset).not.toHaveBeenCalled()
+    expect(logger.warn).toHaveBeenCalledTimes(1)
+  })
+})

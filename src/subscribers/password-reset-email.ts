@@ -62,23 +62,44 @@ export default async function passwordResetEmailHandler({
   }
 
   if (isStaff) {
+    // ⚠⚠ THIS LOOKUP IS LOAD-BEARING, not just a greeting. Medusa issues a
+    // `user` reset token for ANY address with an emailpass identity — the
+    // identity is shared between customers and staff — and emits this event
+    // without checking that a staff account exists behind it. Seen on prod
+    // 2026-09-16: a storefront customer's address typed into the portal got a
+    // staff reset link, the reset rewrote the CUSTOMER's storefront password,
+    // and the follow-up staff sign-in stored an actor-less token that 401'd on
+    // every screen. Only an address in the `user` table may receive this.
+    //
+    // Fails CLOSED: if the lookup itself errors we cannot tell staff from
+    // customer, and mailing a customer a staff link is the bug this prevents.
+    // The portal's "if an account exists" copy stays true either way.
+    let firstName: string | null = null
+    try {
+      const userService = container.resolve<IUserModuleService>(Modules.USER)
+      const [user] = await userService.listUsers({ email }, { take: 1 })
+      if (!user) {
+        logger.warn?.(
+          `[password-reset-email] staff reset requested for ${email}, which holds no staff account — NOT delivered.`
+        )
+        return
+      }
+      firstName = user.first_name ?? null
+    } catch (err) {
+      logger.warn?.(
+        `[password-reset-email] could not confirm ${email} is a staff account (${
+          (err as Error)?.message ?? err
+        }) — reset link NOT delivered.`
+      )
+      return
+    }
+
     const resetUrl = staffPasswordResetUrl(process.env.ADMIN_URL, data.token)
     if (!resetUrl) {
       logger.warn?.(
         `[password-reset-email] ADMIN_URL is not set — staff reset link for ${email} NOT delivered. Set ADMIN_URL to the admin portal's base URL.`
       )
       return
-    }
-
-    // Best-effort name, same as the customer path: a greeting is never worth
-    // failing the email over.
-    let firstName: string | null = null
-    try {
-      const userService = container.resolve<IUserModuleService>(Modules.USER)
-      const [user] = await userService.listUsers({ email }, { take: 1 })
-      firstName = user?.first_name ?? null
-    } catch {
-      /* non-fatal — send without a name */
     }
 
     await emailSvc.sendStaffPasswordReset({ email, resetUrl, firstName })
