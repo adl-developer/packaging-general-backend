@@ -13,6 +13,7 @@ import { formatOrderNumber } from "../../../../../../utils/order-number"
 import { resolveActor } from "../../../helpers"
 import { parseSuperAdminEmails, resolveRole, roleAtLeast } from "../../../roles"
 import { syncMedusaToStage } from "../stage/medusa-sync"
+import { executeRefund } from "./execute-refund"
 import { planRefund } from "./refund-guard"
 
 const bodySchema = z.object({
@@ -144,92 +145,34 @@ export async function POST(
     (payment?.data as Record<string, any> | null)?.paystackTxRef ?? null
   const orderNumber = formatOrderNumber(order.display_id, order.created_at, order.id)
 
-  // ── Claim the order BEFORE touching Paystack ───────────────────────────
-  // ⚠ THE INSERT IS THE LOCK. `planRefund` above cannot stop a CONCURRENT
-  // duplicate — two requests read the same pre-refund figures and both pass —
-  // so a single-writer claim on a unique index is what stops the second
-  // Paystack refund. See `modules/order-ops/models/order-cancellation.ts`.
-  const claim = await orderOps.claimCancellation({
-    order_id: order.id,
-    mode,
-    amount: plan.amount,
-    actor_id: actor.id,
-    actor_name: actor.name,
-    reference,
-  })
-  if (!claim) {
-    res.status(409).json({
-      message:
-        "This order is already being cancelled, or has been cancelled already. Reload the order to see where it got to.",
-    })
+  // ── Claim → intent → refund → outcome ──────────────────────────────────
+  // Shared with `POST …/refund` (2026-09-17) — see `execute-refund.ts` for
+  // the claim-as-lock, the intent row and the release-only-if-nothing-moved
+  // rule. On a refund failure the order is deliberately left ALIVE: a failed
+  // refund must stay retryable rather than leaving a cancelled order with
+  // money held.
+  const refund = await executeRefund(
+    {
+      orderOps,
+      runRefund: (input) => refundPaymentWorkflow(req.scope).run({ input }),
+      describeError: (e) =>
+        e instanceof MedusaError ? e.message : "The refund could not be completed.",
+    },
+    {
+      orderId: order.id,
+      paymentId: payment?.id ?? null,
+      mode,
+      amount: plan.amount,
+      note,
+      actor,
+      reference,
+    }
+  )
+  if (!refund.ok) {
+    res.status(refund.status).json({ message: refund.message })
     return
   }
-
-  // ── Record intent BEFORE touching Paystack ─────────────────────────────
-  // If the process dies mid-call this is the only trail pointing at the exact
-  // transaction, so it must be written first, not after.
-  if (plan.amount !== null) {
-    await orderOps.createOrderActivities({
-      order_id: order.id,
-      type: "refund_initiated",
-      actor_id: actor.id,
-      actor_name: actor.name,
-      detail: `${mode} refund of ${plan.amount.toFixed(2)} — Paystack ref ${reference ?? "unknown"} — ${note}`,
-    })
-  }
-
-  // ── Refund ─────────────────────────────────────────────────────────────
-  if (plan.amount !== null) {
-    if (!payment?.id) {
-      // Nothing moved and nothing cancelled — safe to retry, so let go of the
-      // claim rather than locking the order out of a corrected attempt.
-      await orderOps.releaseCancellation(claim.id)
-      res.status(400).json({
-        message: "No captured payment on this order — nothing to refund.",
-      })
-      return
-    }
-    try {
-      await refundPaymentWorkflow(req.scope).run({
-        input: {
-          payment_id: payment.id,
-          amount: plan.amount,
-          created_by: actor.id ?? undefined,
-          note,
-        },
-      })
-    } catch (e) {
-      await orderOps.createOrderActivities({
-        order_id: order.id,
-        type: "refund_failed",
-        actor_id: actor.id,
-        actor_name: actor.name,
-        detail: e instanceof Error ? e.message : "Unknown refund error",
-      })
-      const message =
-        e instanceof MedusaError ? e.message : "The refund could not be completed."
-      // The order is deliberately left ALIVE — a failed refund must stay
-      // retryable rather than leaving a cancelled order with money held. The
-      // claim is released for the same reason: no money moved (Paystack
-      // refused), so a corrected retry must not be locked out.
-      //
-      // ⚠ The one case this cannot distinguish is a refund that TIMED OUT
-      // rather than being refused — Paystack may still have processed it. The
-      // `refund_initiated` row written above is deliberately kept, and is what
-      // an operator checks against the Paystack dashboard before retrying.
-      await orderOps.releaseCancellation(claim.id)
-      res.status(400).json({ message })
-      return
-    }
-
-    await orderOps.createOrderActivities({
-      order_id: order.id,
-      type: "refunded",
-      actor_id: actor.id,
-      actor_name: actor.name,
-      detail: `${plan.amount.toFixed(2)} refunded`,
-    })
-  }
+  const claim = { id: refund.claimId }
 
   // ── Cancel ─────────────────────────────────────────────────────────────
   // Reuses the existing stage sync, which already cancels un-shipped
