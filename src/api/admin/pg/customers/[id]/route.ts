@@ -79,9 +79,18 @@ export async function GET(
     return
   }
 
+  // The same person's OTHER customer records — Medusa keeps a guest-checkout
+  // placeholder (`has_account: false`) beside the registered record for one
+  // email and never merges them (see `../fold.ts`). Orders placed signed-out
+  // land on the placeholder, so the history and stats read across every
+  // record that shares this email, or the dialog undercounts what this
+  // person has bought. Both spellings are tried because guest emails are
+  // stored as typed.
+  const customerIds = await sameEmailCustomerIds(query, customer)
+
   const { data: orders, metadata: orderMeta } = await query.graph({
     entity: "order",
-    filters: { customer_id: customerId },
+    filters: { customer_id: customerIds },
     fields: [
       "id",
       "display_id",
@@ -219,4 +228,35 @@ export async function GET(
     // the stats above are a floor, not a lifetime total.
     orders_truncated: scannedTotal > ORDER_SCAN_CAP,
   })
+}
+
+/** This customer's id plus every other customer record with the same email
+ *  (case-insensitive), the opened record first. Just `[id]` when the record
+ *  has no email — nothing to match on. */
+async function sameEmailCustomerIds(
+  query: { graph: (cfg: Record<string, unknown>) => Promise<{ data: any[] }> },
+  customer: { id: string; email?: string | null }
+): Promise<string[]> {
+  const email = (customer.email ?? "").trim()
+  if (!email) return [customer.id]
+
+  const spellings = Array.from(new Set([email, email.toLowerCase()]))
+  const { data: siblings } = await query.graph({
+    entity: "customer",
+    filters: { email: spellings },
+    fields: ["id", "email"],
+  })
+
+  const ids = [customer.id]
+  for (const s of siblings ?? []) {
+    if (
+      s?.id &&
+      s.id !== customer.id &&
+      typeof s.email === "string" &&
+      s.email.trim().toLowerCase() === email.toLowerCase()
+    ) {
+      ids.push(s.id)
+    }
+  }
+  return ids
 }

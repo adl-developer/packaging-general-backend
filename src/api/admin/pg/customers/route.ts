@@ -3,10 +3,18 @@ import type {
   MedusaResponse,
 } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { foldCustomersByEmail } from "./fold"
 
 /**
  * Customers, with a real per-customer order count, for the admin Customers
  * screen (Figma 3847:20531).
+ *
+ * ⚠ ONE ROW PER EMAIL. Medusa keeps a guest-checkout placeholder record
+ * (`has_account: false`) beside the registered record for the same email and
+ * never merges them, so the raw scan lists the same person twice. Rows are
+ * folded by email in `fold.ts` (registered record = identity, order counts
+ * summed); `total_customers` / `registered_customers` count PEOPLE, not
+ * records, whenever the scan was complete enough to know.
  *
  * `GET /admin/customers` cannot supply the count itself: its field allowlist
  * (`@medusajs/medusa`'s `api/admin/customers/query-config.ts`) does not
@@ -158,24 +166,21 @@ export async function GET(
     orderCounts.set(o.customer_id, (orderCounts.get(o.customer_id) ?? 0) + 1)
   }
 
-  const totalCustomers = customerMeta?.count ?? customers.length
+  const totalRecords = customerMeta?.count ?? customers.length
+  const truncated = totalRecords > CUSTOMER_SCAN_CAP
   const ordersForPage = orderMeta?.count ?? orders.length
 
-  const rows = customers.map((c) => {
-    const name =
-      [c.first_name, c.last_name].filter(Boolean).join(" ") ||
-      c.email ||
-      "Unnamed customer"
-    return {
-      id: c.id,
-      name,
-      email: c.email ?? null,
-      phone: c.phone ?? null,
-      company: c.company_name ?? null,
-      has_account: Boolean(c.has_account),
-      orders: orderCounts.get(c.id) ?? 0,
-    }
-  })
+  // Guest placeholder + registered record for one email → one row (see the
+  // file header and `fold.ts`).
+  const rows = foldCustomersByEmail(customers, orderCounts)
+
+  // `total_customers` counts PEOPLE. When the scan saw every record (the
+  // common case — CUSTOMER_SCAN_CAP is 1000), the folded row count is exact.
+  // Past the cap the scan can't tell which unseen records are duplicates, so
+  // it falls back to the record count and `truncated` says the list is
+  // incomplete anyway. A registered email is unique in Medusa, so the
+  // whole-dataset registered count is already a count of people.
+  const totalCustomers = truncated ? totalRecords : rows.length
 
   res.json({
     customers: rows,
@@ -185,7 +190,7 @@ export async function GET(
     // store past that cap.
     registered_customers: registeredMeta?.count ?? 0,
     // More customers exist than this page returned — the LIST is incomplete.
-    truncated: totalCustomers > CUSTOMER_SCAN_CAP,
+    truncated,
     // The order counts for the customers ABOVE may be undercounts — the
     // filtered order scan (customer_id IN this page's ids) itself hit its
     // cap. Distinct from `truncated`: the customer list can be complete
