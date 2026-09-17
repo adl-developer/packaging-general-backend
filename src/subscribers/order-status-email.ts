@@ -9,6 +9,7 @@ import {
   type StatusEventData,
 } from "../utils/order-status-events"
 import { buildTrackUrl } from "../utils/order-tracking-token"
+import { isPlatformFeeLine } from "../utils/platform-fee-config"
 
 /**
  * Customer-facing order-status EMAIL — the email twin of order-status-sms.
@@ -72,6 +73,9 @@ export default async function orderStatusEmailHandler({
       // ⚠ quantity lives on items.detail, NOT items.quantity (returns undefined)
       "items.title",
       "items.product_handle",
+      // Carries the platform-fee marker — without it the fee line lists as
+      // a product ("Platform Fee · 1" under the cartons, seen 2026-09-17).
+      "items.metadata",
       "items.variant_title",
       "items.thumbnail",
       "items.detail.quantity",
@@ -111,9 +115,11 @@ export default async function orderStatusEmailHandler({
   const number = formatOrderNumber(order.display_id, order.created_at, order.id)
 
   // Exclude service lines (printing setup fee) from the product summary —
-  // same is_service rule as the order-lookup route.
+  // same is_service rule as the order-lookup route — and the platform fee,
+  // which is charged as a cart LINE ITEM (see utils/cart-charges.ts) and is
+  // not something being delivered. Same predicate as the confirmation email.
   const goods = (order.items || []).filter(
-    (i: any) => i && i.product_handle !== "print-setup"
+    (i: any) => i && i.product_handle !== "print-setup" && !isPlatformFeeLine(i)
   )
   const totalUnits = goods.reduce(
     (sum: number, i: any) => sum + (Number(i.detail?.quantity) || 0),

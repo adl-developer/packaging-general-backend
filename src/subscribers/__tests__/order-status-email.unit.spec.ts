@@ -14,6 +14,7 @@ jest.mock("../../utils/order-status-events", () => ({
   resolveStatusEvent: (...args: unknown[]) => resolveStatusEvent(...args),
 }))
 
+import { PLATFORM_FEE_ITEM_FLAG } from "../../api/admin/pg/settings/platform-fee"
 import orderStatusEmailHandler from "../order-status-email"
 
 const ORDER = {
@@ -110,6 +111,32 @@ describe("order-status-email", () => {
       currency_code: "ghs",
       quantity_label: "50 units",
     })
+  })
+
+  // Seen on PG-2026-027's "out for delivery" email (2026-09-17): the fee is a
+  // cart LINE ITEM, and the item table listed "Platform Fee · 1" under the
+  // cartons as if it were something being delivered.
+  it("selects item metadata and leaves the platform-fee line out of the product list", async () => {
+    const { container, emailSvc, query } = makeContainer({
+      ...ORDER,
+      items: [
+        ...ORDER.items,
+        {
+          title: "Platform Fee",
+          product_handle: null,
+          variant_title: null,
+          thumbnail: null,
+          detail: { quantity: 1 },
+          metadata: { [PLATFORM_FEE_ITEM_FLAG]: true },
+        },
+      ],
+    })
+    await run(container)
+
+    expect(query.graph.mock.calls[0][0].fields).toContain("items.metadata")
+    const sent = emailSvc.sendOrderStatusUpdate.mock.calls[0][0]
+    expect(sent.products.map((p: { name: string }) => p.name)).toEqual(["RSC Cartons"])
+    expect(sent.quantity_label).toBe("50 units")
   })
 
   it("sends no delivery option when the order has no shipping method", async () => {
