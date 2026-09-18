@@ -139,6 +139,14 @@ describe("order-status-email", () => {
     expect(sent.quantity_label).toBe("50 units")
   })
 
+  it("passes a storefront reorder deep link keyed on the order id", async () => {
+    const { container, emailSvc } = makeContainer(ORDER)
+    await run(container)
+
+    const sent = emailSvc.sendOrderStatusUpdate.mock.calls[0][0]
+    expect(sent.reorder_url).toMatch(/^https?:\/\/.+\/account\/orders\/reorder\/order_27$/)
+  })
+
   it("sends no delivery option when the order has no shipping method", async () => {
     const { container, emailSvc } = makeContainer({ ...ORDER, shipping_methods: [] })
     await run(container)

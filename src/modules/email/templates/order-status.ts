@@ -51,6 +51,9 @@ export type OrderStatusEmailOptions = {
   customer_name?: string | null
   /** Absolute tracking URL; falls back to the generic track page. */
   track_url?: string | null
+  /** Absolute storefront one-click-reorder URL for THIS order (delivered
+   *  email's "Reorder" button). Falls back to the products page. */
+  reorder_url?: string | null
   /** All order products — multi-product orders get an itemized table. */
   products?: {
     name: string
@@ -97,6 +100,8 @@ type CtaUrls = {
   /** Track link + `invoice=1` — opens the invoice dialog directly. */
   invoice: string
   products: string
+  /** One-click reorder for this order; products page when unknown. */
+  reorder: string
   support: string
 }
 
@@ -253,7 +258,7 @@ const CONFIG: Record<OrderStatusEmailStatus, StatusConfig> = {
       ],
     },
     primary: (u) => ({ label: "View Order", url: u.track }),
-    secondary: (u) => ({ label: "Reorder", url: u.products }),
+    secondary: (u) => ({ label: "Reorder", url: u.reorder }),
   },
   delivery_failed: {
     subject: "We couldn't deliver your order",
@@ -322,6 +327,7 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
     track,
     invoice: toInvoiceUrl(track),
     products: `${site}/products`,
+    reorder: opts.reorder_url || `${site}/products`,
     support: `mailto:${supportEmail()}`,
   }
 
