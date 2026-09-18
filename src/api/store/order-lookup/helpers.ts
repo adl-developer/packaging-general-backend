@@ -99,6 +99,29 @@ export async function findOrderByIdForLookup(
 }
 
 /**
+ * Find an order by its numeric display id when a verified SHORT tracking
+ * token vouches for it (the token's HMAC is the credential — see
+ * utils/order-tracking-token.ts). Same generic NOT_FOUND as every other path.
+ */
+export async function findOrderByDisplayIdForLookup(
+  scope: MedusaRequest["scope"],
+  displayId: number,
+  fields: string[]
+): Promise<LookupOrderRow> {
+  const query = scope.resolve("query");
+  const { data } = await query.graph({
+    entity: "order",
+    filters: { display_id: displayId as unknown as string },
+    fields,
+  });
+  const order = data?.[0] as unknown as LookupOrderRow | undefined;
+  if (!order || !order.email) {
+    throw new MedusaError(MedusaError.Types.NOT_FOUND, NOT_FOUND_MESSAGE);
+  }
+  return order;
+}
+
+/**
  * Find an order by its "PG-…" number, verifying the email matches. Throws the
  * generic NOT_FOUND MedusaError on any miss (bad number, unknown order, wrong
  * email).

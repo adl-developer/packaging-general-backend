@@ -63,7 +63,8 @@ export default async function orderPlacedSmsHandler({
     total: Number(order.total || 0),
     currencyCode: order.currency_code || "ghs",
     // Opaque token link — no order number/email in the URL.
-    trackUrl: buildTrackUrl(order.id),
+    // Short form (`/t/24.…`) — an SMS is billed per 160-char segment.
+    trackUrl: buildTrackUrl(order.id, order.display_id),
   })
 }
 

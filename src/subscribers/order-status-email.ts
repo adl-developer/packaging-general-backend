@@ -148,7 +148,7 @@ export default async function orderStatusEmailHandler({
     order_number: number,
     customer_name:
       order.shipping_address?.first_name || order.customer?.first_name || null,
-    track_url: buildTrackUrl(order.id),
+    track_url: buildTrackUrl(order.id, order.display_id),
     // "Delivery Option: Yango Delivery" on the Delivery Details card — the
     // method the customer chose at checkout, never re-derived.
     delivery_option: order.shipping_methods?.[0]?.name || null,

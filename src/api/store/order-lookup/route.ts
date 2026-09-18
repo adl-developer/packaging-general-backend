@@ -2,6 +2,7 @@ import { MedusaRequest, MedusaResponse } from "@medusajs/framework/http";
 import { MedusaError } from "@medusajs/framework/utils";
 import { OrderLookupSchema } from "./middlewares";
 import {
+  findOrderByDisplayIdForLookup,
   findOrderByIdForLookup,
   findOrderForLookup,
   LookupOrderRow,
@@ -10,7 +11,7 @@ import {
 import {
   buildInvoiceUrl,
   buildTrackUrl,
-  verifyOrderTrackingToken,
+  verifyTrackingToken,
 } from "../../../utils/order-tracking-token";
 import { formatOrderNumber } from "../../../utils/order-number";
 import { getConfiguredLevies } from "../../../utils/levy-config";
@@ -101,11 +102,16 @@ export async function GET(
   if (t) {
     // Token path — the HMAC check is the credential; a forged/garbled token
     // gets the same 404 as a wrong email so the shapes are indistinguishable.
-    const orderId = verifyOrderTrackingToken(t);
-    if (!orderId) {
+    // Short tokens (`/t/24.…`, 2026-09-17) identify the order by display id;
+    // legacy ones by internal id. Both stay valid.
+    const verified = verifyTrackingToken(t);
+    if (!verified) {
       throw new MedusaError(MedusaError.Types.NOT_FOUND, NOT_FOUND_MESSAGE);
     }
-    order = await findOrderByIdForLookup(req.scope, orderId, fields);
+    order =
+      verified.kind === "display_id"
+        ? await findOrderByDisplayIdForLookup(req.scope, verified.displayId, fields)
+        : await findOrderByIdForLookup(req.scope, verified.orderId, fields);
   } else if (order_number && email) {
     order = await findOrderForLookup(req.scope, order_number, email, fields);
   } else {
@@ -132,8 +138,8 @@ export async function GET(
       // Signed, PII-free links the storefront can't mint itself — the invoice
       // dialog encodes `invoice_url` in its QR so a scan reopens this invoice.
       // Safe to return: the caller already proved they hold the credentials.
-      track_url: order.id ? buildTrackUrl(order.id) : null,
-      invoice_url: order.id ? buildInvoiceUrl(order.id) : null,
+      track_url: order.id ? buildTrackUrl(order.id, order.display_id) : null,
+      invoice_url: order.id ? buildInvoiceUrl(order.id, order.display_id) : null,
       status: order.status,
       fulfillment_status: order.fulfillment_status ?? null,
       payment_status: order.payment_status ?? null,

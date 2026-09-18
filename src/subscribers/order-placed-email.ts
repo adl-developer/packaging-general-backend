@@ -125,7 +125,7 @@ export default async function orderPlacedEmailHandler({
     total: Number(order.total || 0),
     currency_code: order.currency_code || "ghs",
     shipping_address: order.shipping_address || null,
-    track_url: buildTrackUrl(order.id),
+    track_url: buildTrackUrl(order.id, order.display_id),
   })
 }
 

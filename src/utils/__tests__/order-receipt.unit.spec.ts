@@ -213,8 +213,10 @@ describe("buildOrderReceipt", () => {
   it("mints a signed receipt link carrying the frozen invoice=1 param", async () => {
     const r = await buildOrderReceipt(scopeWithLevies(null), order)
     // The param name is what every already-sent email and printed QR encodes.
-    expect(r.receipt_url).toContain("&invoice=1")
-    expect(r.receipt_url).toContain("/track-order?t=")
+    // Since 2026-09-17 the link is the SHORT form (`/t/<display_id>.<sig>`),
+    // so the flag is the first query param.
+    expect(r.receipt_url).toMatch(/\/t\/19\.[A-Za-z0-9_-]{10}\?invoice=1$/)
+    expect(r.track_url).toMatch(/\/t\/19\.[A-Za-z0-9_-]{10}$/)
     // No PII in the link — that was the point of the opaque token.
     expect(r.receipt_url).not.toContain("ama@example.com")
     expect(r.receipt_url).not.toContain("PG-2026-019")
@@ -258,7 +260,7 @@ describe("the receipt QR switch", () => {
   // degrade to a plain link.
   it("keeps the receipt payload independent of the QR", async () => {
     const r = await buildOrderReceipt(scopeWithLevies(null), order)
-    expect(r.receipt_url).toContain("/track-order?t=")
+    expect(r.receipt_url).toContain("/t/19.")
     expect(r).not.toHaveProperty("qr")
   })
 })

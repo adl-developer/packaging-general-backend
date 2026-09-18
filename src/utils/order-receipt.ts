@@ -260,7 +260,7 @@ export async function buildOrderReceipt(
     breakdown,
     currency_code: order.currency_code || "ghs",
     evat: EVAT_PENDING,
-    track_url: order.id ? buildTrackUrl(order.id) : "",
-    receipt_url: order.id ? buildInvoiceUrl(order.id) : "",
+    track_url: order.id ? buildTrackUrl(order.id, order.display_id) : "",
+    receipt_url: order.id ? buildInvoiceUrl(order.id, order.display_id) : "",
   }
 }
