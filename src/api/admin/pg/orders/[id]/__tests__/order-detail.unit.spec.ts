@@ -1,4 +1,43 @@
-import { isServiceLine, resolveOrderTotal } from "../order-detail"
+import { isServiceLine, orderWeight, resolveOrderTotal } from "../order-detail"
+
+describe("orderWeight — what the scheduler sees on the Delivery Setup dialog", () => {
+  it("sums variant weight × detail quantity across goods lines, in grams", () => {
+    const w = orderWeight([
+      { detail: { quantity: 25 }, variant: { weight: 500 }, requires_shipping: true },
+      { detail: { quantity: 2 }, variant: { weight: 1200 }, requires_shipping: true },
+    ])
+    expect(w).toEqual({ total_grams: 14_900, units: 27, unweighed_items: 0 })
+  })
+
+  it("falls back to the product weight when the variant has none (older catalogue rows)", () => {
+    const w = orderWeight([
+      { detail: { quantity: 3 }, variant: { weight: null }, product: { weight: 700 }, requires_shipping: true },
+    ])
+    expect(w).toEqual({ total_grams: 2_100, units: 3, unweighed_items: 1 - 1 })
+  })
+
+  it("counts lines with no usable weight instead of guessing, and still counts their units", () => {
+    const w = orderWeight([
+      { detail: { quantity: 10 }, variant: { weight: 250 }, requires_shipping: true },
+      { detail: { quantity: 4 }, variant: null, product: null, requires_shipping: true },
+      { detail: { quantity: 1 }, variant: { weight: 0 }, requires_shipping: true },
+    ])
+    expect(w).toEqual({ total_grams: 2_500, units: 15, unweighed_items: 2 })
+  })
+
+  it("ignores the platform-fee service line entirely", () => {
+    const w = orderWeight([
+      { detail: { quantity: 5 }, variant: { weight: 400 }, requires_shipping: true },
+      { detail: { quantity: 1 }, metadata: { pg_platform_fee: true }, requires_shipping: false },
+    ])
+    expect(w).toEqual({ total_grams: 2_000, units: 5, unweighed_items: 0 })
+  })
+
+  it("reports zeros for an order with no lines", () => {
+    expect(orderWeight([])).toEqual({ total_grams: 0, units: 0, unweighed_items: 0 })
+    expect(orderWeight(null)).toEqual({ total_grams: 0, units: 0, unweighed_items: 0 })
+  })
+})
 import { mapPayment, resolveCustomization } from "../order-detail"
 
 describe("resolveCustomization", () => {

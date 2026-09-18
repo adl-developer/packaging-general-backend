@@ -26,11 +26,33 @@ export const ORDER_ITEM_DETAIL_FIELDS = [
   "items.detail.unit_price",
 ] as const
 
+/** Graph field paths for the unit weight — the variant's own grams, with the
+ *  product's derived weight as the fallback for pre-2026-09-07 rows. Same
+ *  rule as the checkout quote planner (`modules/yango-delivery/quote-plan.ts`). */
+export const ORDER_ITEM_WEIGHT_FIELDS = [
+  "items.variant.weight",
+  "items.product.weight",
+] as const
+
 type RawOrderItem = {
   quantity?: number | null
   unit_price?: number | null
   detail?: { quantity?: number | null; unit_price?: number | null } | null
 } | null | undefined
+
+/** Its own shape (not RawOrderItem) so callers whose item types declare
+ *  `variant` differently (order-lookup, receipt) still type-check. */
+type WeighableOrderItem = {
+  variant?: { weight?: number | null } | null
+  product?: { weight?: number | null } | null
+} | null | undefined
+
+/** Unit weight in whole grams for a raw graph order item, or null when
+ *  neither the variant nor the product carries a usable (> 0) weight. */
+export function orderItemUnitWeightGrams(item: WeighableOrderItem): number | null {
+  const grams = Number(item?.variant?.weight ?? item?.product?.weight)
+  return Number.isFinite(grams) && grams > 0 ? grams : null
+}
 
 /** Ordered quantity for a raw graph order item (0 when absent). */
 export function orderItemQuantity(item: RawOrderItem): number {

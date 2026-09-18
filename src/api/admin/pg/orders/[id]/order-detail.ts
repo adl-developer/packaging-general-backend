@@ -2,6 +2,10 @@
  * Pure shaping for the order-detail endpoint. Kept out of route.ts so it is
  * testable without a Medusa container.
  */
+import {
+  orderItemQuantity,
+  orderItemUnitWeightGrams,
+} from "../../../../../utils/order-items"
 
 export type CustomizationInput = {
   variant_title?: string | null
@@ -131,6 +135,47 @@ export function isServiceLine(item: {
   requires_shipping?: boolean | null
 }): boolean {
   return item.metadata?.pg_platform_fee === true || item.requires_shipping === false
+}
+
+export type OrderWeight = {
+  /** Sum of unit grams × quantity over the lines that HAVE a weight. */
+  total_grams: number
+  /** Units across all goods lines, weighed or not. */
+  units: number
+  /** Goods lines with no usable variant/product weight — the total above is
+   *  known to be low by these lines, so the admin says so rather than warn
+   *  against a class limit on a number it cannot trust. */
+  unweighed_items: number
+}
+
+/**
+ * What the scheduler sees on the Delivery Setup dialog: the same
+ * variant-weight × quantity sum checkout used to pick the Yango class.
+ * Service lines (the platform fee) never weigh anything.
+ */
+export function orderWeight(
+  items: Array<
+    | (Parameters<typeof orderItemQuantity>[0] &
+        Parameters<typeof isServiceLine>[0] &
+        Parameters<typeof orderItemUnitWeightGrams>[0])
+    | null
+    | undefined
+  > | null | undefined
+): OrderWeight {
+  const out: OrderWeight = { total_grams: 0, units: 0, unweighed_items: 0 }
+  for (const item of items ?? []) {
+    if (!item || isServiceLine(item)) continue
+    const quantity = orderItemQuantity(item)
+    if (quantity <= 0) continue
+    out.units += quantity
+    const grams = orderItemUnitWeightGrams(item)
+    if (grams == null) {
+      out.unweighed_items += 1
+      continue
+    }
+    out.total_grams += grams * quantity
+  }
+  return out
 }
 
 /**

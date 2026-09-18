@@ -13,6 +13,7 @@ import {
 import {
   orderItemQuantity,
   orderItemUnitPrice,
+  orderItemUnitWeightGrams,
 } from "../../../../../../utils/order-items"
 import { isPlatformFeeLine } from "../../../../../../utils/platform-fee-config"
 import {
@@ -140,11 +141,29 @@ export function bookingDestination(order: {
   }
 }
 
-export type BookingLine = { title: string; quantity: number; unit_price: number }
+export type BookingLine = {
+  title: string
+  quantity: number
+  unit_price: number
+  /** Unit weight in grams (variant, else product); null = unweighed row. */
+  weight_grams: number | null
+}
 
-/** Items for the claim. ⚠ Weight defaults to 0.5 kg/unit — the catalog's
- *  weights are unaudited (roadmap business item); revisit before quoting
- *  weight-sensitive cargo. */
+/** What Yango is told a unit weighs when the catalogue has no figure. Only
+ *  pre-2026-09-07 rows (or deleted variants) can still hit this — every
+ *  variant saved since then carries a weight. Kept at the historical 0.5 kg
+ *  so an unweighed line is never booked LIGHTER than it used to be. */
+export const UNWEIGHED_UNIT_KG = 0.5
+
+/** Unit weight in kg for the Yango payloads (3 dp, like the checkout quote). */
+export function unitWeightKg(line: Pick<BookingLine, "weight_grams">): number {
+  return line.weight_grams != null && line.weight_grams > 0
+    ? Math.round(line.weight_grams) / 1000
+    : UNWEIGHED_UNIT_KG
+}
+
+/** Items for the claim — real catalogue weights since 2026-09-18 (before
+ *  that every unit was sent as 0.5 kg, whatever it weighed). */
 export function bookingItems(lines: BookingLine[]): YangoItem[] {
   if (!lines.length) {
     return [
@@ -155,7 +174,7 @@ export function bookingItems(lines: BookingLine[]): YangoItem[] {
         quantity: 1,
         cost_value: "0",
         cost_currency: "GHS",
-        weight: 0.5,
+        weight: UNWEIGHED_UNIT_KG,
       },
     ]
   }
@@ -166,7 +185,7 @@ export function bookingItems(lines: BookingLine[]): YangoItem[] {
     quantity: Math.max(1, Math.floor(l.quantity)),
     cost_value: String(Math.max(0, Math.round(l.unit_price))),
     cost_currency: "GHS",
-    weight: 0.5,
+    weight: unitWeightKg(l),
   }))
 }
 
@@ -181,15 +200,25 @@ export {
   type BookingDetails,
 } from "../../../../../../modules/yango-delivery/requirements"
 
-/** The FLAT estimator payload (shape validated live 2026-08-19). */
+/** The FLAT estimator payload (shape validated live 2026-08-19). Items are
+ *  one entry per goods line with the real unit weight — the same shape the
+ *  checkout planner sends — so the admin's quote prices the load the
+ *  customer's quote did. (Until 2026-09-18 it sent ONE parcel of
+ *  `order.items.length` × 0.5 kg.) */
 export function buildQuotePayload(
   warehouse: BusinessLocation,
   dest: BookingDestination,
   details: BookingDetails,
-  itemCount: number
+  lines: BookingLine[]
 ): CheckPriceRequest {
+  const items = lines.length
+    ? lines.map((l) => ({
+        quantity: Math.max(1, Math.floor(l.quantity)),
+        weight: unitWeightKg(l),
+      }))
+    : [{ quantity: 1, weight: UNWEIGHED_UNIT_KG }]
   return {
-    items: [{ quantity: Math.max(1, itemCount), weight: 0.5 }],
+    items,
     route_points: [
       {
         id: 1,
@@ -369,6 +398,9 @@ export function manifestLines(
       title: String(i.product_title || i.title || "Item"),
       quantity: orderItemQuantity(i as Parameters<typeof orderItemQuantity>[0]),
       unit_price: orderItemUnitPrice(i as Parameters<typeof orderItemUnitPrice>[0]),
+      weight_grams: orderItemUnitWeightGrams(
+        i as Parameters<typeof orderItemUnitWeightGrams>[0]
+      ),
     }))
     .filter((l) => l.quantity > 0)
 }

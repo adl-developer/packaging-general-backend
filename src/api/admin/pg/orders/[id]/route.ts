@@ -8,12 +8,14 @@ import type OrderOpsModuleService from "../../../../../modules/order-ops/service
 import { formatOrderNumber } from "../../../../../utils/order-number"
 import {
   ORDER_ITEM_DETAIL_FIELDS,
+  ORDER_ITEM_WEIGHT_FIELDS,
   orderItemQuantity,
   orderItemUnitPrice,
 } from "../../../../../utils/order-items"
 import {
   isServiceLine,
   mapPayment,
+  orderWeight,
   resolveCustomization,
   resolveOrderTotal,
 } from "./order-detail"
@@ -89,6 +91,8 @@ export async function GET(
       "items.adjustments.amount",
       "items.adjustments.code",
       ...ORDER_ITEM_DETAIL_FIELDS,
+      // Unit weights → `weight` on the response (Delivery Setup dialog).
+      ...ORDER_ITEM_WEIGHT_FIELDS,
       // Order-level totals (spec §Totals: subtotal, shipping, tax, discounts,
       // order total). NOT the same data as `summary.totals` below.
       "subtotal",
@@ -199,6 +203,8 @@ export async function GET(
     sales_channel_id: order.sales_channel_id ?? null,
     metadata: (order.metadata as Record<string, unknown> | null) ?? null,
     items,
+    // Order weight for the scheduler (variant grams × quantity, fee excluded).
+    weight: orderWeight(order.items),
     shipping_address: order.shipping_address ?? null,
     billing_address: order.billing_address ?? null,
     shipping_methods: (order.shipping_methods ?? []).map((m: any) => ({

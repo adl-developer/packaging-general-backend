@@ -66,7 +66,9 @@ describe("manifestLines", () => {
           metadata: {},
         },
       ])
-    ).toEqual([{ title: "RSC Cartons", quantity: 800, unit_price: 5.25 }])
+    ).toEqual([
+      { title: "RSC Cartons", quantity: 800, unit_price: 5.25, weight_grams: null },
+    ])
   })
 
   it("drops the platform-fee line — a charge is not a box", () => {

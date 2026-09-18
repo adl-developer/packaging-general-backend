@@ -6,6 +6,7 @@ import {
   buildQuotePayload,
   buildRequirements,
   claimPrice,
+  manifestLines,
   yangoPhone,
 } from "../yango-booking"
 
@@ -104,7 +105,9 @@ describe("buildQuotePayload", () => {
       address: "12 Test Road, Accra",
       coords: [-0.18701, 5.60371] as [number, number],
     }
-    const q = buildQuotePayload(WAREHOUSE, dest, DETAILS, 3)
+    const q = buildQuotePayload(WAREHOUSE, dest, DETAILS, [
+      { title: "Pizza Box", quantity: 3, unit_price: 5.5, weight_grams: 500 },
+    ])
     expect(q.route_points).toEqual([
       {
         id: 1,
@@ -118,6 +121,59 @@ describe("buildQuotePayload", () => {
     // The flat shape has NO nested address/contact — that is the claims
     // shape, and sending it here 400s (validated live 2026-08-19).
     expect(JSON.stringify(q)).not.toContain("contact")
+  })
+
+  // The quote used to send ONE item of `order.items.length` × 0.5 kg — a
+  // 200-carton order quoted as two half-kilo parcels. It now mirrors the
+  // checkout planner: one entry per goods line, real unit weight in kg.
+  it("quotes one entry per line with the catalogue's unit weight, 0.5 kg only when unweighed", () => {
+    const dest = {
+      name: "Ama",
+      phone: "+233551234567",
+      address: "12 Test Road, Accra",
+      coords: [-0.18701, 5.60371] as [number, number],
+    }
+    const q = buildQuotePayload(WAREHOUSE, dest, DETAILS, [
+      { title: "RSC Carton", quantity: 200, unit_price: 4, weight_grams: 1200 },
+      { title: "Legacy Box", quantity: 4, unit_price: 2, weight_grams: null },
+    ])
+    expect(q.items).toEqual([
+      { quantity: 200, weight: 1.2 },
+      { quantity: 4, weight: 0.5 },
+    ])
+  })
+
+  it("still sends a single nominal parcel for an order with no goods lines", () => {
+    const dest = {
+      name: "Ama",
+      phone: "+233551234567",
+      address: "12 Test Road, Accra",
+      coords: [-0.18701, 5.60371] as [number, number],
+    }
+    expect(buildQuotePayload(WAREHOUSE, dest, DETAILS, []).items).toEqual([
+      { quantity: 1, weight: 0.5 },
+    ])
+  })
+})
+
+describe("manifestLines / bookingItems — real weights (2026-09-18)", () => {
+  it("reads the unit weight from the variant, then the product, else null", () => {
+    const lines = manifestLines([
+      { title: "A", detail: { quantity: 2 }, unit_price: 1, variant: { weight: 800 } },
+      { title: "B", detail: { quantity: 1 }, unit_price: 1, variant: { weight: null }, product: { weight: 300 } },
+      { title: "C", detail: { quantity: 1 }, unit_price: 1, variant: null, product: null },
+      { title: "D", detail: { quantity: 1 }, unit_price: 1, variant: { weight: 0 } },
+    ])
+    expect(lines.map((l) => l.weight_grams)).toEqual([800, 300, null, null])
+  })
+
+  it("books each line at its real unit weight in kg, 0.5 kg only when unweighed", () => {
+    const items = bookingItems([
+      { title: "RSC Carton", quantity: 200, unit_price: 4, weight_grams: 1200 },
+      { title: "Legacy Box", quantity: 4, unit_price: 2, weight_grams: null },
+    ])
+    expect(items.map((i) => i.weight)).toEqual([1.2, 0.5])
+    expect(items.map((i) => i.quantity)).toEqual([200, 4])
   })
 })
 
@@ -134,7 +190,7 @@ describe("buildClaimPayload", () => {
       WAREHOUSE,
       dest,
       DETAILS,
-      bookingItems([{ title: "Pizza Box", quantity: 30, unit_price: 5.5 }]),
+      bookingItems([{ title: "Pizza Box", quantity: 30, unit_price: 5.5, weight_grams: 120 }]),
       { id: "order_1", display: "PG-2026-002" }
     )
     expect(c.route_points).toHaveLength(2)

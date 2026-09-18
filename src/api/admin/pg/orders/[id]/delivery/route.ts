@@ -12,7 +12,10 @@ import { ORDER_OPS_MODULE } from "../../../../../../modules/order-ops"
 import type OrderOpsModuleService from "../../../../../../modules/order-ops/service"
 import { YangoApiError } from "../../../../../../modules/yango-delivery/client"
 import { quoteCurrency } from "../../../../../../modules/yango-delivery/types"
-import { ORDER_ITEM_DETAIL_FIELDS } from "../../../../../../utils/order-items"
+import {
+  ORDER_ITEM_DETAIL_FIELDS,
+  ORDER_ITEM_WEIGHT_FIELDS,
+} from "../../../../../../utils/order-items"
 import { formatOrderNumber } from "../../../../../../utils/order-number"
 import { resolveActor } from "../../../helpers"
 import { syncMedusaToStage } from "../stage/medusa-sync"
@@ -214,7 +217,7 @@ export async function POST(
           { ...merged, delivery_class: merged.delivery_class } as Parameters<
             typeof buildQuotePayload
           >[2],
-          order!.items?.length ?? 1
+          manifestLines(order!.items)
         )
       )
       res.json({
@@ -586,6 +589,8 @@ async function loadOrder(req: AuthenticatedMedusaRequest) {
       // is where the platform-fee flag lives; without both, the manifest
       // sent to Yango is 1 of everything plus the fee as a box.
       ...ORDER_ITEM_DETAIL_FIELDS,
+      // Real unit weights for the quote + claim manifest (2026-09-18).
+      ...ORDER_ITEM_WEIGHT_FIELDS,
       "items.metadata",
       "shipping_address.id",
       "shipping_address.first_name",
