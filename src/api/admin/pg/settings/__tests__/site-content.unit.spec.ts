@@ -155,12 +155,30 @@ describe("readLegalDoc", () => {
   })
 })
 
+describe("defaultBusinessHours", () => {
+  it("mirrors the storefront footer's static hours so the editor is prefilled", () => {
+    // storefront/src/components/layout/site-footer.tsx STATIC_HOURS_LINES:
+    // "Mon - Fri: 8:00 AM - 6:00 PM (GMT)" / "Sat: 9:00 AM - 2:00 PM (GMT)".
+    const hours = defaultBusinessHours()
+    for (const day of ["monday", "tuesday", "wednesday", "thursday", "friday"] as const) {
+      expect(hours[day]).toEqual({ open: true, from: "08:00", to: "18:00" })
+    }
+    expect(hours.saturday).toEqual({ open: true, from: "09:00", to: "14:00" })
+    expect(hours.sunday).toEqual({ open: false, from: "", to: "" })
+  })
+
+  it("is valid as-is, so the operator can save without editing", () => {
+    expect(validateBusinessHours(defaultBusinessHours())).toEqual([])
+  })
+})
+
 describe("readBusinessHours", () => {
-  it("is unconfigured when nothing is stored", () => {
+  it("is unconfigured when nothing is stored, but prefilled with the default week", () => {
     const stored = readBusinessHours(null)
     expect(stored.configured).toBe(false)
+    expect(stored.hours).toEqual(defaultBusinessHours())
     expect(stored.hours.sunday.open).toBe(false)
-    expect(stored.hours.monday.open).toBe(true)
+    expect(stored.hours.monday).toEqual({ open: true, from: "08:00", to: "18:00" })
   })
 
   it("returns stored hours as configured", () => {

@@ -84,18 +84,21 @@ export const LEGAL_METADATA_KEY: Record<LegalDocKey, string> = {
   privacy: LEGAL_PRIVACY_KEY,
 }
 
-/** The editor form starts from something sensible, but nothing is "configured"
- *  until saved: closed Sunday, open the rest, times blank so the operator must
- *  state them rather than confirm a guess. */
+/** The editor form's prefill. Nothing is "configured" until saved, but the
+ *  times are the SAME hours the storefront footer already prints as its static
+ *  fallback (`storefront/src/components/layout/site-footer.tsx`,
+ *  `STATIC_HOURS_LINES`: Mon–Fri 8:00 AM–6:00 PM, Sat 9:00 AM–2:00 PM, closed
+ *  Sunday) — so the admin sees what customers see and can save it as-is.
+ *  Change both together or the portal and the footer disagree. */
 export function defaultBusinessHours(): BusinessHours {
-  const open = { open: true, from: "", to: "" }
+  const weekday = { open: true, from: "08:00", to: "18:00" }
   return {
-    monday: { ...open },
-    tuesday: { ...open },
-    wednesday: { ...open },
-    thursday: { ...open },
-    friday: { ...open },
-    saturday: { ...open },
+    monday: { ...weekday },
+    tuesday: { ...weekday },
+    wednesday: { ...weekday },
+    thursday: { ...weekday },
+    friday: { ...weekday },
+    saturday: { open: true, from: "09:00", to: "14:00" },
     sunday: { open: false, from: "", to: "" },
   }
 }
