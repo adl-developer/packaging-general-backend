@@ -26,6 +26,15 @@ export const businessLocationSchema = z.object({
   address: z.string().trim().min(1, "Address is required").max(300),
   city: z.string().trim().min(1, "City is required").max(100),
   phone: z.string().trim().max(30).nullable().optional(),
+  /**
+   * Customer self-pickup (2026-09-22). `phone` above is the Yango COURIER's
+   * contact at the warehouse; this is the number a pickup CUSTOMER is told
+   * to call (ready-for-pickup SMS/email, checkout pickup card). Empty → the
+   * courier phone is used instead (see `utils/pickup.ts` pickupPointFrom).
+   */
+  pickup_phone: z.string().trim().max(30).nullable().optional(),
+  /** Optional directions shown to pickup customers ("Gate 2, ask for …"). */
+  pickup_instructions: z.string().trim().max(500).nullable().optional(),
   lat: z
     .number()
     .min(4.5, "Latitude is outside Ghana")

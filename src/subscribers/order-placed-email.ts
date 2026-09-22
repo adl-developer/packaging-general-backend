@@ -4,6 +4,8 @@ import { EMAIL_MODULE } from "../modules/email"
 import EmailModuleService from "../modules/email/service"
 import { formatOrderNumber } from "../utils/order-number"
 import { buildTrackUrl } from "../utils/order-tracking-token"
+import { fulfillmentMethodOf } from "../utils/pickup"
+import { listPickupOptionIds } from "../utils/pickup-options"
 import {
   ORDER_ITEM_DETAIL_FIELDS,
   orderItemQuantity,
@@ -32,6 +34,7 @@ export default async function orderPlacedEmailHandler({
     filters: { id: data.id },
     fields: [
       "id",
+      "metadata",
       "display_id",
       "created_at",
       "email",
@@ -64,6 +67,8 @@ export default async function orderPlacedEmailHandler({
       // Free" and its Total Paid was short by the delivery (PG-2026-027).
       "shipping_methods.amount",
       "shipping_methods.is_tax_inclusive",
+      // Delivery vs pickup (self-pickup, 2026-09-22) — from the charged option.
+      "shipping_methods.shipping_option_id",
       "shipping_address.first_name",
       "shipping_address.last_name",
       "shipping_address.address_1",
@@ -126,6 +131,11 @@ export default async function orderPlacedEmailHandler({
     currency_code: order.currency_code || "ghs",
     shipping_address: order.shipping_address || null,
     track_url: buildTrackUrl(order.id, order.display_id),
+    fulfillment: fulfillmentMethodOf(
+      order.shipping_methods,
+      await listPickupOptionIds(query),
+      order.metadata?.fulfillment_method
+    ),
   })
 }
 

@@ -17,6 +17,7 @@ import {
   ORDER_ITEM_WEIGHT_FIELDS,
 } from "../../../../../../utils/order-items"
 import { formatOrderNumber } from "../../../../../../utils/order-number"
+import { loadOrderFulfillmentMethod } from "../../../../../../utils/pickup-options"
 import { resolveActor } from "../../../helpers"
 import { syncMedusaToStage } from "../stage/medusa-sync"
 import { applyClaimUpdate } from "./claim-sync"
@@ -106,6 +107,21 @@ export async function POST(
   if (assignment.stage === "cancelled") {
     res.status(400).json({
       message: "This order is cancelled — delivery cannot be set up.",
+    })
+    return
+  }
+
+  // Customer self-pickup (2026-09-22): the customer is collecting it, so
+  // there is nothing to schedule, quote or book. The portal hides the dialog
+  // for these orders; this is the API-side guarantee.
+  const fulfillment = await loadOrderFulfillmentMethod(
+    req.scope.resolve(ContainerRegistrationKeys.QUERY),
+    req.params.id
+  )
+  if (fulfillment === "pickup") {
+    res.status(409).json({
+      message:
+        "This is a pickup order — the customer collects it, so there is no delivery to set up.",
     })
     return
   }

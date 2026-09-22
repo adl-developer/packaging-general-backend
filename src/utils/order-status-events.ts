@@ -19,7 +19,29 @@
  * subscriber and a bare helper there crashes boot.
  */
 
-export type OrderStatusEvent = "processing" | "shipped" | "delivered" | "canceled"
+export type OrderStatusEvent =
+  | "processing"
+  | "ready_for_pickup"
+  | "shipped"
+  | "delivered"
+  | "canceled"
+
+/**
+ * Our own event (not Medusa's), emitted by the stage sync when an operator
+ * marks a PICKUP order ready (customer self-pickup, 2026-09-22). Medusa has no
+ * native "ready for collection" state, so nothing else would tell the
+ * customer to come. Data: `{ id: orderId }`.
+ */
+export const READY_FOR_PICKUP_EVENT = "pg.order.ready_for_pickup"
+
+/** Every event the order-status SMS + email subscribers listen to. */
+export const ORDER_STATUS_EVENTS = [
+  "order.fulfillment_created",
+  READY_FOR_PICKUP_EVENT,
+  "shipment.created",
+  "delivery.created",
+  "order.canceled",
+]
 
 export type StatusEventData = {
   id?: string
@@ -49,6 +71,10 @@ export function resolveStatusEvent(
     case "delivery.created":
       return data.id
         ? { status: "delivered", lookup: { kind: "fulfillment", id: data.id } }
+        : null
+    case READY_FOR_PICKUP_EVENT:
+      return data.id
+        ? { status: "ready_for_pickup", lookup: { kind: "order", id: data.id } }
         : null
     case "order.canceled":
       return data.id ? { status: "canceled", lookup: { kind: "order", id: data.id } } : null

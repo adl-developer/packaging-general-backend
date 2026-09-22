@@ -53,3 +53,52 @@ describe("orderStatusSms", () => {
     }
   )
 })
+
+describe("pickup orders (self-pickup, 2026-09-22)", () => {
+  const pickup = {
+    address: "12 Spintex Rd",
+    city: "Accra",
+    phone: "0244000000",
+    mapsUrl: "https://maps.google.com/?q=5.63,-0.13",
+  }
+
+  it("tells the customer where to collect, who to call, and the map", () => {
+    const body = orderStatusSms("ready_for_pickup", {
+      orderNumber: "PG-2026-031",
+      method: "pickup",
+      pickup,
+      trackUrl: TRACK,
+    })!
+    expect(body).toContain("PG-2026-031 is ready for pickup at 12 Spintex Rd, Accra.")
+    expect(body).toContain("Call 0244000000")
+    expect(body).toContain("Map: https://maps.google.com/?q=5.63,-0.13")
+    // The address + number ARE the message — no second link.
+    expect(body).not.toContain(TRACK)
+    expect(isGsm7(body)).toBe(true)
+    expect(body.length).toBeLessThanOrEqual(306) // two segments at most
+  })
+
+  it("still reads sensibly without a pickup point", () => {
+    const body = orderStatusSms("ready_for_pickup", { orderNumber: "PG-1", method: "pickup" })!
+    expect(body).toBe("Your order PG-1 is ready for pickup. - Packaging General")
+  })
+
+  it("says 'prepared for pickup' instead of delivery", () => {
+    const body = orderStatusSms("processing", { orderNumber: "PG-1", method: "pickup" })!
+    expect(body).toContain("prepared for pickup")
+    expect(body).not.toContain("delivery")
+  })
+
+  it("says 'collected' instead of delivered", () => {
+    const body = orderStatusSms("delivered", { orderNumber: "PG-1", method: "pickup" })!
+    expect(body).toContain("has been collected")
+    expect(body).not.toContain("delivered")
+  })
+
+  it("leaves delivery orders' wording unchanged", () => {
+    expect(orderStatusSms("processing", { orderNumber: "PG-1" })).toContain("prepared for delivery")
+    expect(orderStatusSms("delivered", { orderNumber: "PG-1", method: "delivery" })).toContain(
+      "has been delivered"
+    )
+  })
+})

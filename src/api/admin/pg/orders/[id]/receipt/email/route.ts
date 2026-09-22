@@ -104,6 +104,7 @@ export async function POST(
     evat: receipt.evat,
     track_url: receipt.track_url,
     invoice_url: receipt.receipt_url,
+    fulfillment_method: receipt.fulfillment_method,
     qr_png: qrPng,
   })
 

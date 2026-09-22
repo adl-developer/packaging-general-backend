@@ -1,5 +1,6 @@
 import { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import type { UpdateCartWorkflowInputDTO } from "@medusajs/framework/types"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import {
   addShippingMethodToCartWorkflow,
   listShippingOptionsForCartWorkflow,
@@ -11,6 +12,18 @@ import {
   flatFallbackFor,
   type DeliveryOptionLike,
 } from "../../../../../utils/delivery-option"
+import {
+  isPickupAvailable,
+  partitionOptions,
+  pickupShippingAddress,
+  type CollectorInput,
+  type FulfillmentMethod,
+  type PickupOptionLike,
+} from "../../../../../utils/pickup"
+import {
+  listPickupOptionIds,
+  loadPickupPoint,
+} from "../../../../../utils/pickup-options"
 import type { DeliveryBodyType } from "./validators"
 
 /**
@@ -38,6 +51,20 @@ import type { DeliveryBodyType } from "./validators"
  *    flat option is attached in its place (`fell_back: true`), the fail-open
  *    guard the storefront has always had;
  *  - no options at all → 409 with the storefront's message, nothing attached.
+ *
+ * Customer self-pickup (2026-09-22), `method: "pickup"`:
+ *  - the shipping address becomes the store's PICKUP POINT (Business
+ *    Location) with the collector's name/phone — see `pickupShippingAddress`;
+ *  - the pickup option (shipping-option type code `pickup`) is attached;
+ *  - no pickup point / no pickup phone / no pickup option → 409, nothing
+ *    attached, so the customer can still choose delivery.
+ * ⚠ And for delivery the pickup option is REMOVED from the candidate list
+ * before choosing and before the zero-price fallback — otherwise a Yango
+ * outage would fall back to free pickup (see `utils/pickup.ts`).
+ *
+ * `cart.metadata.fulfillment_method` records the choice for the storefront's
+ * own prefill only. Ops and notifications never trust it — they read the
+ * attached shipping option (`fulfillmentMethodOf`).
  */
 const METHOD_FIELDS = [
   "shipping_methods.shipping_option_id",
@@ -47,6 +74,9 @@ const METHOD_FIELDS = [
 
 export const NO_DELIVERY_OPTIONS_MESSAGE =
   "No delivery options are available right now. Please contact support."
+
+export const PICKUP_UNAVAILABLE_MESSAGE =
+  "Pickup isn't available right now. Please choose delivery or contact support."
 
 type CartWithMethods = {
   shipping_methods?:
@@ -71,21 +101,74 @@ export async function POST(
   res: MedusaResponse
 ) {
   const cartId = req.params.id
-  const body = req.validatedBody
+  const { method: requested, ...body } = req.validatedBody
+  const fulfillment: FulfillmentMethod = requested ?? "delivery"
+  const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
+
+  const [pickupPoint, pickupIds, existing] = await Promise.all([
+    fulfillment === "pickup" ? loadPickupPoint(query) : Promise.resolve(null),
+    fulfillment === "pickup"
+      ? listPickupOptionIds(query)
+      : Promise.resolve(new Set<string>()),
+    query.graph({
+      entity: "cart",
+      filters: { id: cartId },
+      fields: ["id", "metadata"],
+    }),
+  ])
+
+  let update: Record<string, unknown> = { ...body }
+  if (fulfillment === "pickup") {
+    // Refused BEFORE the cart is touched, so a refusal leaves the customer's
+    // delivery address and method exactly as they were.
+    if (!isPickupAvailable(pickupPoint, pickupIds.size > 0) || !pickupPoint) {
+      return res.status(409).json({ message: PICKUP_UNAVAILABLE_MESSAGE })
+    }
+    const collector: CollectorInput =
+      body.shipping_address && typeof body.shipping_address === "object"
+        ? (body.shipping_address as CollectorInput)
+        : {}
+    const address = pickupShippingAddress(pickupPoint, collector)
+    update = {
+      ...update,
+      shipping_address: address,
+      // Bill-to on the invoice: the collector at the pickup point, the same
+      // "billing = shipping" rule the delivery step already follows.
+      billing_address: address,
+    }
+  }
+  // Cart metadata is merged by hand so the contact step's company/contact
+  // keys survive (the workflow writes the object it is given).
+  update.metadata = {
+    ...((existing.data?.[0]?.metadata as Record<string, unknown> | null) ?? {}),
+    fulfillment_method: fulfillment,
+  }
 
   // Same payload shape `POST /store/carts/:id` hands the workflow (addresses
   // without ids = create-or-replace); the workflow's input type only spells
   // the update shape, hence the cast.
   await updateCartWorkflow(req.scope).run({
-    input: { id: cartId, ...body } as unknown as UpdateCartWorkflowInputDTO,
+    input: { id: cartId, ...update } as unknown as UpdateCartWorkflowInputDTO,
   })
 
   const { result: options } = await listShippingOptionsForCartWorkflow(
     req.scope
   ).run({ input: { cart_id: cartId, is_return: false } })
 
-  const listed = (options ?? []) as DeliveryOptionLike[]
-  const chosen = chooseDeliveryOption(listed)
+  const { pickup, delivery } = partitionOptions(
+    (options ?? []) as (DeliveryOptionLike & PickupOptionLike)[]
+  )
+  const listed: DeliveryOptionLike[] = delivery
+
+  let chosen: DeliveryOptionLike | null
+  if (fulfillment === "pickup") {
+    if (!isPickupAvailable(pickupPoint, !!pickup)) {
+      return res.status(409).json({ message: PICKUP_UNAVAILABLE_MESSAGE })
+    }
+    chosen = pickup
+  } else {
+    chosen = chooseDeliveryOption(listed)
+  }
   if (!chosen) {
     return res.status(409).json({ message: NO_DELIVERY_OPTIONS_MESSAGE })
   }
@@ -104,11 +187,13 @@ export async function POST(
   let cart = await attach(chosen)
   let fellBack = false
 
-  const fallback = flatFallbackFor(
-    chosen,
-    methodFor(cart, chosen.id)?.amount,
-    listed
-  )
+  // Pickup is a flat GH₵0 option by design — the zero-price guard is for a
+  // calculated DELIVERY option that failed to price, and never considers the
+  // pickup option as its fallback (`listed` excludes it).
+  const fallback =
+    fulfillment === "pickup"
+      ? null
+      : flatFallbackFor(chosen, methodFor(cart, chosen.id)?.amount, listed)
   if (fallback) {
     attached = fallback
     cart = await attach(fallback)
@@ -119,6 +204,7 @@ export async function POST(
   return res.json({
     cart,
     delivery: {
+      method: fulfillment,
       option_id: attached.id,
       name: method?.name ?? attached.name ?? null,
       price_type: attached.price_type ?? null,

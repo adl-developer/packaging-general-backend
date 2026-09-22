@@ -11,6 +11,13 @@ export const DeliveryBody = z
     email: z.string().email().nullish(),
     shipping_address: z.union([AddressPayload, z.string()]).optional(),
     billing_address: z.union([AddressPayload, z.string()]).optional(),
+    /**
+     * Customer self-pickup (2026-09-22). Absent = "delivery", so a storefront
+     * that predates pickup keeps working unchanged. For "pickup" the address
+     * fields of `shipping_address` are IGNORED — the route substitutes the
+     * store's pickup point and keeps only the collector's name/phone/company.
+     */
+    method: z.enum(["delivery", "pickup"]).optional(),
   })
   .strict()
 

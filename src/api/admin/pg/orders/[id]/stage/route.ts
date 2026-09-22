@@ -2,14 +2,19 @@ import type {
   AuthenticatedMedusaRequest,
   MedusaResponse,
 } from "@medusajs/framework/http"
-import { MedusaError } from "@medusajs/framework/utils"
+import {
+  ContainerRegistrationKeys,
+  MedusaError,
+} from "@medusajs/framework/utils"
 import { z } from "zod"
 import { ORDER_OPS_MODULE } from "../../../../../../modules/order-ops"
 import { ORDER_STAGES } from "../../../../../../modules/order-ops/models/order-assignment"
 import type OrderOpsModuleService from "../../../../../../modules/order-ops/service"
 import { resolveActorRole } from "../../../helpers"
 import { roleAtLeast } from "../../../roles"
+import { loadOrderFulfillmentMethod } from "../../../../../../utils/pickup-options"
 import { syncMedusaToStage } from "./medusa-sync"
+import { checkStageForMethod } from "./pickup-guard"
 
 const bodySchema = z.object({
   stage: z.enum(ORDER_STAGES),
@@ -65,6 +70,19 @@ export async function POST(
   const assignment = await orderOps.ensureAssignment(req.params.id)
   if (assignment.stage === stage) {
     res.json({ assignment })
+    return
+  }
+
+  // Pickup orders skip the courier leg; delivery orders are never "ready for
+  // pickup" — see pickup-guard.ts. Checked before Medusa is touched, so a
+  // refused move changes nothing and notifies no one.
+  const method = await loadOrderFulfillmentMethod(
+    req.scope.resolve(ContainerRegistrationKeys.QUERY),
+    req.params.id
+  )
+  const check = checkStageForMethod(method, stage)
+  if (!check.allowed) {
+    res.status(409).json({ message: check.reason })
     return
   }
 

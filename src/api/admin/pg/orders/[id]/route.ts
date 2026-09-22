@@ -6,6 +6,11 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { ORDER_OPS_MODULE } from "../../../../../modules/order-ops"
 import type OrderOpsModuleService from "../../../../../modules/order-ops/service"
 import { formatOrderNumber } from "../../../../../utils/order-number"
+import { fulfillmentMethodOf } from "../../../../../utils/pickup"
+import {
+  listPickupOptionIds,
+  loadPickupPoint,
+} from "../../../../../utils/pickup-options"
 import {
   ORDER_ITEM_DETAIL_FIELDS,
   ORDER_ITEM_WEIGHT_FIELDS,
@@ -71,6 +76,8 @@ export async function GET(
       "shipping_methods.id",
       "shipping_methods.name",
       "shipping_methods.amount",
+      // Delivery vs pickup (self-pickup, 2026-09-22) — from the charged option.
+      "shipping_methods.shipping_option_id",
       "items.id",
       // Service-line detection (platform fee) — see isServiceLine().
       "items.metadata",
@@ -131,11 +138,22 @@ export async function GET(
     return
   }
 
-  const assignment = await orderOps.ensureAssignment(order.id)
-  const activities = await orderOps.listOrderActivities(
-    { order_id: order.id },
-    { take: 200, order: { created_at: "DESC" } }
+  const [assignment, activities, pickupIds] = await Promise.all([
+    orderOps.ensureAssignment(order.id),
+    orderOps.listOrderActivities(
+      { order_id: order.id },
+      { take: 200, order: { created_at: "DESC" } }
+    ),
+    listPickupOptionIds(query),
+  ])
+  const fulfillmentMethod = fulfillmentMethodOf(
+    order.shipping_methods,
+    pickupIds,
+    (order.metadata as Record<string, unknown> | null)?.fulfillment_method
   )
+  // Where the customer collects from — shown in the portal's pickup section.
+  const pickupPoint =
+    fulfillmentMethod === "pickup" ? await loadPickupPoint(query) : null
 
   // The completed collection is the one that actually holds money; fall back
   // to the first so an authorized-but-uncaptured order still reports state.
@@ -193,6 +211,9 @@ export async function GET(
     display_id: order.display_id,
     native_status: order.status,
     stage: assignment.stage,
+    // "delivery" | "pickup" — drives which stage actions the portal offers.
+    fulfillment_method: fulfillmentMethod,
+    pickup_location: pickupPoint,
     created_at: order.created_at,
     updated_at: order.updated_at,
     canceled_at: order.canceled_at ?? null,

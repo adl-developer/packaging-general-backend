@@ -61,6 +61,8 @@ export type LookupOrderRow = {
   discount_total?: number;
   items?: LookupOrderItem[];
   fulfillments?: LookupOrderFulfillment[];
+  /** Delivery vs pickup (self-pickup, 2026-09-22) — the charged option. */
+  shipping_methods?: { shipping_option_id?: string | null }[] | null;
   shipping_address?: {
     first_name?: string;
     last_name?: string;

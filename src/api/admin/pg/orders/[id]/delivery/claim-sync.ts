@@ -107,6 +107,8 @@ export const STAGE_RANK: Record<string, number> = {
   new: 0,
   in_progress: 1,
   ready_for_delivery: 2,
+  // Pickup orders never carry a Yango claim; ranked beside its delivery twin.
+  ready_for_pickup: 2,
   scheduled: 3,
   in_transit: 4,
   delivered: 5,

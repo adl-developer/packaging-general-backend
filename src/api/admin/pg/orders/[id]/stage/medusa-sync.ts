@@ -2,6 +2,7 @@ import type { MedusaContainer } from "@medusajs/framework/types"
 import {
   ContainerRegistrationKeys,
   MedusaError,
+  Modules,
 } from "@medusajs/framework/utils"
 import {
   cancelOrderFulfillmentWorkflow,
@@ -11,6 +12,7 @@ import {
 } from "@medusajs/medusa/core-flows"
 import type { OrderStage } from "../../../../../../modules/order-ops/models/order-assignment"
 import { cancelOrderNoRefundWorkflow } from "../../../../../../workflows/cancel-order-no-refund"
+import { READY_FOR_PICKUP_EVENT } from "../../../../../../utils/order-status-events"
 import { checkOrderCancelAllowed } from "./cancel-guard"
 import { partitionFulfillmentItems, silentFor } from "./fulfillment-items"
 
@@ -21,6 +23,11 @@ import { partitionFulfillmentItems, silentFor } from "./fulfillment-items"
  *   in_progress        → create fulfillment      (order.fulfillment_created → "processing" email/SMS)
  *   ready_for_delivery → ensure fulfillment, SILENT (packed, awaiting scheduling — nothing has moved)
  *   scheduled          → ensure fulfillment, SILENT (courier booked for a future pickup)
+ *   ready_for_pickup   → ensure fulfillment, SILENT, then emit
+ *                        pg.order.ready_for_pickup → "ready for pickup" email/SMS
+ *                        (customer self-pickup, 2026-09-22 — Medusa has no
+ *                        native event for it; pickup orders then go straight
+ *                        to `delivered`, told to the customer as "collected")
  *   in_transit         → mark shipped            (shipment.created          → "shipped" email/SMS)
  *   delivered          → mark delivered          (delivery.created          → "delivered" email/SMS)
  *   cancelled          → cancel order            (order.canceled            → "canceled" email/SMS)
@@ -168,6 +175,20 @@ export async function syncMedusaToStage(
       // stock and reservations settle, but the customer hears nothing until
       // the goods actually move (in_transit).
       await ensureFulfillment(true)
+      return
+    }
+
+    case "ready_for_pickup": {
+      await ensureFulfillment(true)
+      // Only the operator's click reaches here (the stage route refuses the
+      // move for delivery orders), so one click = one "come and collect"
+      // message. Re-marking after an undo sends it again, deliberately: the
+      // operator is telling the customer again.
+      const eventBus = container.resolve(Modules.EVENT_BUS)
+      await eventBus.emit({
+        name: READY_FOR_PICKUP_EVENT,
+        data: { id: order.id },
+      })
       return
     }
 

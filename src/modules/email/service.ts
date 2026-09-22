@@ -338,6 +338,8 @@ class EmailModuleService {
     shipping_address?: OrderAddress | null
     /** Opaque tracking link — no email/order number in the URL. */
     track_url?: string | null
+    /** Customer self-pickup (2026-09-22); absent = delivery. */
+    fulfillment?: "delivery" | "pickup" | null
   }) {
     const { subject, html, text } = orderConfirmationEmail(opts)
     return this.send({

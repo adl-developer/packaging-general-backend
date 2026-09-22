@@ -4,10 +4,13 @@ import { EMAIL_MODULE } from "../modules/email"
 import EmailModuleService from "../modules/email/service"
 import { formatOrderNumber } from "../utils/order-number"
 import {
+  ORDER_STATUS_EVENTS,
   resolveOrderId,
   resolveStatusEvent,
   type StatusEventData,
 } from "../utils/order-status-events"
+import { fulfillmentMethodOf } from "../utils/pickup"
+import { listPickupOptionIds, loadPickupPoint } from "../utils/pickup-options"
 import { buildTrackUrl } from "../utils/order-tracking-token"
 import { primaryFrontendUrl } from "../utils/frontend-url"
 import { isPlatformFeeLine } from "../utils/platform-fee-config"
@@ -89,6 +92,8 @@ export default async function orderStatusEmailHandler({
       "shipping_methods.name",
       "shipping_methods.amount",
       "shipping_methods.is_tax_inclusive",
+      // Delivery vs pickup (self-pickup, 2026-09-22) — from the charged option.
+      "shipping_methods.shipping_option_id",
       // Only consumed for status "canceled" (real refund figure below), but
       // reading it here — rather than threading it through from the caller —
       // means it's correct regardless of what triggered the cancellation
@@ -114,6 +119,13 @@ export default async function orderStatusEmailHandler({
   }
 
   const number = formatOrderNumber(order.display_id, order.created_at, order.id)
+
+  const method = fulfillmentMethodOf(
+    order.shipping_methods,
+    await listPickupOptionIds(query),
+    order.metadata?.fulfillment_method
+  )
+  const point = method === "pickup" ? await loadPickupPoint(query) : null
 
   // Exclude service lines (printing setup fee) from the product summary —
   // same is_service rule as the order-lookup route — and the platform fee,
@@ -145,7 +157,11 @@ export default async function orderStatusEmailHandler({
 
   await emailSvc.sendOrderStatusUpdate({
     to: order.email,
-    status: mapped.status,
+    // The template's pre-existing (never-wired) "pickup" status is the
+    // ready-for-pickup email.
+    status: mapped.status === "ready_for_pickup" ? "pickup" : mapped.status,
+    fulfillment: method,
+    pickup: point,
     order_number: number,
     customer_name:
       order.shipping_address?.first_name || order.customer?.first_name || null,
@@ -173,10 +189,6 @@ export default async function orderStatusEmailHandler({
 }
 
 export const config: SubscriberConfig = {
-  event: [
-    "order.fulfillment_created",
-    "shipment.created",
-    "delivery.created",
-    "order.canceled",
-  ],
+  // Shared list — includes our own pg.order.ready_for_pickup (self-pickup).
+  event: ORDER_STATUS_EVENTS,
 }

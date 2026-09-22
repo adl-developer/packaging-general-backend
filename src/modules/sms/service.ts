@@ -622,7 +622,13 @@ class SmsModuleService extends MedusaService({ SmsMessage }) {
     status: OrderSmsStatus,
     ctx: OrderSmsContext & { orderId?: string }
   ) {
-    const contentSid = SmsModuleService.contentSidForStatus(status)
+    // Pickup orders always go by SMS: the approved WhatsApp templates are
+    // delivery-worded ("prepared for delivery", "has been delivered") and
+    // there is none for ready-for-pickup.
+    const contentSid =
+      ctx.method === "pickup"
+        ? undefined
+        : SmsModuleService.contentSidForStatus(status)
     if (this.isWhatsappEnabled() && contentSid) {
       const variables: Record<string, string> = { "1": ctx.orderNumber }
       if (ctx.trackUrl) variables["2"] = ctx.trackUrl

@@ -29,6 +29,16 @@ export type OrderSmsContext = {
   name?: string | null
   /** Absolute order-tracking URL — the SHORT form, e.g. https://site/t/24.iG3oqsoDWx */
   trackUrl?: string | null
+  /** Customer self-pickup (2026-09-22). Absent = "delivery" — every message
+   *  written before pickup existed reads exactly as it did. */
+  method?: "delivery" | "pickup" | null
+  /** Where to collect, for the ready-for-pickup message. */
+  pickup?: {
+    address: string
+    city?: string | null
+    phone?: string | null
+    mapsUrl?: string | null
+  } | null
 }
 
 /** Order placed → confirmation. */
@@ -52,6 +62,7 @@ export function orderPlacedSms(
 /** Order status transitions a customer should be told about. */
 export type OrderSmsStatus =
   | "processing"
+  | "ready_for_pickup"
   | "shipped"
   | "delivered"
   | "canceled"
@@ -63,16 +74,33 @@ export function orderStatusSms(
   ctx: OrderSmsContext
 ): string | null {
   const track = ctx.trackUrl ? ` Track: ${ctx.trackUrl}` : ""
+  const pickup = ctx.method === "pickup"
   let body: string
   switch (status) {
     case "processing":
-      body = `Good news! Your order ${ctx.orderNumber} is now being prepared for delivery.${track} - ${BRAND}`
+      body = pickup
+        ? `Good news! Your order ${ctx.orderNumber} is now being prepared for pickup. We'll text you when it's ready.${track} - ${BRAND}`
+        : `Good news! Your order ${ctx.orderNumber} is now being prepared for delivery.${track} - ${BRAND}`
       break
+    case "ready_for_pickup": {
+      // No track link here: the address, number and map ARE the message, and
+      // each extra link is another billed segment.
+      const p = ctx.pickup
+      const where = p
+        ? ` at ${[p.address, p.city].filter(Boolean).join(", ")}`
+        : ""
+      const call = p?.phone ? ` Call ${p.phone} before you come.` : ""
+      const map = p?.mapsUrl ? ` Map: ${p.mapsUrl}` : ""
+      body = `Your order ${ctx.orderNumber} is ready for pickup${where}.${call}${map} - ${BRAND}`
+      break
+    }
     case "shipped":
       body = `Your order ${ctx.orderNumber} is on its way!${track} - ${BRAND}`
       break
     case "delivered":
-      body = `Your order ${ctx.orderNumber} has been delivered. Thank you for choosing ${BRAND}!`
+      body = pickup
+        ? `Your order ${ctx.orderNumber} has been collected. Thank you for choosing ${BRAND}!`
+        : `Your order ${ctx.orderNumber} has been delivered. Thank you for choosing ${BRAND}!`
       break
     case "canceled":
       body = `Your order ${ctx.orderNumber} has been canceled. If this wasn't expected, please contact us. - ${BRAND}`

@@ -13,11 +13,19 @@ import { model } from "@medusajs/framework/utils"
  * Delivery Setup dialog, and `in_transit` when the courier actually leaves —
  * which is where the customer-facing "shipped" notification now fires (it
  * used to fire on ready_for_delivery, when nothing had moved yet).
+ *
+ * `ready_for_pickup` (2026-09-22, customer self-pickup) replaces the whole
+ * ready_for_delivery → scheduled → in_transit leg for orders whose shipping
+ * method is the pickup option: new → in_progress → ready_for_pickup →
+ * delivered (shown as "Collected"). Moving there sends the customer the
+ * ready-for-pickup SMS + email. The stage route refuses delivery stages on
+ * pickup orders and vice versa (`stage/pickup-guard.ts`).
  */
 export const ORDER_STAGES = [
   "new",
   "in_progress",
   "ready_for_delivery",
+  "ready_for_pickup",
   "scheduled",
   "in_transit",
   "delivered",

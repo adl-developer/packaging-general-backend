@@ -40,3 +40,55 @@ describe("orderStatusEmail — delivered", () => {
     expect(html).not.toContain("/account/orders/reorder/")
   })
 })
+
+describe("pickup orders (self-pickup, 2026-09-22)", () => {
+  const pickup = {
+    address: "12 Spintex Rd",
+    city: "Accra",
+    phone: "0244 000 000",
+    maps_url: "https://maps.google.com/?q=5.63,-0.13",
+    instructions: "Gate 2, ask for Kofi",
+  }
+
+  it("ready-for-pickup email carries the address, number, map and instructions", () => {
+    const { subject, html, text } = orderStatusEmail({
+      ...BASE,
+      status: "pickup",
+      fulfillment: "pickup",
+      pickup,
+    })
+    expect(subject).toBe("Your order is ready for pickup!")
+    expect(html).toContain("12 Spintex Rd, Accra")
+    expect(html).toContain('href="tel:0244000000"')
+    expect(html).toContain("https://maps.google.com/?q=5.63,-0.13")
+    expect(html).toContain("Gate 2, ask for Kofi")
+    expect(html).toContain("Get Directions")
+    expect(text).toContain("Pickup address: 12 Spintex Rd, Accra")
+    expect(text).toContain("Call us: 0244 000 000")
+  })
+
+  it("uses the four-step pickup tracker", () => {
+    const { html } = orderStatusEmail({ ...BASE, status: "pickup", fulfillment: "pickup", pickup })
+    expect(html).toContain("Ready for Pickup")
+    expect(html).toContain("Collected")
+    expect(html).not.toContain("Out for Delivery")
+  })
+
+  it("the final email says collected, not delivered", () => {
+    const { subject, html } = orderStatusEmail({ ...BASE, status: "delivered", fulfillment: "pickup" })
+    expect(subject).toBe("Your order has been collected")
+    expect(html).toContain("Your order has been collected")
+  })
+
+  it("production email promises a pickup notice, not a delivery one", () => {
+    const { html } = orderStatusEmail({ ...BASE, status: "processing", fulfillment: "pickup" })
+    expect(html).toContain("ready for pickup")
+    expect(html).not.toContain("ready for delivery")
+  })
+
+  it("delivery orders are unchanged", () => {
+    const { subject, html } = orderStatusEmail({ ...BASE, status: "delivered" })
+    expect(subject).toBe("Your order has been delivered")
+    expect(html).toContain("Out for Delivery")
+  })
+})

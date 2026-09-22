@@ -1,4 +1,4 @@
-import { resolveStatusEvent, resolveOrderId } from "../order-status-events"
+import { ORDER_STATUS_EVENTS, READY_FOR_PICKUP_EVENT, resolveStatusEvent, resolveOrderId } from "../order-status-events"
 
 describe("resolveStatusEvent — maps Medusa order/fulfillment events to a status + order lookup", () => {
   it("order.fulfillment_created → processing, looked up by order id", () => {
@@ -27,6 +27,18 @@ describe("resolveStatusEvent — maps Medusa order/fulfillment events to a statu
       status: "canceled",
       lookup: { kind: "order", id: "order_1" },
     })
+  })
+
+  it("pg.order.ready_for_pickup → ready_for_pickup, looked up by order id (self-pickup)", () => {
+    expect(resolveStatusEvent(READY_FOR_PICKUP_EVENT, { id: "order_1" })).toEqual({
+      status: "ready_for_pickup",
+      lookup: { kind: "order", id: "order_1" },
+    })
+    expect(resolveStatusEvent(READY_FOR_PICKUP_EVENT, {})).toBeNull()
+  })
+
+  it("both status subscribers listen for the ready-for-pickup event", () => {
+    expect(ORDER_STATUS_EVENTS).toContain(READY_FOR_PICKUP_EVENT)
   })
 
   it("returns null for unknown events or a missing id", () => {

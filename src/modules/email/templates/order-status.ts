@@ -6,6 +6,7 @@ import {
   ctaButtons,
   detailsCard,
   divider,
+  escapeAttr,
   escapeHtml,
   eyebrow,
   formatMoney,
@@ -13,6 +14,7 @@ import {
   itemsTable,
   paragraph,
   progressTracker,
+  PICKUP_ORDER_STAGES,
   renderBrandedEmail,
   renderPlainText,
   siteUrl,
@@ -74,6 +76,17 @@ export type OrderStatusEmailOptions = {
   delivery_option?: string | null
   /** Refund amount (canceled only). */
   refund_amount?: number | null
+  /** Customer self-pickup (2026-09-22). Absent = "delivery" — every email
+   *  written before pickup existed renders exactly as it did. */
+  fulfillment?: "delivery" | "pickup" | null
+  /** Where to collect (pickup orders). Shown on the ready-for-pickup email. */
+  pickup?: {
+    address: string
+    city?: string | null
+    phone?: string | null
+    maps_url?: string | null
+    instructions?: string | null
+  } | null
 }
 
 type StatusConfig = {
@@ -103,6 +116,8 @@ type CtaUrls = {
   /** One-click reorder for this order; products page when unknown. */
   reorder: string
   support: string
+  /** Map link to the pickup point; the track page when unknown. */
+  directions: string
 }
 
 const CONFIG: Record<OrderStatusEmailStatus, StatusConfig> = {
@@ -204,11 +219,11 @@ const CONFIG: Record<OrderStatusEmailStatus, StatusConfig> = {
       title: "What to bring",
       items: [
         "Your order number (shown above)",
-        "Visit during business hours — see the footer below",
-        "Contact us if you need directions or assistance",
+        "Call us before you come so we can have it ready",
+        "Visit during our business hours",
       ],
     },
-    primary: (u) => ({ label: "View Pickup Details", url: u.track }),
+    primary: (u) => ({ label: "Get Directions", url: u.directions }),
     secondary: (u) => ({ label: "View Receipt", url: u.invoice }),
   },
   shipped: {
@@ -315,12 +330,66 @@ const CONFIG: Record<OrderStatusEmailStatus, StatusConfig> = {
   },
 }
 
+/**
+ * Pickup orders (self-pickup, 2026-09-22) reuse the delivery configs with the
+ * courier wording swapped out: production says "ready for pickup", and the
+ * final `delivered` event means the customer COLLECTED it. The `pickup`
+ * status is already pickup-shaped. Tracker steps follow the 4-step pickup
+ * tracker (confirmed → production → ready for pickup → collected).
+ */
+function pickupVariant(
+  cfg: StatusConfig,
+  status: OrderStatusEmailStatus
+): StatusConfig {
+  switch (status) {
+    case "processing":
+      return {
+        ...cfg,
+        bodyHtml: () =>
+          "Production has officially started on your order. Our team is now manufacturing your packaging according to your approved specifications. We&#39;ll let you know as soon as it&#39;s ready for pickup.",
+        bodyText: () =>
+          "Production has officially started on your order. Our team is now " +
+          "manufacturing your packaging according to your approved specifications. " +
+          "We'll let you know as soon as it's ready for pickup.",
+        checklist: {
+          title: "What's happening now",
+          items: [
+            "Your packaging is being manufactured",
+            "Quality checks are completed before it's handed over",
+            "We'll notify you once it's ready for pickup",
+          ],
+        },
+      }
+    case "delivered":
+      return {
+        ...cfg,
+        subject: "Your order has been collected",
+        title: "Your order has been collected",
+        step: 4,
+        statusValue: { label: "Collected", tone: "lavender" },
+        bodyHtml: () =>
+          "Your order has been collected. Thank you for choosing Packaging General. We hope your packaging helps your business make a great impression. If you have any questions or concerns about your order, please let us know within <strong>48 hours</strong>.",
+        bodyText: () =>
+          "Your order has been collected. Thank you for choosing Packaging " +
+          "General. We hope your packaging helps your business make a great " +
+          "impression. If you have any questions or concerns about your order, " +
+          "please let us know within 48 hours.",
+      }
+    default:
+      return cfg
+  }
+}
+
 export function orderStatusEmail(opts: OrderStatusEmailOptions): {
   subject: string
   html: string
   text: string
 } {
-  const cfg = CONFIG[opts.status]
+  const isPickup = opts.fulfillment === "pickup" || opts.status === "pickup"
+  const cfg = isPickup
+    ? pickupVariant(CONFIG[opts.status], opts.status)
+    : CONFIG[opts.status]
+  const stages = isPickup ? PICKUP_ORDER_STAGES : undefined
   const site = siteUrl()
   const track = opts.track_url || `${site}/track-order`
   const urls: CtaUrls = {
@@ -329,6 +398,7 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
     products: `${site}/products`,
     reorder: opts.reorder_url || `${site}/products`,
     support: `mailto:${supportEmail()}`,
+    directions: opts.pickup?.maps_url || track,
   }
 
   const fmt = (n: number) => formatMoney(n, opts.currency_code)
@@ -356,7 +426,33 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
     valueHtml: badgeValue(cfg.statusValue.label, cfg.statusValue.tone),
   })
   if (opts.delivery_option) {
-    rows.push({ label: "Delivery Option", valueHtml: escapeHtml(opts.delivery_option) })
+    rows.push({
+      label: isPickup ? "Collection" : "Delivery Option",
+      valueHtml: escapeHtml(opts.delivery_option),
+    })
+  }
+  // The ready-for-pickup email carries the whole "where and who to call".
+  const p = opts.status === "pickup" ? opts.pickup : null
+  if (p) {
+    rows.push({
+      label: "Pickup Address",
+      valueHtml: escapeHtml([p.address, p.city].filter(Boolean).join(", ")),
+    })
+    if (p.phone) {
+      rows.push({
+        label: "Call Us",
+        valueHtml: `<a href="tel:${escapeAttr(p.phone.replace(/[^0-9+]/g, ""))}" style="color:#6c4db5;text-decoration:none;">${escapeHtml(p.phone)}</a>`,
+      })
+    }
+    if (p.maps_url) {
+      rows.push({
+        label: "Map",
+        valueHtml: `<a href="${escapeAttr(p.maps_url)}" style="color:#6c4db5;text-decoration:none;">Open in Google Maps</a>`,
+      })
+    }
+    if (p.instructions) {
+      rows.push({ label: "Instructions", valueHtml: escapeHtml(p.instructions) })
+    }
   }
   if (opts.eta_label && cfg.etaRowLabel) {
     rows.push({ label: cfg.etaRowLabel, valueHtml: escapeHtml(opts.eta_label) })
@@ -378,7 +474,7 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
       : ""
 
   const bodyHtml = `
-    ${cfg.step ? progressTracker(cfg.step) : ""}
+    ${cfg.step ? progressTracker(cfg.step, stages) : ""}
     ${eyebrow(opts.customer_name ? `Hello, ${opts.customer_name}` : "Hello")}
     ${heading(cfg.title)}
     ${cfg.banner ? statusBadge(cfg.banner.label, cfg.banner.tone) : ""}
@@ -419,6 +515,12 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
         : "") +
       (cfg.totalRowLabel && opts.total != null
         ? `\n${cfg.totalRowLabel}: ${fmt(opts.total)}`
+        : "") +
+      (p
+        ? `\n\nPickup address: ${[p.address, p.city].filter(Boolean).join(", ")}` +
+          (p.phone ? `\nCall us: ${p.phone}` : "") +
+          (p.maps_url ? `\nMap: ${p.maps_url}` : "") +
+          (p.instructions ? `\nInstructions: ${p.instructions}` : "")
         : ""),
     ctaLabel: cfg.primary(urls).label,
     ctaUrl: cfg.primary(urls).url,

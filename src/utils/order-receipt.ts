@@ -15,6 +15,8 @@ import {
 import { formatOrderNumber } from "./order-number"
 import { isPlatformFeeLine, orderPlatformFeeTotal } from "./platform-fee-config"
 import { buildInvoiceUrl, buildTrackUrl } from "./order-tracking-token"
+import type { FulfillmentMethod } from "./pickup"
+import { loadOrderFulfillmentMethod, type GraphQuery } from "./pickup-options"
 
 /**
  * The customer's RECEIPT — assembled once, consumed everywhere.
@@ -147,6 +149,9 @@ export type OrderReceipt = {
   /** Same link with `&invoice=1` — opens the receipt directly. This is what
    *  the QR encodes; the param name is frozen (see the file header). */
   receipt_url: string
+  /** Customer self-pickup (2026-09-22): "pickup" relabels the fee row
+   *  "Pickup" on every receipt surface (portal, storefront dialog, email). */
+  fulfillment_method: FulfillmentMethod
 }
 
 const receiptDateFmt = new Intl.DateTimeFormat("en-GH", {
@@ -223,11 +228,20 @@ export async function buildOrderReceipt(
       .filter(Boolean)
       .join(", ") || null
 
-  const levies = await getConfiguredLevies(
-    scope.resolve("query") as {
-      graph: (cfg: Record<string, unknown>) => Promise<{ data: unknown[] }>
-    }
-  )
+  const query = scope.resolve("query")
+  // ⚠ Looked up separately, NOT by adding shipping_methods.* to
+  // RECEIPT_ORDER_FIELDS: selecting any shipping_methods field changes how
+  // Medusa computes the loaded order's totals (see order-status-email.ts).
+  const [levies, fulfillmentMethod] = await Promise.all([
+    getConfiguredLevies(
+      query as {
+        graph: (cfg: Record<string, unknown>) => Promise<{ data: unknown[] }>
+      }
+    ),
+    order.id
+      ? loadOrderFulfillmentMethod(query as unknown as GraphQuery, order.id)
+      : Promise.resolve<FulfillmentMethod>("delivery"),
+  ])
 
   const breakdown = invoiceBreakdown(
     {
@@ -262,5 +276,6 @@ export async function buildOrderReceipt(
     evat: EVAT_PENDING,
     track_url: order.id ? buildTrackUrl(order.id, order.display_id) : "",
     receipt_url: order.id ? buildInvoiceUrl(order.id, order.display_id) : "",
+    fulfillment_method: fulfillmentMethod,
   }
 }

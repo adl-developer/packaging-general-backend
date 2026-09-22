@@ -84,6 +84,8 @@ export const EVAT_PENDING: InvoiceEvat = {
 export type OrderInvoiceEmailOptions = {
   /** Formatted customer-facing number, e.g. "PG-2026-019". */
   order_number: string
+  /** "pickup" labels the fee row "Pickup" (self-pickup, 2026-09-22). */
+  fulfillment_method?: "delivery" | "pickup" | null
   invoice_date: string
   bill_to: InvoiceBillTo
   items: InvoiceItemLine[]
@@ -229,7 +231,10 @@ export function orderInvoiceEmail(opts: OrderInvoiceEmailOptions) {
   const totalsLines: TotalsLine[] = [
     { label: "Subtotal", value: fmt(b.subtotal) },
     { label: "Platform Fee", value: fmt(b.platformFee) },
-    { label: "Delivery Fee", value: fmt(b.deliveryFee) },
+    {
+      label: opts.fulfillment_method === "pickup" ? "Pickup" : "Delivery Fee",
+      value: fmt(b.deliveryFee),
+    },
   ]
   if (b.discount > 0) {
     totalsLines.push({ label: "Discount", value: `−${fmt(b.discount)}` })

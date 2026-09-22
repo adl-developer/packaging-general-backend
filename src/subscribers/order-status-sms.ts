@@ -4,10 +4,13 @@ import { SMS_MODULE } from "../modules/sms"
 import SmsModuleService from "../modules/sms/service"
 import { formatOrderNumber } from "../utils/order-number"
 import {
+  ORDER_STATUS_EVENTS,
   resolveOrderId,
   resolveStatusEvent,
   type StatusEventData,
 } from "../utils/order-status-events"
+import { fulfillmentMethodOf } from "../utils/pickup"
+import { listPickupOptionIds, loadPickupPoint } from "../utils/pickup-options"
 import { buildTrackUrl } from "../utils/order-tracking-token"
 
 /**
@@ -65,6 +68,9 @@ export default async function orderStatusSmsHandler({
       "shipping_address.first_name",
       "customer.phone",
       "customer.first_name",
+      // Delivery vs pickup is read off the option actually charged, never
+      // off cart metadata (see utils/pickup.ts).
+      "shipping_methods.shipping_option_id",
     ],
   })
 
@@ -95,7 +101,24 @@ export default async function orderStatusSmsHandler({
 
   const number = formatOrderNumber(order.display_id, order.created_at, order.id)
 
+  const method = fulfillmentMethodOf(
+    order.shipping_methods,
+    await listPickupOptionIds(query),
+    order.metadata?.fulfillment_method
+  )
+  const point =
+    mapped.status === "ready_for_pickup" ? await loadPickupPoint(query) : null
+
   await smsSvc.sendOrderStatusUpdate(phone, mapped.status, {
+    method,
+    pickup: point
+      ? {
+          address: point.address,
+          city: point.city,
+          phone: point.phone,
+          mapsUrl: point.maps_url,
+        }
+      : null,
     orderId: order.id,
     orderNumber: number,
     name: order.shipping_address?.first_name || order.customer?.first_name || null,
@@ -106,10 +129,6 @@ export default async function orderStatusSmsHandler({
 }
 
 export const config: SubscriberConfig = {
-  event: [
-    "order.fulfillment_created",
-    "shipment.created",
-    "delivery.created",
-    "order.canceled",
-  ],
+  // Shared list — includes our own pg.order.ready_for_pickup (self-pickup).
+  event: ORDER_STATUS_EVENTS,
 }

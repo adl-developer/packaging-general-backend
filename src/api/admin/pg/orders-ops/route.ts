@@ -17,6 +17,8 @@ import {
   orderItemQuantity,
 } from "../../../../utils/order-items"
 import { isPlatformFeeLine } from "../../../../utils/platform-fee-config"
+import { fulfillmentMethodOf } from "../../../../utils/pickup"
+import { listPickupOptionIds } from "../../../../utils/pickup-options"
 import {
   assembleStageCounts,
   assignmentMatchWhere,
@@ -299,6 +301,10 @@ export async function GET(
       // indistinguishable from a product and lands in the item list below.
       "items.metadata",
       "shipping_methods.amount",
+      // Delivery vs pickup (self-pickup, 2026-09-22): the charged option, with
+      // the cart's recorded choice as a fallback hint (see utils/pickup.ts).
+      "shipping_methods.shipping_option_id",
+      "metadata",
       ...ORDER_ITEM_DETAIL_FIELDS,
     ],
     ...(orderFilters ? { filters: orderFilters } : {}),
@@ -320,12 +326,15 @@ export async function GET(
 
   const count = metadata?.count ?? orders.length
 
-  const assignments = orders.length
-    ? await orderOps.listOrderAssignments(
-        { order_id: orders.map((o) => o.id) },
-        { take: NO_LIMIT }
-      )
-    : []
+  const [assignments, pickupIds] = await Promise.all([
+    orders.length
+      ? orderOps.listOrderAssignments(
+          { order_id: orders.map((o) => o.id) },
+          { take: NO_LIMIT }
+        )
+      : Promise.resolve([]),
+    listPickupOptionIds(query),
+  ])
   const byOrder = new Map(assignments.map((a) => [a.order_id, a]))
 
   // "Updated by" (2026-08-18) — the LATEST activity per order, because many
@@ -372,6 +381,11 @@ export async function GET(
       native_status: o.status,
       email: o.email,
       stage: (a?.stage ?? "new") as OrderStage,
+      fulfillment_method: fulfillmentMethodOf(
+        o.shipping_methods as { shipping_option_id?: string | null }[] | null,
+        pickupIds,
+        (o.metadata as Record<string, unknown> | null)?.fulfillment_method
+      ),
       assigned_to_id: a?.assigned_to_id ?? null,
       assigned_to_name: a?.assigned_to_name ?? null,
       updated_by_name: latestByOrder.get(o.id)?.actor_name ?? null,

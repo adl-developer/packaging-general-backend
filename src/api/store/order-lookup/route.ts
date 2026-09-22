@@ -24,6 +24,18 @@ import {
   isPlatformFeeLine,
   orderPlatformFeeTotal,
 } from "../../../utils/platform-fee-config";
+import {
+  fulfillmentMethodOf,
+  type FulfillmentMethod,
+  type PickupPoint,
+} from "../../../utils/pickup";
+import {
+  listPickupOptionIds,
+  loadPickupPoint,
+  type GraphQuery,
+} from "../../../utils/pickup-options";
+import { ORDER_OPS_MODULE } from "../../../modules/order-ops";
+import type OrderOpsModuleService from "../../../modules/order-ops/service";
 
 /**
  * GET /store/order-lookup?t=<token>
@@ -36,10 +48,26 @@ import {
  * (see middlewares.ts).
  */
 
-/** 0=Received, 1=In Production, 2=Ready for Delivery, 3=Delivered. */
-function currentStep(order: LookupOrderRow): number {
+/**
+ * 0=Received, 1=In Production, 2=Ready for Delivery, 3=Delivered.
+ *
+ * Pickup orders (self-pickup, 2026-09-22) use the same four slots as
+ * Received / In Production / Ready for Pickup / Collected. "Ready for pickup"
+ * has no native Medusa state — the fulfillment is merely `fulfilled` — so it
+ * comes from the order-ops stage the operator set.
+ */
+function currentStep(
+  order: LookupOrderRow,
+  method: FulfillmentMethod = "delivery",
+  opsStage: string | null = null
+): number {
   const f = order.fulfillment_status ?? "";
   if (f === "delivered" || f === "partially_delivered") return 3;
+  if (method === "pickup") {
+    if (opsStage === "ready_for_pickup") return 2;
+    if (f === "fulfilled" || f === "partially_fulfilled") return 1;
+    return 0;
+  }
   if (f === "shipped" || f === "partially_shipped") return 2;
   if (f === "fulfilled" || f === "partially_fulfilled") return 1;
   return 0;
@@ -96,6 +124,9 @@ export async function GET(
     "fulfillments.delivered_at",
     "fulfillments.canceled_at",
     "fulfillments.data",
+    "shipping_methods.shipping_option_id",
+    // Only the fulfillment_method hint is read — never returned to the caller.
+    "metadata",
   ];
 
   let order: LookupOrderRow;
@@ -116,6 +147,24 @@ export async function GET(
     order = await findOrderForLookup(req.scope, order_number, email, fields);
   } else {
     throw new MedusaError(MedusaError.Types.NOT_FOUND, NOT_FOUND_MESSAGE);
+  }
+
+  const graph = query as unknown as GraphQuery;
+  const method = fulfillmentMethodOf(
+    order.shipping_methods,
+    await listPickupOptionIds(graph),
+    order.metadata?.fulfillment_method
+  );
+  let opsStage: string | null = null;
+  let pickupLocation: PickupPoint | null = null;
+  if (method === "pickup" && order.id) {
+    const orderOps = req.scope.resolve<OrderOpsModuleService>(ORDER_OPS_MODULE);
+    const [[assignment], point] = await Promise.all([
+      orderOps.listOrderAssignments({ order_id: order.id }, { take: 1 }),
+      loadPickupPoint(graph),
+    ]);
+    opsStage = (assignment?.stage as string | undefined) ?? null;
+    pickupLocation = point;
   }
 
   const addr = order.shipping_address;
@@ -143,7 +192,11 @@ export async function GET(
       status: order.status,
       fulfillment_status: order.fulfillment_status ?? null,
       payment_status: order.payment_status ?? null,
-      current_step: currentStep(order),
+      current_step: currentStep(order, method, opsStage),
+      // "delivery" | "pickup". For pickup, `address` below is the pickup
+      // point and `pickup_location` adds the number to call + map link.
+      fulfillment_method: method,
+      pickup_location: pickupLocation,
       currency_code: order.currency_code,
       customer: {
         name: fullName,

@@ -471,19 +471,32 @@ export const ORDER_STAGES = [
   "Delivered",
 ] as const
 
+/** Customer self-pickup (2026-09-22): no courier leg, so four steps. */
+export const PICKUP_ORDER_STAGES = [
+  "Order Confirmed",
+  "In Production",
+  "Ready for Pickup",
+  "Collected",
+] as const
+
 /**
- * 5-step order progress tracker. `activeStep` is 1-based. A connector line
- * runs through the circles: done = dark circle with ✓, active = dark circle
- * with a white dot, upcoming = grey outlined circle. Omitted entirely for
- * cancelled orders (matches Figma).
+ * Order progress tracker (5 steps for delivery, 4 for pickup — pass
+ * `PICKUP_ORDER_STAGES`). `activeStep` is 1-based. A connector line runs
+ * through the circles: done = dark circle with ✓, active = dark circle with a
+ * white dot, upcoming = grey outlined circle. Omitted entirely for cancelled
+ * orders (matches Figma).
  */
-export function progressTracker(activeStep: number): string {
-  const last = ORDER_STAGES.length
+export function progressTracker(
+  activeStep: number,
+  stages: readonly string[] = ORDER_STAGES
+): string {
+  const last = stages.length
+  const cellWidth = `${Math.floor(100 / last)}%`
 
   const connector = (color: string) =>
     `<td style="vertical-align:middle;"><div style="height:2px;line-height:2px;font-size:0;background:${color};">&nbsp;</div></td>`
 
-  const cells = ORDER_STAGES.map((label, i) => {
+  const cells = stages.map((label, i) => {
     const step = i + 1
     const done = step < activeStep
     const active = step === activeStep
@@ -506,7 +519,7 @@ export function progressTracker(activeStep: number): string {
     const labelWeight = active ? "bold" : "normal"
 
     return `
-      <td width="20%" align="center" style="vertical-align:top;">
+      <td width="${cellWidth}" align="center" style="vertical-align:top;">
         <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
           <tr>${connector(leftColor)}${circle}${connector(rightColor)}</tr>
         </table>

@@ -11,6 +11,7 @@ import {
   itemsTable,
   paragraph,
   progressTracker,
+  PICKUP_ORDER_STAGES,
   renderBrandedEmail,
   renderPlainText,
   statusBadge,
@@ -69,7 +70,13 @@ export function orderConfirmationEmail(opts: {
   /** Opaque tracking link (see utils/order-tracking-token.ts) — carries no
    *  customer email or order number in the URL. */
   track_url?: string | null
+  /** Customer self-pickup (2026-09-22). "pickup" relabels the address card
+   *  "Pickup From", the fee row "Pickup" and uses the 4-step pickup tracker.
+   *  Absent = delivery, unchanged. */
+  fulfillment?: "delivery" | "pickup" | null
 }) {
+  const isPickup = opts.fulfillment === "pickup"
+  const feeLabel = isPickup ? "Pickup" : "Delivery"
   const site = siteUrl()
   // Deep-link so the track page runs the lookup immediately; the View Invoice
   // dialog lives there too. Falls back to the bare page (manual form) rather
@@ -89,7 +96,7 @@ export function orderConfirmationEmail(opts: {
   const infoCard = infoColumnsCard([
     { label: "Order Number", value: opts.order_number },
     { label: "Order Date", value: orderDateLabel },
-    { label: "Delivery", value: opts.delivery_method || "—" },
+    { label: feeLabel, value: opts.delivery_method || "—" },
   ])
 
   // One tax line, exactly as the backend charges it — the flat
@@ -111,7 +118,7 @@ export function orderConfirmationEmail(opts: {
   totalsLines.push(...taxLines)
   if (opts.shipping_total != null) {
     totalsLines.push({
-      label: "Delivery",
+      label: feeLabel,
       value: opts.shipping_total > 0 ? fmt(opts.shipping_total) : "Free",
     })
   }
@@ -151,12 +158,16 @@ export function orderConfirmationEmail(opts: {
       .join(", ")
     const line = [name, place].filter(Boolean).join(" · ")
     if (line) {
-      shippingCard = iconInfoCard("📍", "Shipping To", line)
+      shippingCard = iconInfoCard(
+        "📍",
+        isPickup ? "Pickup From" : "Shipping To",
+        line
+      )
     }
   }
 
   const bodyHtml = `
-    ${progressTracker(1)}
+    ${progressTracker(1, isPickup ? PICKUP_ORDER_STAGES : undefined)}
     ${eyebrow(opts.customer_name ? `Hello, ${opts.customer_name}` : "Hello")}
     ${heading("Your order has been confirmed!")}
     ${statusBadge("Confirmed")}
@@ -185,7 +196,7 @@ export function orderConfirmationEmail(opts: {
     "at every step.\n\n" +
     `Order Number: ${opts.order_number}\n` +
     `Order Date: ${orderDateLabel}\n` +
-    (opts.delivery_method ? `Delivery: ${opts.delivery_method}\n` : "") +
+    (opts.delivery_method ? `${feeLabel}: ${opts.delivery_method}\n` : "") +
     opts.items
       .map(
         (i) =>
@@ -197,7 +208,7 @@ export function orderConfirmationEmail(opts: {
     (opts.discount_total ? `\nDiscount: −${fmt(opts.discount_total)}` : "") +
     taxLines.map((l) => `\n${l.label}: ${l.value}`).join("") +
     (opts.shipping_total != null
-      ? `\nDelivery: ${opts.shipping_total > 0 ? fmt(opts.shipping_total) : "Free"}`
+      ? `\n${feeLabel}: ${opts.shipping_total > 0 ? fmt(opts.shipping_total) : "Free"}`
       : "") +
     `\nTotal Paid: ${fmt(opts.total)}`
 

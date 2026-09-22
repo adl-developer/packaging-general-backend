@@ -25,11 +25,55 @@ import { POST } from "../route"
 
 const flat = { id: "so_flat", name: "Standard Delivery", price_type: "flat" }
 const yango = { id: "so_yango", name: "Yango Delivery", price_type: "calculated" }
+const pickupOpt = {
+  id: "so_pickup",
+  name: "Store Pickup",
+  price_type: "flat",
+  type: { code: "pickup" },
+}
+
+const warehouse = {
+  address: "12 Spintex Rd",
+  city: "Accra",
+  phone: "0302000000",
+  pickup_phone: "0244000000",
+  pickup_instructions: "Gate 2",
+  lat: 5.63,
+  lng: -0.13,
+}
+
+/** Remote-query mock: the cart's existing metadata, the store's Business
+ *  Location, and the store-wide shipping options (for the pickup ids). */
+const graph = jest.fn()
+function setStore(opts: { location?: unknown; options?: unknown[] } = {}) {
+  graph.mockImplementation(async ({ entity }: { entity: string }) => {
+    if (entity === "cart") {
+      return { data: [{ id: "cart_1", metadata: { company_name: "Acme" } }] }
+    }
+    if (entity === "store") {
+      return {
+        data: [
+          {
+            id: "store_1",
+            metadata:
+              opts.location === undefined
+                ? { business_location: warehouse }
+                : { business_location: opts.location },
+          },
+        ],
+      }
+    }
+    if (entity === "shipping_option") {
+      return { data: opts.options ?? [pickupOpt, flat, yango] }
+    }
+    return { data: [] }
+  })
+}
 
 function makeReq(body: Record<string, unknown>) {
   return {
     params: { id: "cart_1" },
-    scope: { resolve: jest.fn() },
+    scope: { resolve: jest.fn(() => ({ graph })) },
     queryConfig: { fields: ["id", "shipping_methods.amount"] },
     validatedBody: body,
   } as never
@@ -55,6 +99,7 @@ beforeEach(() => {
   run.update.mockResolvedValue({})
   run.attach.mockResolvedValue({})
   run.list.mockResolvedValue({ result: [flat, yango] })
+  setStore()
 })
 
 describe("POST /store/carts/:id/delivery", () => {
@@ -82,7 +127,7 @@ describe("POST /store/carts/:id/delivery", () => {
 
     expect(res.json).toHaveBeenCalledWith({
       cart: expect.objectContaining({ id: "cart_1" }),
-      delivery: { option_id: "so_yango", name: "Yango Delivery", price_type: "calculated", amount: 43.2, fell_back: false },
+      delivery: { method: "delivery", option_id: "so_yango", name: "Yango Delivery", price_type: "calculated", amount: 43.2, fell_back: false },
     })
   })
 
@@ -104,7 +149,7 @@ describe("POST /store/carts/:id/delivery", () => {
     expect(run.attach.mock.calls[1][0].input).toEqual({ cart_id: "cart_1", options: [{ id: "so_flat" }] })
     expect(res.json).toHaveBeenCalledWith({
       cart: expect.objectContaining({ id: "cart_1" }),
-      delivery: { option_id: "so_flat", name: "Standard Delivery", price_type: "flat", amount: 30, fell_back: true },
+      delivery: { method: "delivery", option_id: "so_flat", name: "Standard Delivery", price_type: "flat", amount: 30, fell_back: true },
     })
   })
 
@@ -136,5 +181,116 @@ describe("POST /store/carts/:id/delivery", () => {
     expect(fields).toEqual(
       expect.arrayContaining(["id", "shipping_methods.shipping_option_id", "shipping_methods.amount", "shipping_methods.name"]),
     )
+  })
+
+  it("keeps the contact step's cart metadata and records the choice", async () => {
+    refetchCart.mockResolvedValue({
+      id: "cart_1",
+      shipping_methods: [{ shipping_option_id: "so_yango", amount: 43.2, name: "Yango Delivery" }],
+    })
+    await POST(makeReq(body), makeRes() as never)
+    expect(run.update.mock.calls[0][0].input.metadata).toEqual({
+      company_name: "Acme",
+      fulfillment_method: "delivery",
+    })
+  })
+})
+
+describe("POST /store/carts/:id/delivery — pickup", () => {
+  const pickupBody = {
+    method: "pickup",
+    email: "ama@example.com",
+    // A client-supplied street must be ignored for pickup.
+    shipping_address: { first_name: "Ama", last_name: "Mensah", phone: "0551234567", address_1: "Fake St 9" },
+  }
+
+  it("attaches the pickup option at the pickup point, with the collector's name and phone", async () => {
+    run.list.mockResolvedValue({ result: [pickupOpt, flat, yango] })
+    refetchCart.mockResolvedValue({
+      id: "cart_1",
+      shipping_methods: [{ shipping_option_id: "so_pickup", amount: 0, name: "Store Pickup" }],
+    })
+    const res = makeRes()
+
+    await POST(makeReq(pickupBody), res as never)
+
+    const input = run.update.mock.calls[0][0].input
+    expect(input.method).toBeUndefined()
+    expect(input.shipping_address).toMatchObject({
+      first_name: "Ama",
+      last_name: "Mensah",
+      phone: "0551234567",
+      address_1: "12 Spintex Rd",
+      city: "Accra",
+      country_code: "gh",
+      metadata: { pickup: true, lat: 5.63, lng: -0.13 },
+    })
+    expect(input.billing_address).toEqual(input.shipping_address)
+    expect(input.metadata).toEqual({ company_name: "Acme", fulfillment_method: "pickup" })
+    expect(run.attach).toHaveBeenCalledTimes(1)
+    expect(run.attach.mock.calls[0][0].input.options).toEqual([{ id: "so_pickup" }])
+    expect(res.json).toHaveBeenCalledWith({
+      cart: expect.objectContaining({ id: "cart_1" }),
+      delivery: { method: "pickup", option_id: "so_pickup", name: "Store Pickup", price_type: "flat", amount: 0, fell_back: false },
+    })
+  })
+
+  it("refuses pickup with 409 BEFORE touching the cart when no phone is configured", async () => {
+    setStore({ location: { ...warehouse, phone: null, pickup_phone: null } })
+    const res = makeRes()
+
+    await POST(makeReq(pickupBody), res as never)
+
+    expect(res.status).toHaveBeenCalledWith(409)
+    expect(run.update).not.toHaveBeenCalled()
+    expect(run.attach).not.toHaveBeenCalled()
+  })
+
+  it("refuses pickup with 409 BEFORE touching the cart when the store has no pickup option", async () => {
+    setStore({ options: [flat, yango] })
+    const res = makeRes()
+
+    await POST(makeReq(pickupBody), res as never)
+
+    expect(res.status).toHaveBeenCalledWith(409)
+    expect(run.update).not.toHaveBeenCalled()
+  })
+})
+
+describe("POST /store/carts/:id/delivery — delivery never falls back to pickup", () => {
+  it("chooses Yango, not the free pickup option listed first", async () => {
+    run.list.mockResolvedValue({ result: [pickupOpt, yango] })
+    refetchCart.mockResolvedValue({
+      id: "cart_1",
+      shipping_methods: [{ shipping_option_id: "so_yango", amount: 43.2, name: "Yango Delivery" }],
+    })
+    await POST(makeReq(body), makeRes() as never)
+    expect(run.attach.mock.calls[0][0].input.options).toEqual([{ id: "so_yango" }])
+  })
+
+  it("falls back to Standard Delivery — never Store Pickup — when Yango priced at zero", async () => {
+    run.list.mockResolvedValue({ result: [pickupOpt, yango, flat] })
+    refetchCart
+      .mockResolvedValueOnce({
+        id: "cart_1",
+        shipping_methods: [{ shipping_option_id: "so_yango", amount: 0, name: "Yango Delivery" }],
+      })
+      .mockResolvedValueOnce({
+        id: "cart_1",
+        shipping_methods: [{ shipping_option_id: "so_flat", amount: 30, name: "Standard Delivery" }],
+      })
+    await POST(makeReq(body), makeRes() as never)
+    expect(run.attach.mock.calls[1][0].input.options).toEqual([{ id: "so_flat" }])
+  })
+
+  it("leaves a zero-priced Yango attached rather than fall back to free pickup when no other flat option exists", async () => {
+    run.list.mockResolvedValue({ result: [pickupOpt, yango] })
+    refetchCart.mockResolvedValue({
+      id: "cart_1",
+      shipping_methods: [{ shipping_option_id: "so_yango", amount: 0, name: "Yango Delivery" }],
+    })
+    await POST(makeReq(body), makeRes() as never)
+    expect(run.attach).toHaveBeenCalledTimes(1)
+    expect(run.attach.mock.calls[0][0].input.options).toEqual([{ id: "so_yango" }])
   })
 })
