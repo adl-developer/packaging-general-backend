@@ -327,6 +327,28 @@ export function readAbout(
   }
 }
 
+/**
+ * The About content to WRITE after a founder photo has been uploaded: whatever
+ * is stored (an admin's edits included), with only `founder.photo_url` swapped.
+ * Malformed stored content falls back WHOLE to the default text, same as the
+ * reader — so the photo never lands on a page the reader would refuse anyway.
+ *
+ * Used by `scripts/seed-founder-photo.ts`, which moves the storefront's
+ * built-in founder photo into R2 so the admin's About card shows and can
+ * replace it. Kept here (not in the script) because it is the one piece of the
+ * seed with a rule in it, and the one worth a unit test.
+ */
+export function withFounderPhoto(
+  metadata: Record<string, unknown> | null,
+  photoUrl: string
+): AboutContent {
+  const { customized: _customized, ...current } = readAbout(metadata)
+  return normalizeAbout({
+    ...current,
+    founder: { ...current.founder, photo_url: photoUrl },
+  })
+}
+
 /** The exact shape written to `store.metadata` — the input re-picked field by
  *  field so unknown keys an old or hostile client sends never persist. */
 export function normalizeAbout(input: AboutContent): AboutContent {

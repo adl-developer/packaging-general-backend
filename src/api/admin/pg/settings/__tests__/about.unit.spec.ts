@@ -6,6 +6,7 @@ import {
   normalizeAbout,
   readAbout,
   validateAbout,
+  withFounderPhoto,
   type AboutContent,
 } from "../about"
 
@@ -182,5 +183,40 @@ describe("normalizeAbout", () => {
     expect("extra" in out).toBe(false)
     expect("injected" in out.hero).toBe(false)
     expect(out.intro.features[0]).toEqual({ title: "T", body: "B" })
+  })
+})
+
+describe("withFounderPhoto", () => {
+  it("puts the photo on the default content when nothing is stored", () => {
+    const next = withFounderPhoto(null, `${ORIGIN}/about/founder-01J.jpg`)
+    expect(next.founder.photo_url).toBe(`${ORIGIN}/about/founder-01J.jpg`)
+    expect(next.founder.name).toBe(DEFAULT_ABOUT.founder.name)
+    expect(next.hero).toEqual(DEFAULT_ABOUT.hero)
+    // Write shape only — `customized` is derived on read, never stored.
+    expect("customized" in next).toBe(false)
+  })
+
+  it("keeps an admin's edits and only swaps the photo", () => {
+    const stored = goodAbout()
+    stored.hero.title = "Edited title"
+    stored.founder.bio = "Edited bio"
+    stored.founder.photo_url = "https://old-media.example.com/founder.jpg"
+    const next = withFounderPhoto(
+      { [ABOUT_KEY]: stored, platform_fee: { pct: 0 } },
+      `${ORIGIN}/about/founder-01J.jpg`
+    )
+    expect(next.hero.title).toBe("Edited title")
+    expect(next.founder.bio).toBe("Edited bio")
+    expect(next.founder.photo_url).toBe(`${ORIGIN}/about/founder-01J.jpg`)
+    expect(validateAbout(next, { mediaOrigin: ORIGIN })).toEqual([])
+  })
+
+  it("falls back to the default text WHOLE when the stored content is malformed", () => {
+    const next = withFounderPhoto(
+      { [ABOUT_KEY]: { hero: { title: "only a title" } } },
+      `${ORIGIN}/about/founder-01J.jpg`
+    )
+    expect(next.intro.features).toHaveLength(ABOUT_FEATURE_COUNT)
+    expect(next.founder.photo_url).toBe(`${ORIGIN}/about/founder-01J.jpg`)
   })
 })
