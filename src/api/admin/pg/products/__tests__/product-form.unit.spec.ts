@@ -5,6 +5,7 @@ import {
   isReservedHandle,
   matchVariants,
   slugify,
+  stockBySku,
   toProductForm,
   validateProductForm,
   type ProductFormPayload,
@@ -1148,5 +1149,108 @@ describe("matchVariants — unit weight", () => {
       }
     )
     expect(match.updates).toEqual([{ id: "var_1", sku: "A", price: 9, weight: 120 }])
+  })
+})
+
+// ── Stock (stocked quantity per variant, 2026-09-22) ───────────────────────
+
+describe("validateProductForm — stock", () => {
+  const withStock = (stock: unknown) =>
+    base({
+      variants: [
+        { size: "Small", sku: "PG-T-001", price: 12.5, weight: 400, stock } as VariantInput,
+      ],
+    })
+
+  it("accepts an omitted stock (the field is optional)", () => {
+    expect(validateProductForm(withStock(undefined))).toEqual([])
+  })
+
+  it.each([0, 25, 1_000_000])("accepts %p units", (stock) => {
+    expect(validateProductForm(withStock(stock))).toEqual([])
+  })
+
+  it.each([-1, 2.5, "25", NaN, null])("rejects %p as a stock, naming the variant", (stock) => {
+    expect(validateProductForm(withStock(stock))).toContainEqual({
+      field: "variants",
+      message: 'Variant "PG-T-001" stock must be a whole number of 0 or more.',
+    })
+  })
+})
+
+describe("toProductForm — stock", () => {
+  it("prefills each variant with its stocked quantity at the warehouse", () => {
+    const raw = legacyRawProduct()
+    raw.variants![0].inventory = [{ id: "ii_1", location_levels: [{ stocked_quantity: 120 }] }]
+    raw.variants![1].inventory = [{ id: "ii_2", location_levels: [{ stocked_quantity: 0 }] }]
+    raw.variants![2].inventory = [{ id: "ii_3", location_levels: [] }]
+    const form = toProductForm(raw)
+    expect(form.variants.map((v) => (v as VariantInputV2).stock)).toEqual([120, 0, 0])
+  })
+
+  it("leaves stock undefined on a variant with no inventory item (not stock-managed)", () => {
+    const form = toProductForm(legacyRawProduct())
+    expect((form.variants[0] as VariantInputV2).stock).toBeUndefined()
+  })
+})
+
+describe("matchVariants — stock", () => {
+  const key = variantComboKeyV2({ Size: "24mm" })
+  const stored = {
+    variants: [{ options: { Size: "24mm" }, sku: "A", price: 8, weight: 100, stock: 50 }],
+    variantIds: { [key]: "var_1" },
+  }
+
+  it("plans a stock write only for a matched row whose stock changed", () => {
+    const match = matchVariants(
+      [{ options: { Size: "24mm" }, sku: "A", price: 8, weight: 100, stock: 75 }],
+      stored
+    )
+    expect(match.stockWrites).toEqual([{ id: "var_1", stock: 75 }])
+  })
+
+  it("plans nothing when the stock is unchanged or omitted", () => {
+    const same = matchVariants(
+      [{ options: { Size: "24mm" }, sku: "A", price: 8, weight: 100, stock: 50 }],
+      stored
+    )
+    const omitted = matchVariants(
+      [{ options: { Size: "24mm" }, sku: "A", price: 8, weight: 100 }],
+      stored
+    )
+    expect(same.stockWrites).toEqual([])
+    expect(omitted.stockWrites).toEqual([])
+  })
+
+  it("keeps `stock` off the variant update itself (it is not a Medusa variant field)", () => {
+    const match = matchVariants(
+      [{ options: { Size: "24mm" }, sku: "A", price: 8, weight: 100, stock: 75 }],
+      stored
+    )
+    expect(match.updates).toEqual([{ id: "var_1", sku: "A", price: 8, weight: 100 }])
+  })
+
+  it("carries the submitted stock on an added variant so the route can seed its level", () => {
+    const match = matchVariants(
+      [
+        { options: { Size: "24mm" }, sku: "A", price: 8, weight: 100 },
+        { options: { Size: "48mm" }, sku: "B", price: 9, weight: 100, stock: 30 },
+      ],
+      stored
+    )
+    expect(match.addedVariants[0].stock).toBe(30)
+  })
+})
+
+describe("stockBySku", () => {
+  it("maps each submitted SKU to its stock, defaulting an omitted one to 0", () => {
+    const map = stockBySku([
+      { options: { Size: "S" }, sku: " PG-1 ", price: 1, weight: 1, stock: 40 },
+      { options: { Size: "M" }, sku: "PG-2", price: 1, weight: 1 },
+      { size: "L", sku: "PG-3", price: 1, weight: 1, stock: 0 },
+    ])
+    expect(map.get("PG-1")).toBe(40)
+    expect(map.get("PG-2")).toBe(0)
+    expect(map.get("PG-3")).toBe(0)
   })
 })

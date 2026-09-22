@@ -17,6 +17,7 @@ import { roleAtLeast } from "../../roles"
 import {
   buildProduct,
   matchVariants,
+  stockBySku,
   toProductForm,
   validateProductForm,
   type ProductFormPayload,
@@ -27,6 +28,7 @@ import {
   resolveVariantImpact,
   type ImpactReport,
 } from "./variant-impact"
+import { seedStockLevels, setVariantStock } from "../stock-levels"
 
 const PRODUCT_FIELDS = [
   "id",
@@ -55,6 +57,11 @@ const PRODUCT_FIELDS = [
   "variants.options.option.title",
   "variants.price_set.prices.amount",
   "variants.price_set.prices.currency_code",
+  // Stocked quantity per variant, so the form opens prefilled with the same
+  // figure the Inventory screen shows. `inventory` is a list even for the
+  // one item a variant has (module link shape — see `inventory/resolve.ts`).
+  "variants.inventory.id",
+  "variants.inventory.location_levels.stocked_quantity",
 ]
 
 /** Load one product in the shape the portal's product form edits. */
@@ -386,7 +393,9 @@ export async function POST(
       addedKeys.has(variantComboKeyV2(v.options))
     )
     if (toCreate.length) {
-      await createProductVariantsWorkflow(req.scope).run({
+      const { result: createdVariants } = await createProductVariantsWorkflow(
+        req.scope
+      ).run({
         input: {
           product_variants: toCreate.map((v) => ({
             ...v,
@@ -394,7 +403,23 @@ export async function POST(
           })),
         },
       })
+      // Same seeding as the create route: a level at the submitted stock (0
+      // when omitted) so the new variant shows up on Inventory at once.
+      await seedStockLevels(
+        req.scope,
+        createdVariants ?? [],
+        stockBySku(match.addedVariants)
+      )
     }
+  }
+
+  // ── Stock on surviving variants ────────────────────────────────────────
+  // Only rows whose figure CHANGED since the form opened (`stockWrites`);
+  // an untouched row writes nothing, so a save cannot undo an adjustment the
+  // Inventory screen made meanwhile. Absolute, not a delta — the operator
+  // typed the number they can see on the shelf.
+  for (const write of match.stockWrites) {
+    await setVariantStock(req.scope, write.id, write.stock)
   }
 
   res.json({

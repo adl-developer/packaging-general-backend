@@ -82,6 +82,8 @@ export type VariantInput = {
   price: number
   /** Unit weight in grams — see `VariantInputV2.weight`. */
   weight?: number
+  /** Stocked units — see `VariantInputV2.stock`. */
+  stock?: number
 }
 
 /** A tier as the form submits it — `label` and `maxQuantity` may be blank;
@@ -217,6 +219,15 @@ export function validateProductForm(
       push(
         "variants",
         `Variant "${v.sku ?? ""}" needs a unit weight in grams (a whole number above zero).`
+      )
+    }
+    // Stock is OPTIONAL (an edit that omits it leaves the warehouse figure
+    // alone), but when sent it is a whole unit count, 0 included — the
+    // Inventory screen's stocked quantity, nothing else.
+    if (v.stock !== undefined && !isValidStockUnits(v.stock)) {
+      push(
+        "variants",
+        `Variant "${v.sku ?? ""}" stock must be a whole number of 0 or more.`
       )
     }
   }
@@ -673,6 +684,16 @@ export type RawProductVariant = {
   height?: number | null
   options?: { option?: { title?: string | null } | null; value?: string | null }[] | null
   prices?: { currency_code?: string | null; amount?: number | null }[] | null
+  /** The variant's inventory item(s) with their per-location levels — a LIST
+   *  even for one item, as `query.graph` returns `variants.inventory`. Absent
+   *  when the caller did not select it, or when the variant is not
+   *  stock-managed. */
+  inventory?:
+    | {
+        id?: string | null
+        location_levels?: { stocked_quantity?: number | null }[] | null
+      }[]
+    | null
 }
 
 export type RawProduct = {
@@ -793,11 +814,13 @@ export function toProductForm(product: RawProduct): ProductFormPayload & {
     // the product weight (which every imported product has) pre-fills it so
     // the editor opens confirmable rather than blank.
     const weight = v.weight ?? product.weight ?? undefined
+    const stock = stockedQuantityOf(v)
     return {
       options,
       sku: v.sku ?? "",
       price: priceOf(v),
       ...(weight != null ? { weight } : {}),
+      ...(stock !== undefined ? { stock } : {}),
     }
   })
 
@@ -987,6 +1010,13 @@ export type VariantMatch = {
    * performed safely, and the route refuses the save.
    */
   removedVariants: { id?: string; label: string }[]
+  /**
+   * Matched rows whose SUBMITTED stock differs from the stored figure, with
+   * the absolute quantity to write. A row that omitted `stock`, or sent the
+   * same number it was prefilled with, is not here — the Inventory screen may
+   * have moved it since the form opened, and a no-op save must not undo that.
+   */
+  stockWrites: { id: string; stock: number }[]
 }
 
 /**
@@ -1029,7 +1059,7 @@ export function matchVariants(
 ): VariantMatch {
   // Consumed as it matches, so what's left at the end is exactly the set the
   // form dropped — and two rows on the same combination can't both claim it.
-  const pending = new Map<string, { id?: string; label: string }>()
+  const pending = new Map<string, { id?: string; label: string; stock?: number }>()
   for (const raw of stored.variants) {
     const v = normalizeVariant(raw)
     const key = variantComboKeyV2(v.options)
@@ -1037,6 +1067,7 @@ export function matchVariants(
     pending.set(key, {
       id: stored.variantIds[key],
       label: comboLabel(v.options),
+      ...(v.stock !== undefined ? { stock: v.stock } : {}),
     })
   }
 
@@ -1044,6 +1075,7 @@ export function matchVariants(
   const added: string[] = []
   const addedVariants: VariantInputV2[] = []
   const unresolved: string[] = []
+  const stockWrites: { id: string; stock: number }[] = []
 
   for (const raw of submitted) {
     const v = normalizeVariant(raw)
@@ -1065,6 +1097,9 @@ export function matchVariants(
       price: v.price,
       ...(v.weight !== undefined ? { weight: v.weight } : {}),
     })
+    if (v.stock !== undefined && v.stock !== match.stock) {
+      stockWrites.push({ id: match.id, stock: v.stock })
+    }
   }
 
   const removedVariants = [...pending.values()].map((p) => ({
@@ -1079,6 +1114,7 @@ export function matchVariants(
     unresolved,
     removed: removedVariants.map((p) => p.label),
     removedVariants,
+    stockWrites,
   }
 }
 
@@ -1117,6 +1153,44 @@ function asRecordArray(value: unknown): Record<string, unknown>[] {
 /** Whole grams above zero. */
 export function isValidWeightGrams(weight: unknown): weight is number {
   return typeof weight === "number" && Number.isInteger(weight) && weight > 0
+}
+
+/** Submitted SKU → stocked units to seed, for variants being CREATED. An
+ *  omitted stock is 0: a new variant nobody stocked is correctly unbuyable
+ *  (the storefront hard-blocks at 0) rather than invented into existence.
+ *  Keyed by trimmed SKU because that is the only handle a just-created
+ *  variant's inventory item carries back. */
+export function stockBySku(
+  variants: (VariantInput | VariantInputV2)[]
+): Map<string, number> {
+  const map = new Map<string, number>()
+  for (const v of variants) {
+    const sku = v.sku?.trim()
+    if (!sku) continue
+    map.set(sku, isValidStockUnits(v.stock) ? v.stock : 0)
+  }
+  return map
+}
+
+/** Whole units, zero included — a product can legitimately be out of stock. */
+export function isValidStockUnits(stock: unknown): stock is number {
+  return typeof stock === "number" && Number.isInteger(stock) && stock >= 0
+}
+
+/** The variant's stocked quantity, summed over its inventory items' levels
+ *  (one item, one warehouse in practice). `undefined` when the variant has no
+ *  inventory item at all — it is not stock-managed and the form must not
+ *  offer to stock it. An item with no level yet is simply 0. */
+function stockedQuantityOf(v: RawProductVariant): number | undefined {
+  const items = v.inventory
+  if (!items || !items.length) return undefined
+  let total = 0
+  for (const item of items) {
+    for (const level of item?.location_levels ?? []) {
+      total += Number(level?.stocked_quantity ?? 0) || 0
+    }
+  }
+  return total
 }
 
 /** Product-level weight = the HEAVIEST variant. Medusa's product weight is

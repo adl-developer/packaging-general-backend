@@ -3,17 +3,16 @@ import type {
   MedusaResponse,
 } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
-import {
-  createProductsWorkflow,
-  createInventoryLevelsWorkflow,
-} from "@medusajs/medusa/core-flows"
+import { createProductsWorkflow } from "@medusajs/medusa/core-flows"
 import { resolveActorRole } from "../helpers"
 import { roleAtLeast } from "../roles"
 import {
   buildProduct,
+  stockBySku,
   validateProductForm,
   type ProductFormPayload,
 } from "./product-form"
+import { seedStockLevels } from "./stock-levels"
 
 /**
  * Create a catalog product from the admin portal's product form.
@@ -101,58 +100,11 @@ export async function POST(
 
   const product = created[0]
 
-  // Stock starts at ZERO, not at the catalog's 1,000,000 placeholder. The
-  // storefront hard-blocks add-to-cart at 0 (see the storefront-out-of-stock
-  // work), so a new product is correctly unbuyable until someone sets real
-  // stock on the Inventory screen. Inventing stock here would put a product
-  // on sale that does not physically exist.
-  await createStockLevels(req, product?.variants ?? [])
+  // Each variant's level is seeded at the stock the form gave it, 0 when it
+  // gave none — never the catalog's 1,000,000 placeholder. The storefront
+  // hard-blocks add-to-cart at 0, so a product nobody stocked is correctly
+  // unbuyable until someone enters a real figure here or on Inventory.
+  await seedStockLevels(req.scope, product?.variants ?? [], stockBySku(form.variants))
 
   res.status(201).json({ id: product?.id, handle: product?.handle })
-}
-
-/** Zero-quantity levels at the Accra warehouse so each new variant SHOWS UP
- *  on the Inventory screen. Without a level row the variant has no inventory
- *  record at all and the screen simply omits it — indistinguishable from the
- *  product having failed to save. Best-effort: a product that exists with no
- *  levels is recoverable, a 500 after the product was created is not. */
-async function createStockLevels(
-  req: AuthenticatedMedusaRequest,
-  variants: { id?: string; sku?: string | null }[]
-) {
-  try {
-    const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
-    const { data: locations } = await query.graph({
-      entity: "stock_location",
-      fields: ["id", "name"],
-      filters: { name: "Accra Warehouse" },
-    })
-    const location = locations[0]
-    const skus = variants.map((v) => v.sku).filter((s): s is string => !!s)
-    if (!location || !skus.length) return
-
-    const { data: items } = await query.graph({
-      entity: "inventory_item",
-      fields: ["id", "sku"],
-      filters: { sku: skus },
-    })
-    if (!items.length) return
-
-    await createInventoryLevelsWorkflow(req.scope).run({
-      input: {
-        inventory_levels: items.map((i) => ({
-          inventory_item_id: i.id,
-          location_id: location.id,
-          stocked_quantity: 0,
-        })),
-      },
-    })
-  } catch (e) {
-    const logger = req.scope.resolve(ContainerRegistrationKeys.LOGGER)
-    logger.warn(
-      `Product created but inventory levels were not: ${
-        e instanceof Error ? e.message : String(e)
-      }`
-    )
-  }
 }

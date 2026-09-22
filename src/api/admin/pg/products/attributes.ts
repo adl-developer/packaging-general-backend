@@ -106,6 +106,10 @@ export type VariantInputV2 = {
    *  Required to save — order weight at checkout is the sum of
    *  `weight × quantity`, and from it the Yango vehicle class. */
   weight?: number;
+  /** Stocked quantity at the store's warehouse, whole units ≥ 0. Optional:
+   *  omitted means "leave stock alone" on an edit and 0 on a create. Not a
+   *  Medusa variant field — the routes write it to the inventory level. */
+  stock?: number;
 };
 
 /**
@@ -118,5 +122,11 @@ export function normalizeVariant(v: VariantInput | VariantInputV2): VariantInput
   if (v.size?.trim()) options.Size = v.size.trim();
   if (v.material?.trim()) options.Material = v.material.trim();
   if (v.printing?.trim()) options.Printing = v.printing.trim();
-  return { options, sku: v.sku, price: v.price, ...(v.weight !== undefined ? { weight: v.weight } : {}) };
+  return {
+    options,
+    sku: v.sku,
+    price: v.price,
+    ...(v.weight !== undefined ? { weight: v.weight } : {}),
+    ...(v.stock !== undefined ? { stock: v.stock } : {}),
+  };
 }
