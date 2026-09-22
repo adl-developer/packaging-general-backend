@@ -14,6 +14,7 @@ import * as Sentry from "@sentry/node";
 import { DeliveryBody } from "./store/carts/[id]/delivery/validators";
 import { accountMiddlewares } from "./store/account/middlewares";
 import { emailVerificationMiddlewares } from "./store/email-verification/middlewares";
+import { feedbackMiddlewares } from "./store/feedback/middlewares";
 import { orderCompletionFailedMiddlewares } from "./store/order-completion-failed/middlewares";
 import { orderLookupMiddlewares } from "./store/order-lookup/middlewares";
 import { createRateLimiter } from "./utils/rate-limit";
@@ -151,6 +152,7 @@ export default defineMiddlewares({
     ...orderCompletionFailedMiddlewares,
     ...accountMiddlewares,
     ...emailVerificationMiddlewares,
+    ...feedbackMiddlewares,
     {
       matcher: "/auth/customer/emailpass",
       method: "POST",

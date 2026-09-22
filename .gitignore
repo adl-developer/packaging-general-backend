@@ -26,3 +26,5 @@ build
 !.yarn/versions
 
 .medusa
+# Dev-only feedback emails written when no SMTP transport is configured
+.feedback-outbox/

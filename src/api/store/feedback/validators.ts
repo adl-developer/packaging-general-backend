@@ -1,0 +1,55 @@
+import { z } from "zod"
+
+/**
+ * POST /store/feedback — the storefront's floating feedback button.
+ *
+ * The body is what the storefront's server action assembles: the two fields
+ * the customer typed, the automatically captured application state, and the
+ * signed-in customer (if any) so the team can reply directly.
+ *
+ * The context is an opaque object on purpose — the storefront decides what
+ * is useful to capture and may add to it without a backend deploy. The only
+ * rule here is the byte cap, which keeps a hostile client from turning the
+ * feedback email into a 10 MB attachment.
+ */
+
+/** Hard cap on the serialised context. 32 KB comfortably holds the page,
+ *  session, device and a 20-entry error ring buffer. */
+export const MAX_CONTEXT_BYTES = 32 * 1024
+
+export const FeedbackBodySchema = z.object({
+  title: z.string().trim().min(1).max(120),
+  message: z.string().trim().min(1).max(5000),
+  context: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .refine(
+      (c) => c === undefined || Buffer.byteLength(JSON.stringify(c), "utf8") <= MAX_CONTEXT_BYTES,
+      { message: `context must serialise to at most ${MAX_CONTEXT_BYTES} bytes` }
+    ),
+  reporter: z
+    .object({
+      email: z.string().trim().email().optional(),
+      customerId: z.string().trim().min(1).optional(),
+    })
+    .optional(),
+})
+
+export type FeedbackBody = z.infer<typeof FeedbackBodySchema>
+
+/** Where feedback goes. Fixed by the client (2026-09-22); `FEEDBACK_RECIPIENTS`
+ *  (comma-separated) overrides without a deploy. */
+export const DEFAULT_FEEDBACK_RECIPIENTS: readonly string[] = [
+  "stephen@authordigitallabs.com",
+  "rachael@authordigitallabs.com",
+  "developer@packaginggeneral.com",
+]
+
+export function feedbackRecipients(): string[] {
+  const raw = process.env.FEEDBACK_RECIPIENTS
+  const list = (raw ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+  return list.length ? list : [...DEFAULT_FEEDBACK_RECIPIENTS]
+}
