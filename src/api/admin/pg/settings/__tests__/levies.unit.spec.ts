@@ -52,11 +52,10 @@ describe("validateLevies", () => {
     ).toContain("total")
   })
 
-  // All-zero would silently stop charging tax on every order — never an
-  // accident worth honouring.
-  it("rejects all three at zero", () => {
-    const errors = validateLevies({ vat: 0, nhil: 0, getfund: 0 })
-    expect(errors.map((e) => e.field)).toContain("total")
+  // All-zero is a legitimate configuration (a business under the VAT
+  // registration threshold charges no tax) — allowed since 2026-09-21.
+  it("accepts all three at zero", () => {
+    expect(validateLevies({ vat: 0, nhil: 0, getfund: 0 })).toEqual([])
   })
 
   it("reports a bad component before checking the total", () => {

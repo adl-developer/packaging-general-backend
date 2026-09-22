@@ -70,15 +70,9 @@ export function validateLevies(input: Partial<Levies>): LevyError[] {
       message: `The three levies add up to ${total}%, which is more than 100%.`,
     })
   }
-  // All three at zero would silently stop charging tax on every order. That is
-  // a decision nobody makes by accident, so it is refused rather than saved.
-  if (total === 0) {
-    errors.push({
-      field: "total",
-      message:
-        "The levies add up to 0% — that would stop charging tax entirely. Set at least one rate.",
-    })
-  }
+  // All three at zero is ALLOWED (2026-09-21): a business under the GH¢750k
+  // VAT registration threshold legitimately charges no tax. Every reader that
+  // splits a charged tax by these components must therefore tolerate a 0 sum.
   return errors
 }
 
