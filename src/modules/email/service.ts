@@ -101,7 +101,7 @@ class EmailModuleService {
 
     if (!user || !pass) {
       this.transportError_ =
-        "EMAIL_SMTP_USER and EMAIL_SMTP_PASS are not set — emails will be skipped."
+        "EMAIL_SMTP_USER and EMAIL_SMTP_PASS are not set, so emails will be skipped."
       this.logger_?.warn?.(`[email] ${this.transportError_}`)
       return
     }

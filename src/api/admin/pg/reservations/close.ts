@@ -127,7 +127,7 @@ export function guardStaffHold(
       ok: false,
       status: 400,
       message:
-        "That reservation belongs to a customer order. Fulfil or cancel the order instead — releasing it here would free stock the customer has already paid for.",
+        "That reservation belongs to a customer order. Fulfil or cancel the order instead; releasing it here would free stock the customer has already paid for.",
     }
   }
   return null

@@ -48,7 +48,7 @@ export function cancelFailedAfterRefundEmail(
   text: string
 } {
   const label = opts.order_number || opts.order_id
-  const subject = `Refund succeeded but order could not be cancelled — ${label}`
+  const subject = `Refund succeeded but order could not be cancelled: ${label}`
   const fmt = (n: number) => formatMoney(n, opts.currency_code)
 
   const detailRows: DetailRow[] = [
@@ -77,8 +77,8 @@ export function cancelFailedAfterRefundEmail(
   // order-completion-failed.ts.
   const admin = adminUrl()
   const actionLine = admin
-    ? `The order is still ACTIVE with a refunded payment underneath it — reconcile it manually (cancel it, or reverse the refund) before the customer notices. Admin portal: <a href="${escapeHtml(admin)}">Open Admin</a>.`
-    : "The order is still ACTIVE with a refunded payment underneath it — reconcile it manually (cancel it, or reverse the refund) before the customer notices."
+    ? `The order is still ACTIVE with a refunded payment underneath it. Reconcile it manually (cancel it, or reverse the refund) before the customer notices. Admin portal: <a href="${escapeHtml(admin)}">Open Admin</a>.`
+    : "The order is still ACTIVE with a refunded payment underneath it. Reconcile it manually (cancel it, or reverse the refund) before the customer notices."
 
   const bodyHtml = [
     eyebrow("Refund Alert"),
@@ -99,8 +99,8 @@ export function cancelFailedAfterRefundEmail(
     `Refunded Amount: ${fmt(opts.refunded_amount)}\n` +
     (opts.actor_name ? `Initiated By: ${opts.actor_name}\n` : "") +
     (opts.reason ? `Cancellation Error: ${opts.reason}\n` : "") +
-    "\nThe order is still ACTIVE with a refunded payment underneath it — " +
-    "reconcile it manually before the customer notices."
+    "\nThe order is still ACTIVE with a refunded payment underneath it. " +
+    "Reconcile it manually before the customer notices."
 
   return {
     subject,

@@ -85,7 +85,7 @@ describe("describeProgress — the banner's live line", () => {
     )
     expect(describeProgress("delivery_arrived", p)).toBe("Kwame A. · motorcycle GR 1234-24 · arrived at the customer")
     expect(describeProgress("delivered", p)).toBe("Kwame A. · motorcycle GR 1234-24 · delivered")
-    expect(describeProgress("accepted", null)).toBe("Booked — Yango will assign a courier close to the pickup time")
+    expect(describeProgress("accepted", null)).toBe("Booked: Yango will assign a courier close to the pickup time")
   })
 
   it("leaves out an unknown ETA and vehicle without leaving gaps", () => {

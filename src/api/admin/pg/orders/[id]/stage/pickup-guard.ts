@@ -30,7 +30,7 @@ export function checkStageForMethod(
     return {
       allowed: false,
       reason:
-        "This is a pickup order — it isn't delivered. Mark it Ready for Pickup instead.",
+        "This is a pickup order, so it isn't delivered. Mark it Ready for Pickup instead.",
     }
   }
   if (method === "delivery" && stage === "ready_for_pickup") {

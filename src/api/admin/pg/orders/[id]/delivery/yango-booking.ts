@@ -255,9 +255,9 @@ export function bookingBlocker(
   dest: BookingDestination
 ): string | null {
   if (!yangoPhone(warehouse.phone))
-    return "Yango needs a pickup contact phone — set the pickup phone in Settings → Business Location first."
+    return "Yango needs a pickup contact phone. Set the pickup phone in Settings → Business Location first."
   if (!yangoPhone(dest.phone))
-    return "The customer's phone number is missing or unusable — Yango requires one for the delivery contact."
+    return "The customer's phone number is missing or unusable. Yango requires one for the delivery contact."
   return null
 }
 
@@ -333,7 +333,7 @@ export async function pollUntilOffer(client: YangoClient, claimId: string) {
     }
     if (Date.now() >= deadline) {
       throw new BookingRefusedError(
-        `Yango is still estimating claim ${claimId} — try again in a moment.`
+        `Yango is still estimating claim ${claimId}. Try again in a moment.`
       )
     }
     await new Promise((r) => setTimeout(r, 1_000))
@@ -459,7 +459,7 @@ export async function withBookingLock<T>(
     } catch {
       if (Date.now() >= deadline) {
         throw new BookingRefusedError(
-          "Someone else is booking or cancelling a courier for this order right now — try again in a moment."
+          "Someone else is booking or cancelling a courier for this order right now. Try again in a moment."
         )
       }
       await new Promise((r) => setTimeout(r, BOOKING_LOCK_RETRY_MS))

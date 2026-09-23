@@ -60,7 +60,7 @@ export type InvoiceBillTo = {
   address?: string | null
 }
 
-/** GRA e-invoicing fields. All "—" until GRA onboarding issues real data. */
+/** GRA e-invoicing fields. All "-" until GRA onboarding issues real data. */
 export type InvoiceEvat = {
   sdcId: string
   receiptNumber: string
@@ -72,13 +72,13 @@ export type InvoiceEvat = {
 }
 
 export const EVAT_PENDING: InvoiceEvat = {
-  sdcId: "—",
-  receiptNumber: "—",
-  internalData: "—",
-  receiptCounter: "—",
-  mrc: "—",
-  dateTime: "—",
-  lineItemCount: "—",
+  sdcId: "-",
+  receiptNumber: "-",
+  internalData: "-",
+  receiptCounter: "-",
+  mrc: "-",
+  dateTime: "-",
+  lineItemCount: "-",
 }
 
 export type OrderInvoiceEmailOptions = {
@@ -128,7 +128,7 @@ function sellerCard(orderNumber: string, invoiceDate: string): string {
               <td class="stack" width="50%" align="right" style="vertical-align:top;text-align:right;">
                 <p style="margin:0;font-family:${FONT};font-size:16px;line-height:23px;font-weight:bold;color:${C.dark};">Receipt Details</p>
                 <p style="margin:4px 0 0 0;font-family:${FONT};font-size:13px;line-height:20px;color:${C.muted};">Order #: ${escapeHtml(orderNumber)}</p>
-                <p style="margin:0;font-family:${FONT};font-size:13px;line-height:20px;color:${C.muted};">Date: ${escapeHtml(invoiceDate || "—")}</p>
+                <p style="margin:0;font-family:${FONT};font-size:13px;line-height:20px;color:${C.muted};">Date: ${escapeHtml(invoiceDate || "-")}</p>
               </td>
             </tr>
           </table>`)
@@ -136,7 +136,7 @@ function sellerCard(orderNumber: string, invoiceDate: string): string {
 
 function billToBlock(billTo: InvoiceBillTo): string {
   const lines = [billTo.name, billTo.email, billTo.phone, billTo.address]
-    .filter((v): v is string => Boolean(v && v !== "—"))
+    .filter((v): v is string => Boolean(v && v !== "-"))
     .map(
       (v, i) =>
         `<p style="margin:${i === 0 ? 0 : 2}px 0 0 0;font-family:${FONT};font-size:13px;line-height:20px;color:${C.muted};word-break:break-word;">${escapeHtml(v)}</p>`
@@ -197,7 +197,7 @@ function evatCard(
           <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:18px auto 0 auto;">
             <tr>
               <td align="center" bgcolor="#ffffff" style="border:1px solid ${C.line};border-radius:10px;padding:10px;">
-                <img src="cid:${escapeAttr(qrCid)}" alt="QR code — scan to open this receipt" width="150" height="150" style="display:block;width:150px;height:150px;border:0;outline:none;">
+                <img src="cid:${escapeAttr(qrCid)}" alt="QR code: scan to open this receipt" width="150" height="150" style="display:block;width:150px;height:150px;border:0;outline:none;">
               </td>
             </tr>
           </table>
@@ -225,7 +225,7 @@ export function orderInvoiceEmail(opts: OrderInvoiceEmailOptions) {
   const b = opts.breakdown
   const evat = opts.evat ?? EVAT_PENDING
   const fmt = (n: number) => formatMoney(n, opts.currency_code)
-  const subject = `Receipt ${opts.order_number} — Packaging General`
+  const subject = `Receipt ${opts.order_number} | Packaging General`
 
   // The shared ladder (utils/charge-breakdown.ts): before-tax lines, then
   // each levy with its configured rate, zero lines hidden — the same rows the
@@ -251,7 +251,7 @@ export function orderInvoiceEmail(opts: OrderInvoiceEmailOptions) {
     ${heading("Your receipt")}
     ${divider(20)}
     ${paragraph(
-      `Here's the full receipt for order <strong>${escapeHtml(opts.order_number)}</strong>, including the itemized breakdown and VAT details. Keep it for your records — you can reopen it any time from the tracking page.`
+      `Here's the full receipt for order <strong>${escapeHtml(opts.order_number)}</strong>, including the itemized breakdown and VAT details. Keep it for your records. You can reopen it any time from the tracking page.`
     )}
     ${sellerCard(opts.order_number, opts.invoice_date)}
     ${billToBlock(opts.bill_to)}
@@ -268,7 +268,7 @@ export function orderInvoiceEmail(opts: OrderInvoiceEmailOptions) {
 
   const bodyText =
     `Receipt for order ${opts.order_number}\n` +
-    `Date: ${opts.invoice_date || "—"}\n\n` +
+    `Date: ${opts.invoice_date || "-"}\n\n` +
     "Packaging General · Digital-first packaging platform · Accra, Ghana\n\n" +
     "BILL TO\n" +
     [
@@ -277,14 +277,14 @@ export function orderInvoiceEmail(opts: OrderInvoiceEmailOptions) {
       opts.bill_to.phone,
       opts.bill_to.address,
     ]
-      .filter((v) => v && v !== "—")
+      .filter((v) => v && v !== "-")
       .map((v) => `  ${v}`)
       .join("\n") +
     "\n\nITEMS\n" +
     opts.items
       .map(
         (i) =>
-          `  • ${i.title}${i.specs ? ` (${i.specs})` : ""} — Qty ${i.quantity} × ${fmt(i.unit_price)} = ${fmt(i.unit_price * i.quantity)}`
+          `  • ${i.title}${i.specs ? ` (${i.specs})` : ""}: Qty ${i.quantity} × ${fmt(i.unit_price)} = ${fmt(i.unit_price * i.quantity)}`
       )
       .join("\n") +
     "\n\n" +

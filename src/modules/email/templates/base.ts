@@ -316,7 +316,7 @@ export function itemsTable(opts: {
   }
 
   const qtyLabel = (r: ItemsTableRow) =>
-    r.quantity > 0 ? new Intl.NumberFormat("en-GH").format(r.quantity) : "—"
+    r.quantity > 0 ? new Intl.NumberFormat("en-GH").format(r.quantity) : "-"
 
   const itemCell = (r: ItemsTableRow, withQtyLine: boolean) => {
     const subtitle = r.subtitle
@@ -354,10 +354,10 @@ export function itemsTable(opts: {
         let endCells: string
         if (mode === "desktop" && fmt) {
           endCells = `<td align="right" style="padding:14px 0 14px 8px;font-family:${FONT};font-size:13px;line-height:19px;color:${COLORS.dark};text-align:right;vertical-align:middle;">${qtyLabel(r)}</td>
-          <td align="right" style="padding:14px 0 14px 8px;font-family:${FONT};font-size:13px;line-height:19px;color:${COLORS.muted};text-align:right;vertical-align:middle;white-space:nowrap;">${r.unit_price != null ? escapeHtml(fmt(r.unit_price)) : "—"}</td>
-          <td align="right" style="padding:14px 16px 14px 8px;font-family:${FONT};font-size:13px;line-height:19px;font-weight:bold;color:${COLORS.dark};text-align:right;vertical-align:middle;white-space:nowrap;">${r.unit_price != null ? escapeHtml(fmt(r.unit_price * r.quantity)) : "—"}</td>`
+          <td align="right" style="padding:14px 0 14px 8px;font-family:${FONT};font-size:13px;line-height:19px;color:${COLORS.muted};text-align:right;vertical-align:middle;white-space:nowrap;">${r.unit_price != null ? escapeHtml(fmt(r.unit_price)) : "-"}</td>
+          <td align="right" style="padding:14px 16px 14px 8px;font-family:${FONT};font-size:13px;line-height:19px;font-weight:bold;color:${COLORS.dark};text-align:right;vertical-align:middle;white-space:nowrap;">${r.unit_price != null ? escapeHtml(fmt(r.unit_price * r.quantity)) : "-"}</td>`
         } else if (mode === "mobile" && fmt) {
-          endCells = `<td align="right" style="padding:14px 16px 14px 8px;font-family:${FONT};font-size:13px;line-height:19px;font-weight:bold;color:${COLORS.dark};text-align:right;vertical-align:middle;white-space:nowrap;">${r.unit_price != null ? escapeHtml(fmt(r.unit_price * r.quantity)) : "—"}</td>`
+          endCells = `<td align="right" style="padding:14px 16px 14px 8px;font-family:${FONT};font-size:13px;line-height:19px;font-weight:bold;color:${COLORS.dark};text-align:right;vertical-align:middle;white-space:nowrap;">${r.unit_price != null ? escapeHtml(fmt(r.unit_price * r.quantity)) : "-"}</td>`
         } else {
           endCells = `<td align="right" style="padding:14px 16px 14px 8px;font-family:${FONT};font-size:13px;line-height:19px;color:${COLORS.dark};text-align:right;vertical-align:middle;">${qtyLabel(r)}</td>`
         }
@@ -681,7 +681,6 @@ export function renderPlainText(parts: {
   }
   lines.push(
     "",
-    "—",
     "Packaging General · Accra, Ghana",
     "West Africa's Digital-First Packaging Platform for SMEs & Growing Brands",
     siteUrl(),

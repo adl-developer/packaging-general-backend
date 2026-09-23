@@ -106,7 +106,7 @@ export async function GET(
   if (!region || !rate) {
     res.status(503).json({
       message:
-        "No Ghana tax region is configured — run the Ghana seed before editing tax settings.",
+        "No Ghana tax region is configured. Run the Ghana seed before editing tax settings.",
     })
     return
   }
@@ -237,7 +237,7 @@ export async function POST(
   if (!rate) {
     res.status(503).json({
       message:
-        "No Ghana tax region is configured — run the Ghana seed before editing tax settings.",
+        "No Ghana tax region is configured. Run the Ghana seed before editing tax settings.",
     })
     return
   }
@@ -274,7 +274,7 @@ export async function POST(
     if (!store) {
       res.status(503).json({
         message:
-          "No store is configured — the platform fee has nowhere to be saved.",
+          "No store is configured, so the platform fee has nowhere to be saved.",
       })
       return
     }

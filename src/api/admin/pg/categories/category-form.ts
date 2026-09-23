@@ -149,7 +149,7 @@ export function planMove(
 export function deleteBlockedReason(productCount: number): string | null {
   if (productCount === 0) return null
   const noun = productCount === 1 ? "1 product" : `${productCount} products`
-  return `This category still has ${noun}. Move or delete them first — deleting the category would leave them uncategorized and hidden from the storefront.`
+  return `This category still has ${noun}. Move or delete them first. Deleting the category would leave them uncategorized and hidden from the storefront.`
 }
 
 export type AdminCategory = {

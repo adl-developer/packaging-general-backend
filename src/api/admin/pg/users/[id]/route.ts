@@ -61,7 +61,7 @@ export async function PATCH(
   if ("email" in body) {
     res.status(400).json({
       message:
-        "A user's email can't be changed here — it is their sign-in identity. Remove the account and invite the new address instead.",
+        "A user's email can't be changed here because it is their sign-in identity. Remove the account and invite the new address instead.",
     })
     return
   }
@@ -212,7 +212,7 @@ export async function DELETE(
     if (countOtherSuperAdmins(allUsers, targetId, superAdminEmails) <= 0) {
       res.status(400).json({
         message:
-          "This is the last super admin — removing them would leave nobody able to manage the team. Promote another user to super admin first.",
+          "This is the last super admin. Removing them would leave nobody able to manage the team. Promote another user to super admin first.",
       })
       return
     }

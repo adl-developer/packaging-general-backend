@@ -51,7 +51,7 @@ export async function DELETE(
   if (invite.accepted) {
     res.status(409).json({
       message:
-        "This invite has already been accepted — the account exists. Remove the user instead.",
+        "This invite has already been accepted and the account exists. Remove the user instead.",
     })
     return
   }

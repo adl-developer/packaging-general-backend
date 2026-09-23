@@ -62,7 +62,7 @@ export class VariantNotStockManagedError extends MedusaError {
   constructor(variantId: string) {
     super(
       MedusaError.Types.NOT_FOUND,
-      `Variant ${variantId} has no inventory item — it is not stock-managed.`
+      `Variant ${variantId} has no inventory item, so it is not stock-managed.`
     )
     this.name = "VariantNotStockManagedError"
   }
@@ -108,7 +108,7 @@ export async function resolveVariantInventory(
     // route must NOT treat it as a silently-skippable case.
     throw new MedusaError(
       MedusaError.Types.NOT_FOUND,
-      "No stock location exists — seed the store before managing inventory."
+      "No stock location exists. Seed the store before managing inventory."
     )
   }
 

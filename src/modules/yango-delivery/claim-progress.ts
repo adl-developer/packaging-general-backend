@@ -69,7 +69,7 @@ export function summarizeClaim(claim: Claim, now: Date = new Date()): ClaimProgr
 
 /** Where the courier is, in the operator's words, by claim status. */
 const STAGE_TEXT: Partial<Record<ClaimStatus, string>> = {
-  accepted: "Booked — Yango will assign a courier close to the pickup time",
+  accepted: "Booked: Yango will assign a courier close to the pickup time",
   performer_lookup: "Searching for a courier",
   performer_draft: "Searching for a courier",
   performer_found: "heading to your pickup",

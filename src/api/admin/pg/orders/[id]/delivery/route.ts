@@ -106,7 +106,7 @@ export async function POST(
   ])
   if (assignment.stage === "cancelled") {
     res.status(400).json({
-      message: "This order is cancelled — delivery cannot be set up.",
+      message: "This order is cancelled, so delivery cannot be set up.",
     })
     return
   }
@@ -121,7 +121,7 @@ export async function POST(
   if (fulfillment === "pickup") {
     res.status(409).json({
       message:
-        "This is a pickup order — the customer collects it, so there is no delivery to set up.",
+        "This is a pickup order. The customer collects it, so there is no delivery to set up.",
     })
     return
   }
@@ -163,7 +163,7 @@ export async function POST(
     if (decideBookingStart(assignment, () => "").mode !== "create") {
       res.status(409).json({
         message:
-          "A courier is booked against the current pin — cancel the booking before moving it.",
+          "A courier is booked against the current pin. Cancel the booking before moving it.",
       })
       return
     }
@@ -283,7 +283,7 @@ export async function POST(
     if (!dest) {
       res.status(400).json({
         message:
-          "This order has no delivery map pin — Yango cannot geocode an address. Add coordinates first.",
+          "This order has no delivery map pin, and Yango cannot geocode an address. Add coordinates first.",
       })
       return
     }
@@ -489,7 +489,7 @@ export async function POST(
             status: 409,
             body: {
               message:
-                "The courier already has the items — this booking can only be cancelled through Yango support.",
+                "The courier already has the items, so this booking can only be cancelled through Yango support.",
             },
           }
         }
@@ -499,7 +499,7 @@ export async function POST(
             status: 409,
             body: {
               message: decision.changed
-                ? `The cancellation fee has changed to ${formatFee(decision.fee)} since you were asked — confirm again to proceed.`
+                ? `The cancellation fee has changed to ${formatFee(decision.fee)} since you were asked. Confirm again to proceed.`
                 : `Cancelling now incurs a fee of ${formatFee(decision.fee)}.`,
               requires_acknowledgement: true,
               fee_changed: decision.changed,
@@ -635,9 +635,9 @@ function yangoMessage(req: AuthenticatedMedusaRequest, e: unknown): string {
     // into their own sentences and supply the full stop.
     const KNOWN: Record<string, string> = {
       "errors.suitable_offer_not_found":
-        "Yango has no courier offer for this route right now — the corporate account may not be fully activated yet",
+        "Yango has no courier offer for this route right now; the corporate account may not be fully activated yet",
       "estimating.claim.no_zone_id":
-        "Yango does not serve one of these locations — check both map pins",
+        "Yango does not serve one of these locations; check both map pins",
     }
     if (code && KNOWN[code]) return KNOWN[code]
     // A 400 from Yango is a parse/validation error whose `message` names the
@@ -656,5 +656,5 @@ function yangoMessage(req: AuthenticatedMedusaRequest, e: unknown): string {
         e instanceof Error ? (e.stack ?? e.message) : String(e)
       }`
     )
-  return "The delivery request failed on our side — nothing was booked or cancelled. Try again, and contact support if it keeps happening."
+  return "The delivery request failed on our side. Nothing was booked or cancelled. Try again, and contact support if it keeps happening."
 }

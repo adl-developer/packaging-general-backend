@@ -21,14 +21,14 @@ export function accountWelcomeEmail(opts: {
   const site = siteUrl()
   const subject = "Welcome to Packaging General 🎉"
   const preheader =
-    "You're all set! Place orders, track production and deliveries, download invoices, and reorder — all from one place."
+    "You're all set! Place orders, track production and deliveries, download invoices, and reorder from one place."
 
   const bodyHtml = `
     ${eyebrow(opts.firstName ? `Hello, ${opts.firstName}` : "Hello")}
     ${heading("Welcome to Packaging General 🎉")}
     ${divider(20)}
     ${paragraph(
-      `<strong>You&#39;re all set!</strong> Your account is now active. You can place packaging orders, track production and deliveries, download invoices, save delivery addresses, and reorder previous jobs — all from one place. We&#39;re excited to help your business grow.`
+      `<strong>You&#39;re all set!</strong> Your account is now active. You can place packaging orders, track production and deliveries, download invoices, save delivery addresses, and reorder previous jobs, all from one place. We&#39;re excited to help your business grow.`
     )}
     ${ctaButtons(
       { label: "Start Your First Order", url: `${site}/products` },
@@ -40,7 +40,7 @@ export function accountWelcomeEmail(opts: {
     (opts.firstName ? `Hello, ${opts.firstName}.\n\n` : "") +
     "You're all set! Your account is now active. You can place packaging " +
     "orders, track production and deliveries, download invoices, save " +
-    "delivery addresses, and reorder previous jobs — all from one place. " +
+    "delivery addresses, and reorder previous jobs, all from one place. " +
     "We're excited to help your business grow."
 
   return {

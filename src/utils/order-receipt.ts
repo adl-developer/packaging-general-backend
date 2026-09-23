@@ -151,7 +151,7 @@ export type OrderReceipt = {
   items: InvoiceItemLine[]
   breakdown: ChargeBreakdown
   currency_code: string
-  /** GRA e-invoicing fields — all "—" until GRA onboarding issues real data. */
+  /** GRA e-invoicing fields — all "-" until GRA onboarding issues real data. */
   evat: InvoiceEvat
   /** Opaque tracking link (`?t=…`). */
   track_url: string
@@ -169,6 +169,10 @@ const receiptDateFmt = new Intl.DateTimeFormat("en-GH", {
   year: "numeric",
 })
 
+/** Option values that mean "not applicable". Stored catalogue data may still
+ *  carry the legacy em dash (U+2014), so both spellings are ignored. */
+const PLACEHOLDER_OPTION_VALUES = new Set(["-", "—"])
+
 /** "Standard • Kraft • No Printing" — the variant options, as shown on screen. */
 export function receiptItemSpecs(item: ReceiptOrderItem): string | null {
   const options: Record<string, string> = {}
@@ -176,7 +180,7 @@ export function receiptItemSpecs(item: ReceiptOrderItem): string | null {
     if (o?.option?.title && o?.value) options[o.option.title] = o.value
   }
   const specs = [options["Size"], options["Material"], options["Printing"]]
-    .filter((s): s is string => Boolean(s) && s !== "—")
+    .filter((s): s is string => Boolean(s) && !PLACEHOLDER_OPTION_VALUES.has(s))
     .join(" • ")
   return specs || item.variant_title || null
 }

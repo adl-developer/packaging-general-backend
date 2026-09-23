@@ -66,7 +66,7 @@ export async function POST(
   if (!channels[0] || !profiles[0]) {
     res.status(503).json({
       message:
-        "The store is missing its sales channel or shipping profile — run the Ghana seed before creating products.",
+        "The store is missing its sales channel or shipping profile. Run the Ghana seed before creating products.",
     })
     return
   }

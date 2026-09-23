@@ -30,8 +30,8 @@ export async function POST(
       typeof raw === "string" && raw.trim().length > NOTE_MAX_LENGTH
     res.status(400).json({
       message: tooLong
-        ? `This note is ${raw.trim().length.toLocaleString()} characters — the limit is ${NOTE_MAX_LENGTH.toLocaleString()}. Shorten it and try again.`
-        : "A note is required — enter some text before saving.",
+        ? `This note is ${raw.trim().length.toLocaleString()} characters, but the limit is ${NOTE_MAX_LENGTH.toLocaleString()}. Shorten it and try again.`
+        : "A note is required. Enter some text before saving.",
     })
     return
   }

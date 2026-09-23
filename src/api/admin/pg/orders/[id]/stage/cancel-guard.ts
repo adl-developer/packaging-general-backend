@@ -47,13 +47,13 @@ const EPSILON = 0.005
 
 export const CANCEL_BLOCKED_CAPTURED =
   "This order has been paid, so cancelling it is a refund decision. Open the " +
-  "order and use Cancel Order — it lets you choose a full, partial or no " +
+  "order and use Cancel Order, which lets you choose a full, partial or no " +
   "refund, records the reason, and moves the stage for you."
 
 export const CANCEL_BLOCKED_UNREADABLE =
   "This order's payment figures could not be read, so we cannot tell whether " +
-  "cancelling would move money. Cancelling is blocked rather than guessed — " +
-  "open the order and check its payment details."
+  "cancelling would move money. Cancelling is blocked rather than guessed. " +
+  "Open the order and check its payment details."
 
 export function checkOrderCancelAllowed(
   input: CancelGuardInput
