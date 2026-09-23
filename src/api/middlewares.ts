@@ -17,6 +17,7 @@ import { emailVerificationMiddlewares } from "./store/email-verification/middlew
 import { feedbackMiddlewares } from "./store/feedback/middlewares";
 import { orderCompletionFailedMiddlewares } from "./store/order-completion-failed/middlewares";
 import { orderLookupMiddlewares } from "./store/order-lookup/middlewares";
+import { revalidatePromotionsMiddlewares } from "./utils/revalidate-promotions";
 import { createRateLimiter } from "./utils/rate-limit";
 import { rejectRevokedTokens } from "./utils/token-denylist";
 
@@ -153,6 +154,7 @@ export default defineMiddlewares({
     ...accountMiddlewares,
     ...emailVerificationMiddlewares,
     ...feedbackMiddlewares,
+    ...revalidatePromotionsMiddlewares,
     {
       matcher: "/auth/customer/emailpass",
       method: "POST",
