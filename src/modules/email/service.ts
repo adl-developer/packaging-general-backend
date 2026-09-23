@@ -24,6 +24,7 @@ import { staffPasswordResetEmail } from "./templates/staff-password-reset"
 import { renderStockAlertEmail } from "./templates/stock-alert"
 import { userInviteEmail } from "./templates/user-invite"
 import { verifyEmailEmail } from "./templates/verify-email"
+import type { ChargeBreakdown } from "../../utils/charge-breakdown"
 
 type Deps = { logger?: Logger }
 
@@ -334,6 +335,8 @@ class EmailModuleService {
     tax_total?: number
     discount_total?: number
     total: number
+    /** The charge ladder; derived from the fields above when absent. */
+    breakdown?: ChargeBreakdown | null
     currency_code: string
     shipping_address?: OrderAddress | null
     /** Opaque tracking link — no email/order number in the URL. */

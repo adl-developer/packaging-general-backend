@@ -61,11 +61,18 @@ const order: ReceiptOrder = {
   created_at: "2026-07-27T10:00:00.000Z",
   email: "ama@example.com",
   currency_code: "ghs",
-  item_total: 1025,
-  shipping_total: 30,
+  // Realistic Medusa totals (20% on goods + fee + delivery): the *_total
+  // fields INCLUDE tax, the *_subtotal ones don't. The old fixture put
+  // before-tax numbers in the *_total fields, which is how the receipt's
+  // tax-counted-twice bug went unnoticed.
+  item_total: 1230,
+  shipping_total: 36,
   tax_total: 211,
   discount_total: 0,
   total: 1266,
+  item_subtotal: 1025,
+  shipping_subtotal: 30,
+  discount_subtotal: 0,
   items: [goodsLine, feeLine],
   shipping_address: {
     first_name: "Ama",
@@ -100,10 +107,9 @@ describe("RECEIPT_ORDER_FIELDS", () => {
 
   it("requests every total the breakdown foots from", () => {
     for (const f of [
-      "item_total",
-      "shipping_total",
-      "tax_total",
-      "discount_total",
+      "item_subtotal",
+      "shipping_subtotal",
+      "discount_subtotal",
       "total",
     ]) {
       expect(RECEIPT_ORDER_FIELDS).toContain(f)

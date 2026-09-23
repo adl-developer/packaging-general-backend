@@ -13,7 +13,9 @@ import { fulfillmentMethodOf } from "../utils/pickup"
 import { listPickupOptionIds, loadPickupPoint } from "../utils/pickup-options"
 import { buildTrackUrl } from "../utils/order-tracking-token"
 import { primaryFrontendUrl } from "../utils/frontend-url"
-import { isPlatformFeeLine } from "../utils/platform-fee-config"
+import { isPlatformFeeLine, orderPlatformFeeTotal } from "../utils/platform-fee-config"
+import { chargeBreakdownFromTotals } from "../utils/charge-breakdown"
+import { getConfiguredLevies } from "../utils/levy-config"
 
 /**
  * Customer-facing order-status EMAIL — the email twin of order-status-sms.
@@ -71,6 +73,10 @@ export default async function orderStatusEmailHandler({
       "email",
       "metadata",
       "total",
+      // Before-tax figures for the charge breakdown (utils/charge-breakdown.ts).
+      "item_subtotal",
+      "shipping_subtotal",
+      "discount_subtotal",
       "currency_code",
       "shipping_address.first_name",
       "customer.first_name",
@@ -83,6 +89,9 @@ export default async function orderStatusEmailHandler({
       "items.variant_title",
       "items.thumbnail",
       "items.detail.quantity",
+      // The platform fee's charged amount (orderPlatformFeeTotal).
+      "items.unit_price",
+      "items.detail.unit_price",
       // Load-bearing for `total`: unselected, a tax-inclusive line is re-taxed.
       "items.is_tax_inclusive",
       // The "Delivery Option" row. ⚠ Selecting any shipping_methods field
@@ -183,6 +192,15 @@ export default async function orderStatusEmailHandler({
       })),
     quantity_label: totalUnits > 0 ? `${totalUnits} units` : null,
     total: order.total != null ? Number(order.total) : null,
+    breakdown: chargeBreakdownFromTotals(
+      order as any,
+      {
+        platformFee: orderPlatformFeeTotal(order.items as any),
+        method,
+        deliveryLabel: order.shipping_methods?.[0]?.name ?? null,
+      },
+      await getConfiguredLevies(query as any)
+    ),
     currency_code: order.currency_code || null,
     refund_amount: refundAmount,
   })

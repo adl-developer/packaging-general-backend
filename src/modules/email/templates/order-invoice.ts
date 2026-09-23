@@ -12,9 +12,9 @@ import {
   paragraph,
   renderBrandedEmail,
   renderPlainText,
-  TotalsLine,
+  chargeTotalsLines,
 } from "./base"
-import { InvoiceBreakdown } from "../../../utils/invoice-breakdown"
+import type { ChargeBreakdown } from "../../../utils/charge-breakdown"
 
 /**
  * The emailed receipt — the "Email Receipt" button in the storefront's
@@ -84,12 +84,12 @@ export const EVAT_PENDING: InvoiceEvat = {
 export type OrderInvoiceEmailOptions = {
   /** Formatted customer-facing number, e.g. "PG-2026-019". */
   order_number: string
-  /** "pickup" labels the fee row "Pickup" (self-pickup, 2026-09-22). */
+  /** Kept for callers; the "Pickup" row now comes from `breakdown.rows`. */
   fulfillment_method?: "delivery" | "pickup" | null
   invoice_date: string
   bill_to: InvoiceBillTo
   items: InvoiceItemLine[]
-  breakdown: InvoiceBreakdown
+  breakdown: ChargeBreakdown
   currency_code: string
   evat?: InvoiceEvat
   /** Opaque tracking link (`?t=…`). */
@@ -161,7 +161,7 @@ function totalCard(amountLabel: string): string {
               </td>
             </tr>
           </table>
-          <p style="margin:8px 0 0 0;font-family:${FONT};font-size:11px;line-height:17px;color:${C.muted};">Includes all applicable taxes and fees</p>`)
+`)
 }
 
 /** E-VAT receipt block + the inline QR. */
@@ -227,24 +227,10 @@ export function orderInvoiceEmail(opts: OrderInvoiceEmailOptions) {
   const fmt = (n: number) => formatMoney(n, opts.currency_code)
   const subject = `Receipt ${opts.order_number} — Packaging General`
 
-  // Same order and labels as the dialog's charge column.
-  const totalsLines: TotalsLine[] = [
-    { label: "Subtotal", value: fmt(b.subtotal) },
-    { label: "Platform Fee", value: fmt(b.platformFee) },
-    {
-      label: opts.fulfillment_method === "pickup" ? "Pickup" : "Delivery Fee",
-      value: fmt(b.deliveryFee),
-    },
-  ]
-  if (b.discount > 0) {
-    totalsLines.push({ label: "Discount", value: `−${fmt(b.discount)}` })
-  }
-  totalsLines.push(
-    { label: "Total Before Tax", value: fmt(b.totalBeforeTax), strong: true },
-    { label: "VAT (15%)", value: fmt(b.vat) },
-    { label: "NHIL (2.5%)", value: fmt(b.nhil) },
-    { label: "GETFund (2.5%)", value: fmt(b.getfund) }
-  )
+  // The shared ladder (utils/charge-breakdown.ts): before-tax lines, then
+  // each levy with its configured rate, zero lines hidden — the same rows the
+  // tracking page, the admin and every other email show.
+  const totalsLines = chargeTotalsLines(b.rows, fmt).lines
 
   // No grand-total row here — the Total Amount card below carries it, so the
   // same figure isn't printed twice back to back.
@@ -303,8 +289,7 @@ export function orderInvoiceEmail(opts: OrderInvoiceEmailOptions) {
       .join("\n") +
     "\n\n" +
     totalsLines.map((l) => `${l.label}: ${l.value}`).join("\n") +
-    `\nTOTAL AMOUNT: ${fmt(b.total)}\n` +
-    "Includes all applicable taxes and fees.\n\n" +
+    `\nTOTAL AMOUNT: ${fmt(b.total)}\n\n` +
     "E-VAT RECEIPT INFORMATION\n" +
     `  SDC ID: ${evat.sdcId}\n` +
     `  Receipt Number: ${evat.receiptNumber}\n` +

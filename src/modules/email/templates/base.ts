@@ -1,4 +1,5 @@
 import { primaryFrontendUrl } from "../../../utils/frontend-url"
+import type { ChargeRow } from "../../../utils/charge-breakdown"
 /**
  * Branded responsive email layout for Packaging General.
  *
@@ -247,6 +248,33 @@ export type TotalsLine = {
   value: string
   /** Renders bold above a rule — a subtotal boundary, e.g. "Total Before Tax". */
   strong?: boolean
+}
+
+/**
+ * The charge ladder (`utils/charge-breakdown.ts`) as email totals lines —
+ * Subtotal → Discount → Delivery → Platform Fee → VAT → NHIL → GETFund —
+ * plus the Total row separately, labelled by the caller ("Total Paid",
+ * "Order Total"). Every email that shows money renders through this, so they
+ * can't drift from each other or from the tracking page.
+ */
+export function chargeTotalsLines(
+  rows: readonly ChargeRow[],
+  fmt: (n: number) => string,
+  totalLabel = "Total"
+): { lines: TotalsLine[]; total: TotalsLine | null } {
+  const lines: TotalsLine[] = []
+  let total: TotalsLine | null = null
+  for (const r of rows) {
+    if (r.key === "total") {
+      total = { label: totalLabel, value: fmt(r.amount) }
+      continue
+    }
+    lines.push({
+      label: r.label,
+      value: r.free ? "Free" : r.negative ? `−${fmt(r.amount)}` : fmt(r.amount),
+    })
+  }
+  return { lines, total }
 }
 
 /**

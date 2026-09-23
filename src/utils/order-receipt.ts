@@ -5,7 +5,7 @@ import {
   type InvoiceEvat,
   type InvoiceItemLine,
 } from "../modules/email/templates/order-invoice"
-import { type InvoiceBreakdown, invoiceBreakdown } from "./invoice-breakdown"
+import { type ChargeBreakdown, chargeBreakdownFromTotals } from "./charge-breakdown"
 import { getConfiguredLevies } from "./levy-config"
 import {
   ORDER_ITEM_DETAIL_FIELDS,
@@ -16,7 +16,7 @@ import { formatOrderNumber } from "./order-number"
 import { isPlatformFeeLine, orderPlatformFeeTotal } from "./platform-fee-config"
 import { buildInvoiceUrl, buildTrackUrl } from "./order-tracking-token"
 import type { FulfillmentMethod } from "./pickup"
-import { loadOrderFulfillmentMethod, type GraphQuery } from "./pickup-options"
+import { loadOrderShipping, type GraphQuery } from "./pickup-options"
 
 /**
  * The customer's RECEIPT — assembled once, consumed everywhere.
@@ -30,7 +30,7 @@ import { loadOrderFulfillmentMethod, type GraphQuery } from "./pickup-options"
  *
  * (2) and (3) build from this module. (1) still shapes its own payload in the
  * storefront repo — separate repos can't share a module — but it consumes the
- * same `invoiceBreakdown` maths, and the rules that make the arithmetic right
+ * same `chargeBreakdown` ladder, and the rules that make the arithmetic right
  * are documented in one place now instead of three.
  *
  * ⚠ NAMING: the customer-facing copy says "Receipt" everywhere (2026-08-11),
@@ -60,6 +60,11 @@ export const RECEIPT_ORDER_FIELDS: string[] = [
   "tax_total",
   "discount_total",
   "total",
+  // The BEFORE-tax figures the charge ladder is built from — the *_total
+  // fields above include tax (see utils/charge-breakdown.ts).
+  "item_subtotal",
+  "shipping_subtotal",
+  "discount_subtotal",
   "items.title",
   "items.product_title",
   "items.product_handle",
@@ -119,6 +124,9 @@ export type ReceiptOrder = {
   tax_total?: number
   discount_total?: number
   total?: number
+  item_subtotal?: number
+  shipping_subtotal?: number
+  discount_subtotal?: number
   items?: ReceiptOrderItem[] | null
   shipping_address?: {
     first_name?: string
@@ -140,7 +148,7 @@ export type OrderReceipt = {
   bill_to: InvoiceBillTo
   /** Every charged line EXCEPT the platform fee — see `receiptItems`. */
   items: InvoiceItemLine[]
-  breakdown: InvoiceBreakdown
+  breakdown: ChargeBreakdown
   currency_code: string
   /** GRA e-invoicing fields — all "—" until GRA onboarding issues real data. */
   evat: InvoiceEvat
@@ -180,7 +188,7 @@ export function receiptItemSpecs(item: ReceiptOrderItem): string | null {
  * tax.
  *
  * ⚠ The PLATFORM FEE is the one exception, and for exactly the same reason: it
- * has its own row in the charges column and `invoiceBreakdown` subtracts it
+ * has its own row in the charges column and `chargeBreakdown` subtracts it
  * back out of Subtotal. Leaving it among the lines would show it twice and
  * stop the lines footing to Subtotal — the invariant this comment protects.
  */
@@ -232,25 +240,24 @@ export async function buildOrderReceipt(
   // ⚠ Looked up separately, NOT by adding shipping_methods.* to
   // RECEIPT_ORDER_FIELDS: selecting any shipping_methods field changes how
   // Medusa computes the loaded order's totals (see order-status-email.ts).
-  const [levies, fulfillmentMethod] = await Promise.all([
+  const [levies, shipping] = await Promise.all([
     getConfiguredLevies(
       query as {
         graph: (cfg: Record<string, unknown>) => Promise<{ data: unknown[] }>
       }
     ),
     order.id
-      ? loadOrderFulfillmentMethod(query as unknown as GraphQuery, order.id)
-      : Promise.resolve<FulfillmentMethod>("delivery"),
+      ? loadOrderShipping(query as unknown as GraphQuery, order.id)
+      : Promise.resolve({ method: "delivery" as FulfillmentMethod, name: null }),
   ])
+  const fulfillmentMethod = shipping.method
 
-  const breakdown = invoiceBreakdown(
+  const breakdown = chargeBreakdownFromTotals(
+    order,
     {
-      itemTotal: Number(order.item_total ?? 0),
       platformFee: orderPlatformFeeTotal(order.items),
-      shippingTotal: Number(order.shipping_total ?? 0),
-      taxTotal: Number(order.tax_total ?? 0),
-      discountTotal: Number(order.discount_total ?? 0),
-      total: Number(order.total ?? 0),
+      method: fulfillmentMethod,
+      deliveryLabel: shipping.name,
     },
     levies
   )

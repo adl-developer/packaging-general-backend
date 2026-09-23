@@ -22,8 +22,10 @@ import {
   supportEmail,
   toInvoiceUrl,
   DetailRow,
+  chargeTotalsLines,
 } from "./base"
 import { addressLine } from "../../../utils/pickup"
+import type { ChargeBreakdown } from "../../../utils/charge-breakdown"
 
 /**
  * Order lifecycle status emails.
@@ -70,6 +72,9 @@ export type OrderStatusEmailOptions = {
   quantity_label?: string | null
   /** Order total (delivered → "Total Paid", canceled → "Order Total"). */
   total?: number | null
+  /** The charge ladder (utils/charge-breakdown.ts) — its lines render above
+   *  the total row wherever the total is shown (delivered / cancelled). */
+  breakdown?: ChargeBreakdown | null
   currency_code?: string | null
   /** Status-specific date row: Est. Completion / Estimated Arrival / New ETA / Attempt Date. */
   eta_label?: string | null
@@ -458,6 +463,15 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
   if (opts.eta_label && cfg.etaRowLabel) {
     rows.push({ label: cfg.etaRowLabel, valueHtml: escapeHtml(opts.eta_label) })
   }
+  // Subtotal → Discount → Delivery → Platform Fee → VAT → NHIL → GETFund,
+  // then the big total row — the same ladder as every other email.
+  const chargeLines =
+    cfg.totalRowLabel && opts.total != null && opts.breakdown
+      ? chargeTotalsLines(opts.breakdown.rows, fmt).lines
+      : []
+  for (const l of chargeLines) {
+    rows.push({ label: l.label, valueHtml: escapeHtml(l.value) })
+  }
   if (cfg.totalRowLabel && opts.total != null) {
     rows.push({ label: cfg.totalRowLabel, valueHtml: escapeHtml(fmt(opts.total)), big: true })
   }
@@ -514,6 +528,7 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
       (products.length === 1 && opts.quantity_label && products[0].quantity == null
         ? `\nQuantity: ${opts.quantity_label}`
         : "") +
+      chargeLines.map((l) => `\n${l.label}: ${l.value}`).join("") +
       (cfg.totalRowLabel && opts.total != null
         ? `\n${cfg.totalRowLabel}: ${fmt(opts.total)}`
         : "") +

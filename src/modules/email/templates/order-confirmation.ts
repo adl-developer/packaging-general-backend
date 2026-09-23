@@ -17,8 +17,9 @@ import {
   statusBadge,
   siteUrl,
   toInvoiceUrl,
-  TotalsLine,
+  chargeTotalsLines,
 } from "./base"
+import { type ChargeBreakdown, chargeBreakdown } from "../../../utils/charge-breakdown"
 
 export type OrderItemLine = {
   title: string
@@ -65,6 +66,9 @@ export function orderConfirmationEmail(opts: {
   tax_total?: number
   discount_total?: number
   total: number
+  /** The charge ladder (utils/charge-breakdown.ts). When absent — an older
+   *  caller — it is derived from the fields above with the statutory split. */
+  breakdown?: ChargeBreakdown | null
   currency_code: string
   shipping_address?: OrderAddress | null
   /** Opaque tracking link (see utils/order-tracking-token.ts) — carries no
@@ -99,29 +103,25 @@ export function orderConfirmationEmail(opts: {
     { label: feeLabel, value: opts.delivery_method || "—" },
   ])
 
-  // One tax line, exactly as the backend charges it — the flat
-  // "Ghana VAT + Levies" 20% rate (Act 1151), no decorative split.
-  const taxLines: TotalsLine[] = []
-  if (opts.tax_total != null && opts.tax_total > 0) {
-    taxLines.push({ label: "VAT & Levies", value: fmt(opts.tax_total) })
-  }
-
-  const totalsLines: TotalsLine[] = [{ label: "Subtotal", value: fmt(opts.subtotal) }]
-  // Beside the levies and delivery — the family it belongs to — never among
-  // the product rows above.
-  if (opts.platform_fee != null && opts.platform_fee > 0) {
-    totalsLines.push({ label: "Platform Fee", value: fmt(opts.platform_fee) })
-  }
-  if (opts.discount_total != null && opts.discount_total > 0) {
-    totalsLines.push({ label: "Discount", value: `−${fmt(opts.discount_total)}` })
-  }
-  totalsLines.push(...taxLines)
-  if (opts.shipping_total != null) {
-    totalsLines.push({
-      label: feeLabel,
-      value: opts.shipping_total > 0 ? fmt(opts.shipping_total) : "Free",
+  // The shared charge ladder (client, 2026-09-23): Subtotal → Discount →
+  // Delivery → Platform Fee → VAT → NHIL → GETFund, each levy on its own line
+  // — the same rows as the receipt, the tracking page and the admin.
+  const breakdown =
+    opts.breakdown ??
+    chargeBreakdown({
+      itemSubtotal: opts.subtotal + (opts.platform_fee ?? 0),
+      platformFee: opts.platform_fee ?? 0,
+      shippingSubtotal: opts.shipping_total ?? 0,
+      discountSubtotal: opts.discount_total ?? 0,
+      total: opts.total,
+      method: isPickup ? "pickup" : "delivery",
+      deliveryLabel: opts.delivery_method ?? null,
     })
-  }
+  const { lines: totalsLines, total: totalLine } = chargeTotalsLines(
+    breakdown.rows,
+    fmt,
+    "Total Paid"
+  )
 
   // Receipt-style itemized table: one row per product (thumbnail + title +
   // variant subline · QTY · UNIT · AMOUNT) followed by the totals breakdown.
@@ -134,7 +134,7 @@ export function orderConfirmationEmail(opts: {
       thumbnail: i.thumbnail,
     })),
     fmt,
-    totals: { lines: totalsLines, total: { label: "Total Paid", value: fmt(opts.total) } },
+    totals: { lines: totalsLines, total: totalLine },
   })
 
   // "Amara Mensah · 14 Independence Ave, Accra, Ghana"
@@ -203,14 +203,8 @@ export function orderConfirmationEmail(opts: {
           `  • ${i.title}${i.variant ? ` (${i.variant})` : ""} — Qty ${i.quantity} — ${fmt(i.unit_price * i.quantity)}`
       )
       .join("\n") +
-    `\nSubtotal: ${fmt(opts.subtotal)}` +
-    (opts.platform_fee ? `\nPlatform Fee: ${fmt(opts.platform_fee)}` : "") +
-    (opts.discount_total ? `\nDiscount: −${fmt(opts.discount_total)}` : "") +
-    taxLines.map((l) => `\n${l.label}: ${l.value}`).join("") +
-    (opts.shipping_total != null
-      ? `\n${feeLabel}: ${opts.shipping_total > 0 ? fmt(opts.shipping_total) : "Free"}`
-      : "") +
-    `\nTotal Paid: ${fmt(opts.total)}`
+    totalsLines.map((l) => `\n${l.label}: ${l.value}`).join("") +
+    (totalLine ? `\n${totalLine.label}: ${totalLine.value}` : "")
 
   return {
     subject,

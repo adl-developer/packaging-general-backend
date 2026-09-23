@@ -5,6 +5,7 @@ import {
   readLegalDoc,
 } from "../../admin/pg/settings/site-content"
 import { readAbout } from "../../admin/pg/settings/about"
+import { getConfiguredLevies } from "../../../utils/levy-config"
 
 /**
  * GET /store/site-content
@@ -25,10 +26,10 @@ import { readAbout } from "../../admin/pg/settings/about"
  */
 export async function GET(req: MedusaRequest, res: MedusaResponse) {
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
-  const { data: stores } = await query.graph({
-    entity: "store",
-    fields: ["id", "metadata"],
-  })
+  const [{ data: stores }, levies] = await Promise.all([
+    query.graph({ entity: "store", fields: ["id", "metadata"] }),
+    getConfiguredLevies(query as any),
+  ])
   const metadata =
     (stores[0]?.metadata as Record<string, unknown> | null) ?? null
 
@@ -40,5 +41,10 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     // The about defaults ARE the live page (no dual-render rule like the
     // legal documents) — the storefront renders whatever comes back here.
     about: readAbout(metadata),
+    // The configured VAT/NHIL/GETFund split (percentage points), so the cart
+    // and checkout itemise each levy the same way the order documents do.
+    // Rides here because a Settings → Platform save already refreshes the
+    // storefront's site-content cache (client, 2026-09-23).
+    levies,
   })
 }

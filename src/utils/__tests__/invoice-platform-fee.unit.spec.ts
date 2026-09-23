@@ -1,5 +1,5 @@
 import { PLATFORM_FEE_ITEM_FLAG } from "../../api/admin/pg/settings/platform-fee"
-import { invoiceBreakdown } from "../invoice-breakdown"
+import { chargeBreakdown } from "../charge-breakdown"
 import { orderPlatformFeeTotal } from "../platform-fee-config"
 
 /**
@@ -46,67 +46,44 @@ describe("orderPlatformFeeTotal", () => {
   })
 })
 
-describe("invoiceBreakdown with a platform fee", () => {
-  // A concrete order: GH₵1,000 goods + GH₵25 fee + GH₵30 delivery, taxed 20%
-  // on the goods-plus-fee (1,025 × 0.2 = 205).
+describe("chargeBreakdown with a platform fee", () => {
+  // GH₵1,000 goods + GH₵25 fee + GH₵30 delivery, taxed 20% on all of it:
+  // (1,000 + 25 + 30) × 0.2 = 211 → total 1,266.
   const totals = {
-    itemTotal: 1025, // ⚠ goods AND fee — that is what item_total means
+    itemSubtotal: 1025, // ⚠ goods AND fee — the fee is a line item
     platformFee: 25,
-    shippingTotal: 30,
-    taxTotal: 205,
-    total: 1260,
+    shippingSubtotal: 30,
+    total: 1266,
   }
 
   it("takes the fee back out of Subtotal", () => {
-    const b = invoiceBreakdown(totals)
+    const b = chargeBreakdown(totals)
     expect(b.subtotal).toBe(1000)
     expect(b.platformFee).toBe(25)
   })
 
-  it("keeps the charge column footing to the total", () => {
-    const b = invoiceBreakdown(totals)
-    expect(
-      Math.round(
-        (b.subtotal + b.platformFee + b.deliveryFee - b.discount) * 100
-      ) / 100
-    ).toBe(b.totalBeforeTax)
-    expect(Math.round((b.totalBeforeTax + b.taxTotal) * 100) / 100).toBe(
-      b.total
-    )
+  it("keeps the ladder footing to the total", () => {
+    const b = chargeBreakdown(totals)
+    expect(b.totalBeforeTax).toBe(1055)
+    expect(b.taxTotal).toBe(211)
+    expect(Math.round((b.totalBeforeTax + b.taxTotal) * 100) / 100).toBe(b.total)
+    expect(Math.round((b.vat + b.nhil + b.getfund) * 100) / 100).toBe(b.taxTotal)
   })
 
-  it("still itemises the levies to exactly the tax charged", () => {
-    const b = invoiceBreakdown(totals)
-    expect(Math.round((b.vat + b.nhil + b.getfund) * 100) / 100).toBe(
-      b.taxTotal
-    )
-  })
-
-  // Every order placed before the fee shipped omits the field entirely.
-  it("behaves exactly as before when no fee is passed", () => {
-    const b = invoiceBreakdown({
-      itemTotal: 1000,
-      shippingTotal: 30,
-      taxTotal: 206,
-      total: 1236,
-    })
+  // Every order placed before the fee shipped has no fee line.
+  it("shows no fee row when no fee was charged", () => {
+    const b = chargeBreakdown({ itemSubtotal: 1000, shippingSubtotal: 30, total: 1236 })
     expect(b.subtotal).toBe(1000)
     expect(b.platformFee).toBe(0)
+    expect(b.rows.some((r) => r.key === "platform_fee")).toBe(false)
   })
 
   it("absorbs a discount without breaking the footing", () => {
-    const b = invoiceBreakdown({
-      itemTotal: 1025,
-      platformFee: 25,
-      shippingTotal: 30,
-      discountTotal: 100,
-      taxTotal: 185,
-      total: 1140,
-    })
+    // (1,000 − 100 + 25 + 30) × 1.2 = 1,146
+    const b = chargeBreakdown({ ...totals, discountSubtotal: 100, total: 1146 })
     expect(b.subtotal).toBe(1000)
-    expect(b.platformFee).toBe(25)
-    expect(Math.round((b.totalBeforeTax + b.taxTotal) * 100) / 100).toBe(
-      b.total
-    )
+    expect(b.discount).toBe(100)
+    expect(b.taxTotal).toBe(191)
+    expect(Math.round((b.totalBeforeTax + b.taxTotal) * 100) / 100).toBe(b.total)
   })
 })

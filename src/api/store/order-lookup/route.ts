@@ -37,6 +37,7 @@ import {
 import { ORDER_OPS_MODULE } from "../../../modules/order-ops";
 import { currentStepFor } from "./current-step";
 import type OrderOpsModuleService from "../../../modules/order-ops/service";
+import { chargeBreakdownFromTotals } from "../../../utils/charge-breakdown";
 
 /**
  * GET /store/order-lookup?t=<token>
@@ -74,6 +75,10 @@ export async function GET(
     "tax_total",
     "shipping_total",
     "discount_total",
+    // Before-tax figures for the charge breakdown (utils/charge-breakdown.ts).
+    "item_subtotal",
+    "shipping_subtotal",
+    "discount_subtotal",
     "items.title",
     "items.product_title",
     "items.product_handle",
@@ -101,6 +106,13 @@ export async function GET(
     "fulfillments.canceled_at",
     "fulfillments.data",
     "shipping_methods.shipping_option_id",
+    "shipping_methods.name",
+    // ⚠ Selecting ANY shipping_methods field loads the relation with only the
+    // selected columns, and Medusa's totals decorator prices delivery off the
+    // loaded `amount` — without these two, delivery reads as 0 in every total
+    // (the PG-2026-027 lesson from order-placed-email.ts).
+    "shipping_methods.amount",
+    "shipping_methods.is_tax_inclusive",
     // Only the fulfillment_method hint is read — never returned to the caller.
     "metadata",
   ];
@@ -228,6 +240,20 @@ export async function GET(
         // double-count it. 0 on every order placed before the fee existed.
         platform_fee_total: orderPlatformFeeTotal(order.items),
       },
+      // The whole charge ladder, ready to render (client, 2026-09-23):
+      // Subtotal → Discount → Delivery → Platform Fee → VAT → NHIL →
+      // GETFund → Total, before-tax lines, zero lines hidden. The tracking
+      // page and receipt dialog render `breakdown.rows` as-is, so they match
+      // the emails and the admin to the pesewa.
+      breakdown: chargeBreakdownFromTotals(
+        order,
+        {
+          platformFee: orderPlatformFeeTotal(order.items),
+          method,
+          deliveryLabel: order.shipping_methods?.[0]?.name ?? null,
+        },
+        levies
+      ),
       // The configured VAT/NHIL/GETFund split, so the storefront's invoice
       // dialog itemises the SAME way the emailed invoice does. It used to
       // hard-code 15/2.5/2.5; once the split became editable from the admin

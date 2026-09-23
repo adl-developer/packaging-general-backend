@@ -25,6 +25,9 @@ import {
   resolveOrderTotal,
 } from "./order-detail"
 import { describeProgress } from "../../../../../modules/yango-delivery/claim-progress"
+import { chargeBreakdownFromTotals } from "../../../../../utils/charge-breakdown"
+import { getConfiguredLevies } from "../../../../../utils/levy-config"
+import { orderPlatformFeeTotal } from "../../../../../utils/platform-fee-config"
 
 const num = (v: unknown): number => {
   const n = Number(v ?? 0)
@@ -76,6 +79,11 @@ export async function GET(
       "shipping_methods.id",
       "shipping_methods.name",
       "shipping_methods.amount",
+      // ⚠ Load-bearing for every total below: Medusa's totals decorator reads
+      // `is_tax_inclusive ?? false` off the LOADED rows, so an unselected
+      // flag re-taxes a tax-inclusive line (PG-2026-027).
+      "shipping_methods.is_tax_inclusive",
+      "items.is_tax_inclusive",
       // Delivery vs pickup (self-pickup, 2026-09-22) — from the charged option.
       "shipping_methods.shipping_option_id",
       "items.id",
@@ -107,6 +115,10 @@ export async function GET(
       "shipping_total",
       "tax_total",
       "total",
+      // Before-tax figures for the charge breakdown (utils/charge-breakdown.ts).
+      "item_subtotal",
+      "shipping_subtotal",
+      "discount_subtotal",
       // ⚠ `Order.summary` is a HasMany relation at the raw query.graph level
       // (see @medusajs/order's order.d.ts + transform-order.js, which itself
       // does `summary?.[0]?.totals` before flattening it for module-service
@@ -146,6 +158,7 @@ export async function GET(
     ),
     listPickupOptionIds(query),
   ])
+  const levies = await getConfiguredLevies(query as any)
   const fulfillmentMethod = fulfillmentMethodOf(
     order.shipping_methods,
     pickupIds,
@@ -261,6 +274,19 @@ export async function GET(
       refunded_total: num(summaryTotals?.refunded_total),
       pending_difference: num(summaryTotals?.pending_difference),
     },
+    // The shared charge ladder (client, 2026-09-23) — Subtotal → Discount →
+    // Delivery → Platform Fee → VAT → NHIL → GETFund → Total, before-tax
+    // lines, zero lines hidden. The portal renders `rows` as-is, so it shows
+    // exactly what the customer's emails and tracking page show.
+    breakdown: chargeBreakdownFromTotals(
+      order as any,
+      {
+        platformFee: orderPlatformFeeTotal(order.items as any),
+        method: fulfillmentMethod,
+        deliveryLabel: order.shipping_methods?.[0]?.name ?? null,
+      },
+      levies
+    ),
     payment: mapPayment(payment, collection),
     payment_collection_id: collection?.id ?? null,
     payment_id: payment?.id ?? null,

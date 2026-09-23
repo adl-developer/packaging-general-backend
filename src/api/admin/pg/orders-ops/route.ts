@@ -16,7 +16,7 @@ import {
   ORDER_ITEM_DETAIL_FIELDS,
   orderItemQuantity,
 } from "../../../../utils/order-items"
-import { isPlatformFeeLine } from "../../../../utils/platform-fee-config"
+import { isPlatformFeeLine, orderPlatformFeeTotal } from "../../../../utils/platform-fee-config"
 import { fulfillmentMethodOf } from "../../../../utils/pickup"
 import { listPickupOptionIds } from "../../../../utils/pickup-options"
 import {
@@ -38,6 +38,8 @@ import {
   parseDateWindow,
 } from "./date-window"
 import { describeProgress } from "../../../../modules/yango-delivery/claim-progress"
+import { chargeBreakdownFromTotals } from "../../../../utils/charge-breakdown"
+import { getConfiguredLevies } from "../../../../utils/levy-config"
 
 /**
  * Orders joined with their ops assignment for the Team Orders admin page
@@ -280,6 +282,10 @@ export async function GET(
       "display_id",
       "created_at",
       "total",
+      // Before-tax figures for the CSV's charge columns (charge-breakdown.ts).
+      "item_subtotal",
+      "shipping_subtotal",
+      "discount_subtotal",
       "currency_code",
       "status",
       "email",
@@ -301,6 +307,14 @@ export async function GET(
       // indistinguishable from a product and lands in the item list below.
       "items.metadata",
       "shipping_methods.amount",
+      // Same rule as the four above, for delivery: without its tax lines and
+      // the tax-inclusive flags, delivery is priced untaxed and `total` falls
+      // short by the delivery's VAT once tax is charged.
+      "shipping_methods.tax_lines.rate",
+      "shipping_methods.adjustments.amount",
+      "shipping_methods.is_tax_inclusive",
+      "shipping_methods.name",
+      "items.is_tax_inclusive",
       // Delivery vs pickup (self-pickup, 2026-09-22): the charged option, with
       // the cart's recorded choice as a fallback hint (see utils/pickup.ts).
       "shipping_methods.shipping_option_id",
@@ -335,6 +349,7 @@ export async function GET(
       : Promise.resolve([]),
     listPickupOptionIds(query),
   ])
+  const levies = await getConfiguredLevies(query as any)
   const byOrder = new Map(assignments.map((a) => [a.order_id, a]))
 
   // "Updated by" (2026-08-18) — the LATEST activity per order, because many
@@ -371,21 +386,42 @@ export async function GET(
     const items = (o.items || []).filter(
       (i): i is NonNullable<typeof i> => i != null && !isPlatformFeeLine(i)
     )
+    const fulfillmentMethod = fulfillmentMethodOf(
+      o.shipping_methods as { shipping_option_id?: string | null }[] | null,
+      pickupIds,
+      (o.metadata as Record<string, unknown> | null)?.fulfillment_method
+    )
+    const b = chargeBreakdownFromTotals(
+      o as any,
+      {
+        platformFee: orderPlatformFeeTotal(o.items as any),
+        method: fulfillmentMethod,
+      },
+      levies
+    )
     return {
       id: o.id,
       display_id: o.display_id,
       order_number: formatOrderNumber(o.display_id, o.created_at, o.id),
       created_at: o.created_at,
       total: Number(o.total || 0),
+      // The charge ladder as plain numbers — the CSV export's columns
+      // (Subtotal, Discount, Delivery, Platform Fee, VAT, NHIL, GETFund).
+      charges: {
+        subtotal: b.subtotal,
+        discount: b.discount,
+        delivery: b.deliveryFee,
+        platform_fee: b.platformFee,
+        vat: b.vat,
+        nhil: b.nhil,
+        getfund: b.getfund,
+        total: b.total,
+      },
       currency_code: o.currency_code,
       native_status: o.status,
       email: o.email,
       stage: (a?.stage ?? "new") as OrderStage,
-      fulfillment_method: fulfillmentMethodOf(
-        o.shipping_methods as { shipping_option_id?: string | null }[] | null,
-        pickupIds,
-        (o.metadata as Record<string, unknown> | null)?.fulfillment_method
-      ),
+      fulfillment_method: fulfillmentMethod,
       assigned_to_id: a?.assigned_to_id ?? null,
       assigned_to_name: a?.assigned_to_name ?? null,
       updated_by_name: latestByOrder.get(o.id)?.actor_name ?? null,

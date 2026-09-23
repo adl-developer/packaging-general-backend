@@ -15,6 +15,8 @@ import {
   isPlatformFeeLine,
   orderPlatformFeeTotal,
 } from "../utils/platform-fee-config"
+import { chargeBreakdownFromTotals } from "../utils/charge-breakdown"
+import { getConfiguredLevies } from "../utils/levy-config"
 
 export default async function orderPlacedEmailHandler({
   event: { data },
@@ -45,6 +47,8 @@ export default async function orderPlacedEmailHandler({
       "shipping_subtotal",
       "tax_total",
       "discount_total",
+      // Before-tax discount — discount_total INCLUDES the discount's tax.
+      "discount_subtotal",
       "total",
       "items.id",
       "items.title",
@@ -109,6 +113,23 @@ export default async function orderPlacedEmailHandler({
   const lastName =
     order.shipping_address?.last_name || order.customer?.last_name || ""
 
+  const fulfillment = fulfillmentMethodOf(
+    order.shipping_methods,
+    await listPickupOptionIds(query),
+    order.metadata?.fulfillment_method
+  )
+  // The shared ladder, split by the CONFIGURED levies — the same rows the
+  // receipt, tracking page and admin show for this order.
+  const breakdown = chargeBreakdownFromTotals(
+    order as any,
+    {
+      platformFee,
+      method: fulfillment,
+      deliveryLabel: order.shipping_methods?.[0]?.name ?? null,
+    },
+    await getConfiguredLevies(query as any)
+  )
+
   await emailSvc.sendOrderConfirmation({
     customer_email: order.email,
     customer_name: `${firstName} ${lastName}`.trim(),
@@ -126,16 +147,13 @@ export default async function orderPlacedEmailHandler({
     platform_fee: platformFee,
     shipping_total: Number(order.shipping_subtotal || 0),
     tax_total: Number(order.tax_total || 0),
-    discount_total: Number(order.discount_total || 0),
+    discount_total: Number(order.discount_subtotal || 0),
     total: Number(order.total || 0),
+    breakdown,
     currency_code: order.currency_code || "ghs",
     shipping_address: order.shipping_address || null,
     track_url: buildTrackUrl(order.id, order.display_id),
-    fulfillment: fulfillmentMethodOf(
-      order.shipping_methods,
-      await listPickupOptionIds(query),
-      order.metadata?.fulfillment_method
-    ),
+    fulfillment,
   })
 }
 
