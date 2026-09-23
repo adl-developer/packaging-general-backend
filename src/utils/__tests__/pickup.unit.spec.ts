@@ -1,4 +1,5 @@
 import {
+  addressLine,
   fulfillmentMethodOf,
   isPickupAvailable,
   isPickupOption,
@@ -59,6 +60,7 @@ describe("pickupPointFrom", () => {
       phone: "0244000000",
       instructions: "Gate 2, ask for Kofi",
       maps_url: "https://maps.google.com/?q=5.63,-0.13",
+      display: "12 Spintex Rd, Accra",
     })
   })
   it("falls back to the courier phone when no pickup phone is set", () => {
@@ -130,5 +132,22 @@ describe("pickupShippingAddress", () => {
 describe("mapsUrl", () => {
   it("is short enough for an SMS", () => {
     expect(mapsUrl(5.63, -0.13)).toBe("https://maps.google.com/?q=5.63,-0.13")
+  })
+})
+
+describe("addressLine", () => {
+  it("appends the city when the address doesn't name it", () => {
+    expect(addressLine("12 Spintex Rd", "Accra")).toBe("12 Spintex Rd, Accra")
+  })
+  it("never repeats a city the address already ends with", () => {
+    expect(
+      addressLine("FON Packaging, Spintex Road, Accra, Ghana", "Accra")
+    ).toBe("FON Packaging, Spintex Road, Accra, Ghana")
+  })
+  it("matches whole words only", () => {
+    expect(addressLine("Accraville Plaza", "Accra")).toBe("Accraville Plaza, Accra")
+  })
+  it("copes with no city", () => {
+    expect(addressLine("12 Spintex Rd", null)).toBe("12 Spintex Rd")
   })
 })

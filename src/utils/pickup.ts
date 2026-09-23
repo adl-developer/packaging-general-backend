@@ -70,6 +70,25 @@ export type PickupPoint = {
   instructions: string | null
   /** Plain Google Maps link to the pin. Short on purpose: it rides in an SMS. */
   maps_url: string
+  /** One-line "address, city" for customers, without repeating the city when
+   *  the saved address already names it (Places addresses usually do). */
+  display: string
+}
+
+/**
+ * "12 Spintex Rd, Accra" — but "…Spintex Road, Accra, Ghana" stays as it is:
+ * Google Places addresses already end in the city, and appending it again
+ * read "…Accra, Ghana, Accra" in the first live test (2026-09-23).
+ */
+export function addressLine(
+  address: string,
+  city: string | null | undefined
+): string {
+  const a = address.trim()
+  const c = (city ?? "").trim()
+  if (!c) return a
+  const words = a.toLowerCase().split(/[^a-z0-9]+/)
+  return words.includes(c.toLowerCase()) ? a : `${a}, ${c}`
 }
 
 export function mapsUrl(lat: number, lng: number): string {
@@ -89,9 +108,11 @@ export function pickupPointFrom(
   if (!location) return null
   const address = clean(location.address)
   if (!address) return null
+  const city = clean(location.city) ?? "Accra"
   return {
     address,
-    city: clean(location.city) ?? "Accra",
+    city,
+    display: addressLine(address, city),
     lat: location.lat,
     lng: location.lng,
     phone: clean(location.pickup_phone) ?? clean(location.phone),

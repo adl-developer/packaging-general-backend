@@ -1,4 +1,5 @@
 import { toGsm7Safe } from "../../../utils/gsm7"
+import { addressLine } from "../../../utils/pickup"
 
 /**
  * SMS copy for transactional order messages. Kept deliberately short — Ghana
@@ -86,9 +87,7 @@ export function orderStatusSms(
       // No track link here: the address, number and map ARE the message, and
       // each extra link is another billed segment.
       const p = ctx.pickup
-      const where = p
-        ? ` at ${[p.address, p.city].filter(Boolean).join(", ")}`
-        : ""
+      const where = p ? ` at ${addressLine(p.address, p.city)}` : ""
       const call = p?.phone ? ` Call ${p.phone} before you come.` : ""
       const map = p?.mapsUrl ? ` Map: ${p.mapsUrl}` : ""
       body = `Your order ${ctx.orderNumber} is ready for pickup${where}.${call}${map} - ${BRAND}`

@@ -35,6 +35,7 @@ import {
   type GraphQuery,
 } from "../../../utils/pickup-options";
 import { ORDER_OPS_MODULE } from "../../../modules/order-ops";
+import { currentStepFor } from "./current-step";
 import type OrderOpsModuleService from "../../../modules/order-ops/service";
 
 /**
@@ -47,31 +48,6 @@ import type OrderOpsModuleService from "../../../modules/order-ops/service";
  * returns the SAME 404 so orders can't be enumerated. Rate-limited per IP
  * (see middlewares.ts).
  */
-
-/**
- * 0=Received, 1=In Production, 2=Ready for Delivery, 3=Delivered.
- *
- * Pickup orders (self-pickup, 2026-09-22) use the same four slots as
- * Received / In Production / Ready for Pickup / Collected. "Ready for pickup"
- * has no native Medusa state — the fulfillment is merely `fulfilled` — so it
- * comes from the order-ops stage the operator set.
- */
-function currentStep(
-  order: LookupOrderRow,
-  method: FulfillmentMethod = "delivery",
-  opsStage: string | null = null
-): number {
-  const f = order.fulfillment_status ?? "";
-  if (f === "delivered" || f === "partially_delivered") return 3;
-  if (method === "pickup") {
-    if (opsStage === "ready_for_pickup") return 2;
-    if (f === "fulfilled" || f === "partially_fulfilled") return 1;
-    return 0;
-  }
-  if (f === "shipped" || f === "partially_shipped") return 2;
-  if (f === "fulfilled" || f === "partially_fulfilled") return 1;
-  return 0;
-}
 
 export async function GET(
   req: MedusaRequest<OrderLookupSchema>,
@@ -170,8 +146,12 @@ export async function GET(
   const addr = order.shipping_address;
   const fullName =
     [addr?.first_name, addr?.last_name].filter(Boolean).join(" ") || "";
+  // Pickup orders: the address IS the pickup point — use its customer line
+  // (no "…Accra, Ghana, Accra" repeat).
   const address =
-    [addr?.address_1, addr?.city].filter(Boolean).join(", ") || "";
+    (method === "pickup" && pickupLocation?.display) ||
+    [addr?.address_1, addr?.city].filter(Boolean).join(", ") ||
+    "";
 
   // Pick the most-recent in-flight fulfillment for the carrier-tracking block.
   // Cancelled fulfillments aren't useful for tracking; if every fulfillment is
@@ -192,7 +172,7 @@ export async function GET(
       status: order.status,
       fulfillment_status: order.fulfillment_status ?? null,
       payment_status: order.payment_status ?? null,
-      current_step: currentStep(order, method, opsStage),
+      current_step: currentStepFor(order.fulfillments, method, opsStage),
       // "delivery" | "pickup". For pickup, `address` below is the pickup
       // point and `pickup_location` adds the number to call + map link.
       fulfillment_method: method,

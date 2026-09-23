@@ -135,7 +135,7 @@ export default async function ensurePickupShippingOption({
     )
   } else {
     logger.info(
-      `Pickup is offered at checkout: ${point.address}, ${point.city} · call ${point.phone}.`
+      `Pickup is offered at checkout: ${point.display} · call ${point.phone}.`
     )
   }
 }

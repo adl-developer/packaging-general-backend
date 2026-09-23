@@ -23,6 +23,7 @@ import {
   toInvoiceUrl,
   DetailRow,
 } from "./base"
+import { addressLine } from "../../../utils/pickup"
 
 /**
  * Order lifecycle status emails.
@@ -436,7 +437,7 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
   if (p) {
     rows.push({
       label: "Pickup Address",
-      valueHtml: escapeHtml([p.address, p.city].filter(Boolean).join(", ")),
+      valueHtml: escapeHtml(addressLine(p.address, p.city)),
     })
     if (p.phone) {
       rows.push({
@@ -517,7 +518,7 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
         ? `\n${cfg.totalRowLabel}: ${fmt(opts.total)}`
         : "") +
       (p
-        ? `\n\nPickup address: ${[p.address, p.city].filter(Boolean).join(", ")}` +
+        ? `\n\nPickup address: ${addressLine(p.address, p.city)}` +
           (p.phone ? `\nCall us: ${p.phone}` : "") +
           (p.maps_url ? `\nMap: ${p.maps_url}` : "") +
           (p.instructions ? `\nInstructions: ${p.instructions}` : "")
