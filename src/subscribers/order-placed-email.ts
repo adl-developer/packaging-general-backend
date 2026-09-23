@@ -17,6 +17,7 @@ import {
 } from "../utils/platform-fee-config"
 import { chargeBreakdownFromTotals } from "../utils/charge-breakdown"
 import { getConfiguredLevies } from "../utils/levy-config"
+import { loadOrderPromoCodes } from "../utils/order-promo-codes"
 
 export default async function orderPlacedEmailHandler({
   event: { data },
@@ -125,7 +126,7 @@ export default async function orderPlacedEmailHandler({
     {
       platformFee,
       method: fulfillment,
-      deliveryLabel: order.shipping_methods?.[0]?.name ?? null,
+      discountLabel: await loadOrderPromoCodes(query as any, order.id),
     },
     await getConfiguredLevies(query as any)
   )
@@ -147,7 +148,7 @@ export default async function orderPlacedEmailHandler({
     platform_fee: platformFee,
     shipping_total: Number(order.shipping_subtotal || 0),
     tax_total: Number(order.tax_total || 0),
-    discount_total: Number(order.discount_subtotal || 0),
+    discount_total: Number((order as any).discount_subtotal || 0),
     total: Number(order.total || 0),
     breakdown,
     currency_code: order.currency_code || "ghs",

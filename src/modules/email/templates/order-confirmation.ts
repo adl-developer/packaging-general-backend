@@ -115,7 +115,6 @@ export function orderConfirmationEmail(opts: {
       discountSubtotal: opts.discount_total ?? 0,
       total: opts.total,
       method: isPickup ? "pickup" : "delivery",
-      deliveryLabel: opts.delivery_method ?? null,
     })
   const { lines: totalsLines, total: totalLine } = chargeTotalsLines(
     breakdown.rows,

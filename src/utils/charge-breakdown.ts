@@ -60,7 +60,7 @@ export type ChargeRowKey =
 
 export type ChargeRow = {
   key: ChargeRowKey
-  /** Display label, e.g. "VAT (15%)", "Delivery (Yango Delivery)". */
+  /** Display label, e.g. "VAT (15%)", "Discount (LAUNCH10)". */
   label: string
   /** Always positive; `negative` says the row is subtracted (discount). */
   amount: number
@@ -110,8 +110,6 @@ export type ChargeBreakdownInput = {
   /** Medusa `total` — the amount actually charged. */
   total: number
   method?: FulfillmentMethod
-  /** Shipping method name, e.g. "Yango Delivery". */
-  deliveryLabel?: string | null
   /** Promo code(s), e.g. "PGEASTER10". */
   discountLabel?: string | null
 }
@@ -179,11 +177,9 @@ export function chargeBreakdown(
   if (input.method === "pickup") {
     rows.push({ key: "delivery", label: "Pickup", amount: deliveryFee, free: deliveryFee === 0 })
   } else if (deliveryFee > 0) {
-    rows.push({
-      key: "delivery",
-      label: input.deliveryLabel ? `Delivery (${input.deliveryLabel})` : "Delivery",
-      amount: deliveryFee,
-    })
+    // Just "Delivery" — the courier/method name isn't a charge detail
+    // (client, 2026-09-23).
+    rows.push({ key: "delivery", label: "Delivery", amount: deliveryFee })
   }
   if (platformFee > 0) {
     rows.push({ key: "platform_fee", label: "Platform Fee", amount: platformFee })

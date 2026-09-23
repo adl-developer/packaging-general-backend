@@ -12,7 +12,6 @@ const breakdown = chargeBreakdown({
   shippingSubtotal: 57.71,
   discountSubtotal: 30,
   total: 409.452,
-  deliveryLabel: "Yango Delivery",
 })
 
 describe("chargeTotalsLines", () => {
@@ -21,7 +20,7 @@ describe("chargeTotalsLines", () => {
     expect(lines.map((l) => `${l.label}: ${l.value}`)).toEqual([
       "Subtotal: GH₵ 300.00",
       "Discount: −GH₵ 30.00",
-      "Delivery (Yango Delivery): GH₵ 57.71",
+      "Delivery: GH₵ 57.71",
       "Platform Fee: GH₵ 13.50",
       "VAT (15%): GH₵ 51.18",
       "NHIL (2.5%): GH₵ 8.53",

@@ -16,7 +16,8 @@ import { formatOrderNumber } from "./order-number"
 import { isPlatformFeeLine, orderPlatformFeeTotal } from "./platform-fee-config"
 import { buildInvoiceUrl, buildTrackUrl } from "./order-tracking-token"
 import type { FulfillmentMethod } from "./pickup"
-import { loadOrderShipping, type GraphQuery } from "./pickup-options"
+import { loadOrderFulfillmentMethod, type GraphQuery } from "./pickup-options"
+import { loadOrderPromoCodes } from "./order-promo-codes"
 
 /**
  * The customer's RECEIPT — assembled once, consumed everywhere.
@@ -240,24 +241,26 @@ export async function buildOrderReceipt(
   // ⚠ Looked up separately, NOT by adding shipping_methods.* to
   // RECEIPT_ORDER_FIELDS: selecting any shipping_methods field changes how
   // Medusa computes the loaded order's totals (see order-status-email.ts).
-  const [levies, shipping] = await Promise.all([
+  const [levies, fulfillmentMethod, promoCodes] = await Promise.all([
     getConfiguredLevies(
       query as {
         graph: (cfg: Record<string, unknown>) => Promise<{ data: unknown[] }>
       }
     ),
     order.id
-      ? loadOrderShipping(query as unknown as GraphQuery, order.id)
-      : Promise.resolve({ method: "delivery" as FulfillmentMethod, name: null }),
+      ? loadOrderFulfillmentMethod(query as unknown as GraphQuery, order.id)
+      : Promise.resolve<FulfillmentMethod>("delivery"),
+    order.id
+      ? loadOrderPromoCodes(query as unknown as GraphQuery, order.id)
+      : Promise.resolve(null),
   ])
-  const fulfillmentMethod = shipping.method
 
   const breakdown = chargeBreakdownFromTotals(
     order,
     {
       platformFee: orderPlatformFeeTotal(order.items),
       method: fulfillmentMethod,
-      deliveryLabel: shipping.name,
+      discountLabel: promoCodes,
     },
     levies
   )

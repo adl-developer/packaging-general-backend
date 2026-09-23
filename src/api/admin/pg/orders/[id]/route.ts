@@ -28,6 +28,7 @@ import { describeProgress } from "../../../../../modules/yango-delivery/claim-pr
 import { chargeBreakdownFromTotals } from "../../../../../utils/charge-breakdown"
 import { getConfiguredLevies } from "../../../../../utils/levy-config"
 import { orderPlatformFeeTotal } from "../../../../../utils/platform-fee-config"
+import { promoCodesOf } from "../../../../../utils/order-promo-codes"
 
 const num = (v: unknown): number => {
   const n = Number(v ?? 0)
@@ -283,7 +284,8 @@ export async function GET(
       {
         platformFee: orderPlatformFeeTotal(order.items as any),
         method: fulfillmentMethod,
-        deliveryLabel: order.shipping_methods?.[0]?.name ?? null,
+        // This route already selects items.adjustments (amount + code).
+        discountLabel: promoCodesOf(order.items as any),
       },
       levies
     ),

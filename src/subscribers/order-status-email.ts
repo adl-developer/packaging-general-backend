@@ -16,6 +16,7 @@ import { primaryFrontendUrl } from "../utils/frontend-url"
 import { isPlatformFeeLine, orderPlatformFeeTotal } from "../utils/platform-fee-config"
 import { chargeBreakdownFromTotals } from "../utils/charge-breakdown"
 import { getConfiguredLevies } from "../utils/levy-config"
+import { loadOrderPromoCodes } from "../utils/order-promo-codes"
 
 /**
  * Customer-facing order-status EMAIL — the email twin of order-status-sms.
@@ -197,7 +198,7 @@ export default async function orderStatusEmailHandler({
       {
         platformFee: orderPlatformFeeTotal(order.items as any),
         method,
-        deliveryLabel: order.shipping_methods?.[0]?.name ?? null,
+        discountLabel: await loadOrderPromoCodes(query as any, order.id),
       },
       await getConfiguredLevies(query as any)
     ),

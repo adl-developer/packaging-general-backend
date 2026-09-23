@@ -61,40 +61,18 @@ export async function loadOrderFulfillmentMethod(
   orderId: string,
   pickupOptionIds?: ReadonlySet<string>
 ): Promise<FulfillmentMethod> {
-  return (await loadOrderShipping(query, orderId, pickupOptionIds)).method
-}
-
-/**
- * The order's fulfillment method AND its shipping method name ("Yango
- * Delivery"), for the charge breakdown's "Delivery (…)" label. A separate
- * query on purpose: selecting shipping_methods fields on a TOTALS query
- * changes how Medusa prices delivery (see order-status-email.ts).
- */
-export async function loadOrderShipping(
-  query: GraphQuery,
-  orderId: string,
-  pickupOptionIds?: ReadonlySet<string>
-): Promise<{ method: FulfillmentMethod; name: string | null }> {
   const [ids, { data }] = await Promise.all([
     pickupOptionIds ? Promise.resolve(pickupOptionIds) : listPickupOptionIds(query),
     query.graph({
       entity: "order",
       filters: { id: orderId },
-      fields: [
-        "id",
-        "metadata",
-        "shipping_methods.shipping_option_id",
-        "shipping_methods.name",
-      ],
+      fields: ["id", "metadata", "shipping_methods.shipping_option_id"],
     }),
   ])
   const order = data?.[0]
-  return {
-    method: fulfillmentMethodOf(
-      order?.shipping_methods,
-      ids,
-      order?.metadata?.fulfillment_method
-    ),
-    name: order?.shipping_methods?.[0]?.name ?? null,
-  }
+  return fulfillmentMethodOf(
+    order?.shipping_methods,
+    ids,
+    order?.metadata?.fulfillment_method
+  )
 }

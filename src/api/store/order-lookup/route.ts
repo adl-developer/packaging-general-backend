@@ -38,6 +38,7 @@ import { ORDER_OPS_MODULE } from "../../../modules/order-ops";
 import { currentStepFor } from "./current-step";
 import type OrderOpsModuleService from "../../../modules/order-ops/service";
 import { chargeBreakdownFromTotals } from "../../../utils/charge-breakdown";
+import { loadOrderPromoCodes } from "../../../utils/order-promo-codes";
 
 /**
  * GET /store/order-lookup?t=<token>
@@ -106,7 +107,6 @@ export async function GET(
     "fulfillments.canceled_at",
     "fulfillments.data",
     "shipping_methods.shipping_option_id",
-    "shipping_methods.name",
     // ⚠ Selecting ANY shipping_methods field loads the relation with only the
     // selected columns, and Medusa's totals decorator prices delivery off the
     // loaded `amount` — without these two, delivery reads as 0 in every total
@@ -250,7 +250,7 @@ export async function GET(
         {
           platformFee: orderPlatformFeeTotal(order.items),
           method,
-          deliveryLabel: order.shipping_methods?.[0]?.name ?? null,
+          discountLabel: order.id ? await loadOrderPromoCodes(graph, order.id) : null,
         },
         levies
       ),
