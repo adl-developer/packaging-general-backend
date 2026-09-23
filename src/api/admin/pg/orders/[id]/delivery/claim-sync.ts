@@ -95,7 +95,7 @@ export async function applyClaimUpdate(opts: {
       type: "delivery_booking_cancelled",
       actor_id: null,
       actor_name: "Yango Delivery",
-      detail: `Yango reported: ${claim.status.replace(/_/g, " ")} — the order stays with the operator.`,
+      detail: `Yango reported: ${claim.status.replace(/_/g, " ")}. The order stays with the operator.`,
     })
   }
 

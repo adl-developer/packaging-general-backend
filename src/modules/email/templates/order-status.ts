@@ -154,9 +154,9 @@ const CONFIG: Record<OrderStatusEmailStatus, StatusConfig> = {
     etaRowLabel: "Estimated Arrival",
     statusValue: { label: "Ready", tone: "lavender" },
     bodyHtml: () =>
-      "Great news — your order has been completed, quality checked, and handed over to our delivery partner. You can expect delivery within the delivery option you selected at checkout.",
+      "Great news! Your order has been completed, quality checked, and handed over to our delivery partner. You can expect delivery within the delivery option you selected at checkout.",
     bodyText: () =>
-      "Great news — your order has been completed, quality checked, and handed " +
+      "Great news! Your order has been completed, quality checked, and handed " +
       "over to our delivery partner. You can expect delivery within the " +
       "delivery option you selected at checkout.",
     checklist: {
@@ -197,7 +197,7 @@ const CONFIG: Record<OrderStatusEmailStatus, StatusConfig> = {
       title: "What we're doing",
       items: [
         "Our production team is working as fast as possible",
-        "Quality checks remain thorough — we won't rush your order",
+        "Quality checks remain thorough, and we won't rush your order",
         "We'll notify you the moment your order is back on track",
       ],
     },
@@ -508,7 +508,7 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
       products
         .map(
           (p) =>
-            `\nProduct: ${p.name}${p.quantity != null ? ` — ${p.quantity} units` : ""}`
+            `\nProduct: ${p.name}${p.quantity != null ? `, ${p.quantity} units` : ""}`
         )
         .join("") +
       (products.length === 1 && opts.quantity_label && products[0].quantity == null

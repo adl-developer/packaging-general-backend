@@ -147,7 +147,7 @@ class SmsModuleService extends MedusaService({ SmsMessage }) {
     if (this.provider_ !== "log") {
       const missing = this.missingCreds_()
       if (missing) {
-        this.configError_ = `SMS provider "${this.provider_}" is missing ${missing} — messages will be skipped.`
+        this.configError_ = `SMS provider "${this.provider_}" is missing ${missing}, so messages will be skipped.`
         this.logger_?.warn?.(`[sms] ${this.configError_}`)
       }
     }

@@ -53,8 +53,8 @@ export function userInviteEmail(opts: {
   const roleLabel = escapeHtml(opts.roleLabel)
 
   const expiryHtml = opts.expiresLabel
-    ? `This invitation expires on <strong style="color:#3d3428;">${escapeHtml(opts.expiresLabel)}</strong>. Never forward this link — anyone who opens it can create an admin account.`
-    : `Never forward this link — anyone who opens it can create an admin account.`
+    ? `This invitation expires on <strong style="color:#3d3428;">${escapeHtml(opts.expiresLabel)}</strong>. Never forward this link: anyone who opens it can create an admin account.`
+    : `Never forward this link: anyone who opens it can create an admin account.`
 
   const bodyHtml = `
     ${eyebrow("Hello")}
@@ -62,7 +62,7 @@ export function userInviteEmail(opts: {
     ${divider(20)}
     ${paragraph(
       opts.resent
-        ? `A new invitation link has been issued for <strong style="color:#3d3428;">${email}</strong> to join the Packaging General admin portal as <strong style="color:#3d3428;">${roleLabel}</strong>. Any earlier link has stopped working — use this one.`
+        ? `A new invitation link has been issued for <strong style="color:#3d3428;">${email}</strong> to join the Packaging General admin portal as <strong style="color:#3d3428;">${roleLabel}</strong>. Any earlier link has stopped working. Use this one.`
         : `You have been invited to join the Packaging General admin portal as <strong style="color:#3d3428;">${roleLabel}</strong>. Use the button below to set your password and finish creating your account.`
     )}
     ${ctaButtons({ label: "Accept Invitation", url: opts.acceptUrl })}
@@ -71,13 +71,13 @@ export function userInviteEmail(opts: {
 
   const bodyText =
     (opts.resent
-      ? `A new invitation link has been issued for ${opts.email} to join the Packaging General admin portal as ${opts.roleLabel}. Any earlier link has stopped working — use this one.`
+      ? `A new invitation link has been issued for ${opts.email} to join the Packaging General admin portal as ${opts.roleLabel}. Any earlier link has stopped working. Use this one.`
       : `You have been invited to join the Packaging General admin portal as ${opts.roleLabel}. Use the link below to set your password and finish creating your account.`) +
     "\n\n" +
     (opts.expiresLabel
       ? `This invitation expires on ${opts.expiresLabel}. `
       : "") +
-    "Never forward this link — anyone who opens it can create an admin account."
+    "Never forward this link: anyone who opens it can create an admin account."
 
   return {
     subject,

@@ -160,7 +160,7 @@ export function buildItemIndex(
         variant_title: variant.title ?? null,
         sku: variant.sku ?? null,
         product_id: product.id,
-        product_title: product.title ?? "—",
+        product_title: product.title ?? "-",
         category,
       })
     }

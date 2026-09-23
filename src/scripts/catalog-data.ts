@@ -35,7 +35,7 @@
  * v3 (2026-07-24): manager's Sheet2 flow — merged stretch-wrap + bubble-wrap
  * into ONE `wrap` product with a Type choice (option title Material).
  * v4 (2026-07-24): material FACETS — the Medusa Material option still holds
- * the real manufactured spec ("Single Wall — Brown"), but metadata
+ * the real manufactured spec ("Single Wall, Brown"), but metadata
  * `material_facets` + per-material `facets` let the storefront render it as
  * SEPARATE sections (Board Grade / Colour / Flute Type) per the manager's
  * flow, without ever offering a combination that doesn't exist.
@@ -160,9 +160,9 @@ const rsc = (
 })
 
 const RSC_SPECS = {
-  swBrown: "Single Wall — Brown",
-  swWhite: "Single Wall — White",
-  dwBrown: "Double Wall — Brown",
+  swBrown: "Single Wall, Brown",
+  swWhite: "Single Wall, White",
+  dwBrown: "Double Wall, Brown",
 }
 
 export const CATALOG_PRODUCTS: CatalogProduct[] = [
@@ -172,7 +172,7 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
     handle: "rsc-carton",
     category: "RSC Cartons",
     description:
-      "Regular Slotted Container — the workhorse shipping carton for storage, " +
+      "Regular Slotted Container: the workhorse shipping carton for storage, " +
       "e-commerce and general dispatch. 8 stock sizes in kraft brown single " +
       "wall C-flute; selected sizes in white or heavy-duty double wall BC-flute.",
     moq: BOX_MOQ,
@@ -192,7 +192,7 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
       },
       {
         value: RSC_SPECS.dwBrown,
-        description: "Kraft brown, double wall BC-flute — extra strength",
+        description: "Kraft brown, double wall BC-flute for extra strength",
         facets: { board: "Double Wall", colour: "Brown", flute: "BC-Flute" },
       },
     ],
@@ -201,8 +201,8 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
         key: "board",
         label: "Board Grade",
         values: [
-          { value: "Single Wall", description: "Standard strength — most sizes" },
-          { value: "Double Wall", description: "Heavy duty — extra strength" },
+          { value: "Single Wall", description: "Standard strength, most sizes" },
+          { value: "Double Wall", description: "Heavy duty, extra strength" },
         ],
       },
       {
@@ -217,8 +217,8 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
         key: "flute",
         label: "Flute Type",
         values: [
-          { value: "C-Flute", description: "Standard flute — single wall boards" },
-          { value: "BC-Flute", description: "Double flute — double wall boards" },
+          { value: "C-Flute", description: "Standard flute for single wall boards" },
+          { value: "BC-Flute", description: "Double flute for double wall boards" },
         ],
       },
     ],
@@ -279,7 +279,7 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
     handle: "vegetable-carton",
     category: "Die Cut Boxes",
     description:
-      "Ventilated die cut carton for fresh vegetables and produce — keeps " +
+      "Ventilated die cut carton for fresh vegetables and produce. It keeps " +
       "airflow moving from farm to market.",
     moq: BOX_MOQ,
     weight: 500,
@@ -309,7 +309,7 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
     handle: "archive-box",
     category: "Die Cut Boxes",
     description:
-      "Die cut archive/document storage box with lift-off access — ideal for " +
+      "Die cut archive/document storage box with lift-off access, ideal for " +
       "offices, records rooms and storage facilities.",
     moq: BOX_MOQ,
     weight: 500,
@@ -372,7 +372,7 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
     category: "Food Packaging",
     description:
       "Kraft brown takeaway food box for rice dishes, meals and hot food " +
-      "service — 800ml to 2000ml plain, or 900ml to 1600ml with a clear " +
+      "service: 800ml to 2000ml plain, or 900ml to 1600ml with a clear " +
       "display window.",
     moq: BOX_MOQ,
     weight: 100,
@@ -406,7 +406,7 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
     handle: "packaging-tape",
     category: "Packaging Accessories",
     description:
-      "BOPP packaging tape for carton sealing — 48mm heavy-duty or 24mm " +
+      "BOPP packaging tape for carton sealing: 48mm heavy-duty or 24mm " +
       "standard width, in brown or clear.",
     moq: 1,
     weight: 100,
@@ -433,7 +433,7 @@ export const CATALOG_PRODUCTS: CatalogProduct[] = [
     handle: "wrap",
     category: "Packaging Accessories",
     description:
-      "Protective wrap sold per roll — stretch/shrink film for pallet " +
+      "Protective wrap sold per roll: stretch/shrink film for pallet " +
       "wrapping and load securing, or bubble wrap for fragile goods and " +
       "void fill.",
     moq: 1,

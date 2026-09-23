@@ -51,7 +51,7 @@ export async function POST(
   if (invite.accepted) {
     res.status(409).json({
       message:
-        "This invite has already been accepted — the account exists. Send them a password reset instead.",
+        "This invite has already been accepted and the account exists. Send them a password reset instead.",
     })
     return
   }

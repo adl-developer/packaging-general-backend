@@ -56,7 +56,7 @@ export function planRefund(input: RefundPlanInput): RefundPlan {
   if (input.captured <= 0) {
     return {
       ok: false,
-      reason: "No captured payment on this order — nothing to refund.",
+      reason: "No captured payment on this order, so there is nothing to refund.",
     }
   }
 

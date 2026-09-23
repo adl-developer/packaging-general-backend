@@ -123,7 +123,7 @@ export async function PATCH(
       ) {
         res.status(400).json({
           message:
-            "This is the last super admin — changing this role would leave none. Promote another user to super admin first.",
+            "This is the last super admin. Changing this role would leave none. Promote another user to super admin first.",
         })
         return
       }

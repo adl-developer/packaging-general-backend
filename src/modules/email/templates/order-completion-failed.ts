@@ -52,14 +52,14 @@ export type OrderCompletionFailedOptions = {
   reason?: string | null
 }
 
-/** "Kraft Mailer Box — Medium (SKU-123)" — best-effort label built from
+/** "Kraft Mailer Box, Medium (SKU-123)" — best-effort label built from
  *  whatever identifiers the caller had available; never blank. */
 function itemLabel(item: ShortLineItem): string {
   const parts = [item.title, item.variant].filter(
     (s): s is string => Boolean(s && s.trim())
   )
   if (parts.length) {
-    return parts.join(" — ") + (item.sku ? ` (${item.sku})` : "")
+    return parts.join(", ") + (item.sku ? ` (${item.sku})` : "")
   }
   // No human-readable title made it through — fall back to raw identifiers
   // rather than rendering a blank row.
@@ -80,7 +80,7 @@ export function orderCompletionFailedEmail(opts: OrderCompletionFailedOptions): 
   html: string
   text: string
 } {
-  const subject = `Payment succeeded but order failed to complete — ${opts.reference}`
+  const subject = `Payment succeeded but order failed to complete: ${opts.reference}`
 
   const detailRows: DetailRow[] = [
     { label: "Paystack Reference", valueHtml: escapeHtml(opts.reference) },
@@ -115,7 +115,7 @@ export function orderCompletionFailedEmail(opts: OrderCompletionFailedOptions): 
     heading("A payment succeeded but the order could not be completed"),
     statusBadge("Action Required", "rust"),
     paragraph(
-      "Paystack confirmed this payment, but Medusa refused to complete the cart into an order — almost always because stock that was available at checkout time sold out before the customer returned from the hosted payment page. The customer has been charged and no order exists yet."
+      "Paystack confirmed this payment, but Medusa refused to complete the cart into an order, almost always because stock that was available at checkout time sold out before the customer returned from the hosted payment page. The customer has been charged and no order exists yet."
     ),
     detailsCard("Payment Details", detailRows),
     itemRows.length ? detailsCard("Items Short On Stock", itemRows) : "",
@@ -124,7 +124,7 @@ export function orderCompletionFailedEmail(opts: OrderCompletionFailedOptions): 
 
   const bodyText =
     "Paystack confirmed this payment, but Medusa refused to complete the cart " +
-    "into an order — almost always because stock that was available at " +
+    "into an order, almost always because stock that was available at " +
     "checkout time sold out before the customer returned from the hosted " +
     "payment page. The customer has been charged and no order exists yet.\n\n" +
     `Paystack Reference: ${opts.reference}\n` +

@@ -114,7 +114,7 @@ export async function executeRefund(
     type: "refund_initiated",
     actor_id: actor.id,
     actor_name: actor.name,
-    detail: `${mode} refund of ${amount.toFixed(2)} — Paystack ref ${reference ?? "unknown"} — ${note}`,
+    detail: `${mode} refund of ${amount.toFixed(2)} (Paystack ref ${reference ?? "unknown"}): ${note}`,
   })
 
   if (!paymentId) {
@@ -124,7 +124,7 @@ export async function executeRefund(
     return {
       ok: false,
       status: 400,
-      message: "No captured payment on this order — nothing to refund.",
+      message: "No captured payment on this order, so there is nothing to refund.",
     }
   }
 

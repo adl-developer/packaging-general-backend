@@ -52,7 +52,7 @@ export function staffPasswordResetEmail(opts: {
     )}
     ${ctaButtons({ label: "Choose a new password", url: opts.resetUrl })}
     ${infoBox(
-      `This link expires in <strong style="color:#3d3428;">15 minutes</strong> and can be used once. If you didn&#39;t request it, your password has not changed and nothing else is needed — but tell whoever administers the portal, since this address has admin access.`
+      `This link expires in <strong style="color:#3d3428;">15 minutes</strong> and can be used once. If you didn&#39;t request it, your password has not changed and nothing else is needed, but tell whoever administers the portal, since this address has admin access.`
     )}
     ${contactLine()}`
 
@@ -61,7 +61,7 @@ export function staffPasswordResetEmail(opts: {
     `A password reset was requested for the Packaging General admin account ${opts.email}. ` +
     "Use the link below to choose a new password.\n\n" +
     "This link expires in 15 minutes and can be used once. If you didn't " +
-    "request it, your password has not changed and nothing else is needed — " +
+    "request it, your password has not changed and nothing else is needed, " +
     "but tell whoever administers the portal, since this address has admin access."
 
   return {

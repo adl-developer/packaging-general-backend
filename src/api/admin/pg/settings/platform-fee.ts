@@ -109,7 +109,7 @@ export function validatePlatformFee(
       field: "fixed",
       message: `${LABEL.fixed} cannot be more than GH₵${MAX_FIXED.toLocaleString(
         "en-GH"
-      )} — check whether that figure is in cedis.`,
+      )}. Check whether that figure is in cedis.`,
     })
   }
   return errors

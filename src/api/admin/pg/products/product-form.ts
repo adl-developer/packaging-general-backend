@@ -185,7 +185,7 @@ export function validateProductForm(
 
   const handle = form.handle?.trim() || slugify(form.title ?? "")
   if (!handle) {
-    push("handle", "Could not derive a URL slug from this name — enter one.")
+    push("handle", "Could not derive a URL slug from this name. Enter one.")
   } else if (mode === "create" && isReservedHandle(handle)) {
     push(
       "handle",

@@ -96,7 +96,7 @@ export function orderConfirmationEmail(opts: {
   const infoCard = infoColumnsCard([
     { label: "Order Number", value: opts.order_number },
     { label: "Order Date", value: orderDateLabel },
-    { label: feeLabel, value: opts.delivery_method || "—" },
+    { label: feeLabel, value: opts.delivery_method || "-" },
   ])
 
   // One tax line, exactly as the backend charges it — the flat
@@ -173,7 +173,7 @@ export function orderConfirmationEmail(opts: {
     ${statusBadge("Confirmed")}
     ${divider(20)}
     ${paragraph(
-      `Great news — we&#39;ve received your order and our team is already getting things ready. Production begins within <strong>24 hours</strong>. We&#39;ll keep you updated at every step.`
+      `Great news! We&#39;ve received your order and our team is already getting things ready. Production begins within <strong>24 hours</strong>. We&#39;ll keep you updated at every step.`
     )}
     ${infoCard}
     ${productsTable}
@@ -191,7 +191,7 @@ export function orderConfirmationEmail(opts: {
 
   const bodyText =
     (opts.customer_name ? `Hello, ${opts.customer_name}.\n\n` : "") +
-    "Great news — we've received your order and our team is already getting " +
+    "Great news! We've received your order and our team is already getting " +
     "things ready. Production begins within 24 hours. We'll keep you updated " +
     "at every step.\n\n" +
     `Order Number: ${opts.order_number}\n` +
@@ -200,7 +200,7 @@ export function orderConfirmationEmail(opts: {
     opts.items
       .map(
         (i) =>
-          `  • ${i.title}${i.variant ? ` (${i.variant})` : ""} — Qty ${i.quantity} — ${fmt(i.unit_price * i.quantity)}`
+          `  • ${i.title}${i.variant ? ` (${i.variant})` : ""}, Qty ${i.quantity}: ${fmt(i.unit_price * i.quantity)}`
       )
       .join("\n") +
     `\nSubtotal: ${fmt(opts.subtotal)}` +

@@ -149,7 +149,7 @@ const PlatformSettingsPage = () => {
               </div>
             ) : (
               <Text size="small" className="text-ui-fg-error">
-                No Ghana tax region found — run the seed first.
+                No Ghana tax region found. Run the seed first.
               </Text>
             )}
           </div>
@@ -182,7 +182,7 @@ const PlatformSettingsPage = () => {
                 {opt.price_type === "flat"
                   ? ghsPrice(opt)
                     ? formatAmount(Number(ghsPrice(opt)!.amount), "ghs")
-                    : "—"
+                    : "-"
                   : "Calculated at checkout"}
               </Text>
             </div>
@@ -200,12 +200,12 @@ const PlatformSettingsPage = () => {
               Platform Fee
             </Text>
             <Text size="xsmall" className="text-ui-fg-subtle">
-              Shown in the designs as 5% — not charged anywhere yet; needs a
+              Shown in the designs as 5%, but not charged anywhere yet; needs a
               business definition before it can be wired into checkout.
             </Text>
           </div>
           <Text size="small" className="text-ui-fg-muted">
-            —
+            -
           </Text>
         </div>
       </Container>

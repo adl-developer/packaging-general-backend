@@ -258,7 +258,7 @@ export async function POST(
         plan.amount !== null
           ? `The refund succeeded but the order could not be cancelled: ${
               e instanceof MedusaError ? e.message : "unknown error"
-            }. The order is still active — resolve it manually.`
+            }. The order is still active. Resolve it manually.`
           : e instanceof MedusaError
             ? e.message
             : "The order could not be cancelled.",

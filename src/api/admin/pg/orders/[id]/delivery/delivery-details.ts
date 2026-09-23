@@ -33,7 +33,7 @@ export const deliveryDetailsSchema = z.object({
     .number()
     .int()
     .min(0, "Loaders must be 0, 1 or 2")
-    .max(2, "Loaders must be 0, 1 or 2 — Yango does not accept more")
+    .max(2, "Loaders must be 0, 1 or 2. Yango does not accept more")
     .nullable()
     .optional(),
   pickup_date: z
@@ -117,7 +117,7 @@ export function missingForSchedule(merged: {
   if (merged.delivery_class === "cargo" && !merged.vehicle_type)
     missing.push("vehicle type")
   if (!missing.length) return null
-  return `Cannot mark scheduled — missing ${missing.join(", ")}.`
+  return `Cannot mark scheduled: missing ${missing.join(", ")}.`
 }
 
 const CLASS_LABEL: Record<string, string> = {

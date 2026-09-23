@@ -250,7 +250,7 @@ const TeamOrdersPage = () => {
                     <Table.Cell>
                       <div className="flex flex-col">
                         <Text size="small">
-                          {o.first_item_title ?? "—"}
+                          {o.first_item_title ?? "-"}
                           {o.items_count > 1 ? ` +${o.items_count - 1} more` : ""}
                         </Text>
                         {o.first_item_variant ? (

@@ -131,7 +131,7 @@ export async function POST(
   const store = stores[0]
   if (!store) {
     res.status(503).json({
-      message: "No store is configured — site content has nowhere to be saved.",
+      message: "No store is configured, so site content has nowhere to be saved.",
     })
     return
   }

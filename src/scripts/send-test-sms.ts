@@ -32,7 +32,7 @@ export default async function sendTestSms({ container, args }: ExecArgs) {
   }
   const body =
     kv.get("body") ??
-    `Packaging General test message (${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC). Reply STOP is not needed — this is a one-off.`
+    `Packaging General test message (${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC). Reply STOP is not needed; this is a one-off.`
 
   logger.info(
     `send-test-sms: provider=${process.env.SMS_PROVIDER || "twilio (default)"} sender=${process.env.SMS_SENDER_ID || "PackGen (default)"} sandbox=${process.env.SMS_SANDBOX || "false"} enabled=${sms.isEnabled()}`

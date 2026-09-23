@@ -89,7 +89,7 @@ export async function POST(
   if (assignment.stage !== "delivered") {
     res.status(400).json({
       message:
-        "Issue Refund is for delivered orders. Use Cancel Order for an order that has not been delivered — it records the refund decision and stops the order.",
+        "Issue Refund is for delivered orders. Use Cancel Order for an order that has not been delivered: it records the refund decision and stops the order.",
     })
     return
   }

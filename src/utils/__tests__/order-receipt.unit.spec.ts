@@ -238,7 +238,7 @@ describe("buildOrderReceipt", () => {
 
   it("leaves every E-VAT field pending until GRA onboarding", async () => {
     const r = await buildOrderReceipt(scopeWithLevies(null), order)
-    expect(Object.values(r.evat).every((v) => v === "—")).toBe(true)
+    expect(Object.values(r.evat).every((v) => v === "-")).toBe(true)
   })
 })
 

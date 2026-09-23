@@ -174,7 +174,7 @@ function buildVariant(
   return {
     id: variant.id,
     inventory_item_id: item.id,
-    title: variant.title ?? "—",
+    title: variant.title ?? "-",
     sku: variant.sku ?? null,
     total_stock: totalStock,
     orders_used: ordersUsed,
@@ -207,7 +207,7 @@ export function buildInventoryPayload(input: AggregateInput): InventoryPayload {
 
     products.push({
       id: p.id,
-      title: p.title ?? "—",
+      title: p.title ?? "-",
       category: p.categories?.[0]?.name ?? null,
       total_stock: sum((v) => v.total_stock),
       orders_used: sum((v) => v.orders_used),

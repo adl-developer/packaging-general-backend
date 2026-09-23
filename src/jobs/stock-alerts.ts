@@ -65,7 +65,7 @@ export default async function checkStockAlerts(container: MedusaContainer) {
   const rows: AlertRow[] = []
   for (const product of products as RawProduct[]) {
     for (const variant of product.variants ?? []) {
-      const row = buildAlertRow(product.title ?? "—", variant)
+      const row = buildAlertRow(product.title ?? "-", variant)
       if (row) rows.push(row)
     }
   }
@@ -238,7 +238,7 @@ export function buildAlertRow(productTitle: string, variant: RawVariant): AlertR
   return {
     inventoryItemId: item.id,
     productTitle,
-    variantTitle: variant.title ?? "—",
+    variantTitle: variant.title ?? "-",
     sku: variant.sku ?? null,
     available: Math.max(0, stocked - reserved),
     threshold,

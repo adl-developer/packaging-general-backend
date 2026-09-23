@@ -36,7 +36,7 @@ export function renderStockAlertEmail(rows: AlertRow[]): {
   // here is only formatted numbers, but it's still escaped for consistency
   // with the other templates (and in case a threshold ever becomes a string).
   const detailRows: DetailRow[] = rows.map((r) => ({
-    label: `${r.productTitle} — ${r.variantTitle}${r.sku ? ` (${r.sku})` : ""}`,
+    label: `${r.productTitle}, ${r.variantTitle}${r.sku ? ` (${r.sku})` : ""}`,
     valueHtml: escapeHtml(`${r.available} left · alert at ${r.threshold}`),
   }))
 
@@ -60,7 +60,7 @@ export function renderStockAlertEmail(rows: AlertRow[]): {
     detailsCard("Items Below Threshold", detailRows),
     paragraph(restockLine),
     paragraph(
-      "You'll only get this once per item — a follow-up is sent if it drops again after recovering.",
+      "You'll only get this once per item. A follow-up is sent if it drops again after recovering.",
       { muted: true, marginTop: 16 }
     ),
   ].join("")
@@ -72,11 +72,11 @@ export function renderStockAlertEmail(rows: AlertRow[]): {
     rows
       .map(
         (r) =>
-          `- ${r.productTitle} — ${r.variantTitle}${r.sku ? ` (${r.sku})` : ""}: ${r.available} left, alert at ${r.threshold}`
+          `- ${r.productTitle}, ${r.variantTitle}${r.sku ? ` (${r.sku})` : ""}: ${r.available} left, alert at ${r.threshold}`
       )
       .join("\n") +
     "\n\nReview and restock in the admin portal." +
-    "\nYou'll only get this once per item — a follow-up is sent if it drops again after recovering."
+    "\nYou'll only get this once per item. A follow-up is sent if it drops again after recovering."
 
   return {
     subject,

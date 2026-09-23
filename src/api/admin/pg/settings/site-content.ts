@@ -209,7 +209,7 @@ export function validateBusinessHours(input: unknown): FieldError[] {
   if (!errors.length && !anyOpen) {
     errors.push({
       field: "business_hours",
-      message: "Every day is marked closed — open at least one day.",
+      message: "Every day is marked closed. Open at least one day.",
     })
   }
   return errors
@@ -285,7 +285,7 @@ const TERMS_BODY = `These Terms & Conditions ("Terms") govern your use of the Pa
 
 ## Our services
 
-Packaging General supplies standardized and custom packaging — including boxes, bags, pouches, food packaging, and related products — together with optional branding and design, to businesses across Ghana and West Africa. Product images, descriptions, dimensions, and samples are provided to help you choose and are indicative; slight variations in colour, size, and finish can occur, particularly for printed and custom items.
+Packaging General supplies standardized and custom packaging (including boxes, bags, pouches, food packaging, and related products) together with optional branding and design, to businesses across Ghana and West Africa. Product images, descriptions, dimensions, and samples are provided to help you choose and are indicative; slight variations in colour, size, and finish can occur, particularly for printed and custom items.
 
 ## Accounts
 
@@ -293,7 +293,7 @@ To use certain features you may need an account. You agree to provide accurate, 
 
 ## Orders and contract formation
 
-A quote, product listing, or price is an invitation to order, not an offer. When you place an order you are making an offer to buy. A binding contract is formed only when we confirm acceptance of your order (for example, by an order confirmation) or, for custom work, when we confirm your approved specification and any required deposit. We may decline or cancel an order before that point — for example, if a product is unavailable, there is a pricing or description error, payment fails, or we suspect fraud or misuse — in which case we will refund any amount already paid for that order.
+A quote, product listing, or price is an invitation to order, not an offer. When you place an order you are making an offer to buy. A binding contract is formed only when we confirm acceptance of your order (for example, by an order confirmation) or, for custom work, when we confirm your approved specification and any required deposit. We may decline or cancel an order before that point (for example, if a product is unavailable, there is a pricing or description error, payment fails, or we suspect fraud or misuse), in which case we will refund any amount already paid for that order.
 
 ## Pricing and taxes
 
@@ -363,16 +363,16 @@ const PRIVACY_BODY = `This Privacy Policy explains how Packaging General (operat
 
 ### Information you give us
 
-- Account details — your name, business name, email, phone/WhatsApp number, and password when you register or sign in.
-- Order and enquiry details — the packaging products, quantities, sizes, colours, branding/artwork, timelines, and any notes you submit when you request a quote or place an order.
-- Delivery information — delivery address, recipient name and contact number, and any delivery instructions.
-- Payment information — payment is processed by our third-party payment providers. We receive confirmation of payment and limited details (such as the payment method type and a transaction reference); we do not store your full card or mobile-money credentials.
-- Communications — messages you send us by email, WhatsApp, phone, or web form, and our correspondence with you (including support and feedback).
+- Account details: your name, business name, email, phone/WhatsApp number, and password when you register or sign in.
+- Order and enquiry details: the packaging products, quantities, sizes, colours, branding/artwork, timelines, and any notes you submit when you request a quote or place an order.
+- Delivery information: delivery address, recipient name and contact number, and any delivery instructions.
+- Payment information: payment is processed by our third-party payment providers. We receive confirmation of payment and limited details (such as the payment method type and a transaction reference); we do not store your full card or mobile-money credentials.
+- Communications: messages you send us by email, WhatsApp, phone, or web form, and our correspondence with you (including support and feedback).
 
 ### Information we collect automatically
 
-- Device and usage data — IP address, browser and device type, pages viewed, and how you interact with the site, collected through cookies and similar technologies and our server logs.
-- Transaction history — a record of your orders, quotes, and account activity.
+- Device and usage data: IP address, browser and device type, pages viewed, and how you interact with the site, collected through cookies and similar technologies and our server logs.
+- Transaction history: a record of your orders, quotes, and account activity.
 
 ## How we use your information
 
@@ -402,12 +402,12 @@ We use cookies and similar technologies to keep you signed in, remember your pre
 
 We do not sell your personal information. We share it only as needed to run our Services, with:
 
-- Payment processors — to take payment and confirm transactions;
-- Delivery and logistics partners — to fulfil and deliver your orders;
-- Production and supply partners — where an order (for example, custom or branded packaging) is produced with a partner;
-- Technology providers — hosting, database, email, and SMS/messaging providers that operate our platform;
-- Professional advisers — such as accountants and lawyers, where reasonably necessary; and
-- Authorities — where we are required to by law, or to protect our rights, users, or others.
+- Payment processors: to take payment and confirm transactions;
+- Delivery and logistics partners: to fulfil and deliver your orders;
+- Production and supply partners: where an order (for example, custom or branded packaging) is produced with a partner;
+- Technology providers: hosting, database, email, and SMS/messaging providers that operate our platform;
+- Professional advisers: such as accountants and lawyers, where reasonably necessary; and
+- Authorities: where we are required to by law, or to protect our rights, users, or others.
 
 These parties may only use your information to provide their services to us, and are required to keep it secure.
 
