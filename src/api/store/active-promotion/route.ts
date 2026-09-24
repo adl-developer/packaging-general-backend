@@ -16,8 +16,9 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
  * two short strings.
  *
  * ⚠ The banner lives in **store metadata**, not a table of its own. Medusa has
- * no settings module and this is two fields; `POST /admin/stores/:id` MERGES
- * metadata, so writing these keys leaves everything else on the store intact.
+ * no settings module and this is two fields. ⚠ Medusa's own
+ * `POST /admin/stores/:id` REPLACES metadata; `api/utils/merge-store-metadata.ts`
+ * turns it into a merge so writing these keys leaves everything else intact.
  * Storing it here is also what keeps the admin free of a migration.
  */
 

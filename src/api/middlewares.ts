@@ -17,6 +17,7 @@ import { emailVerificationMiddlewares } from "./store/email-verification/middlew
 import { feedbackMiddlewares } from "./store/feedback/middlewares";
 import { orderCompletionFailedMiddlewares } from "./store/order-completion-failed/middlewares";
 import { orderLookupMiddlewares } from "./store/order-lookup/middlewares";
+import { mergeStoreMetadataMiddlewares } from "./utils/merge-store-metadata";
 import { revalidatePromotionsMiddlewares } from "./utils/revalidate-promotions";
 import { createRateLimiter } from "./utils/rate-limit";
 import { rejectRevokedTokens } from "./utils/token-denylist";
@@ -155,6 +156,8 @@ export default defineMiddlewares({
     ...emailVerificationMiddlewares,
     ...feedbackMiddlewares,
     ...revalidatePromotionsMiddlewares,
+    // Medusa's store update REPLACES metadata; make it a merge (see file).
+    ...mergeStoreMetadataMiddlewares,
     {
       matcher: "/auth/customer/emailpass",
       method: "POST",
