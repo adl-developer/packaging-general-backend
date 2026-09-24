@@ -45,20 +45,37 @@ const warehouse = {
 /** Remote-query mock: the cart's existing metadata, the store's Business
  *  Location, and the store-wide shipping options (for the pickup ids). */
 const graph = jest.fn()
-function setStore(opts: { location?: unknown; options?: unknown[] } = {}) {
+function setStore(
+  opts: {
+    location?: unknown
+    options?: unknown[]
+    /** `store.metadata.delivery_area`; absent = never saved (ON). */
+    area?: unknown
+    /** The address already on the cart. */
+    cartAddress?: unknown
+  } = {}
+) {
   graph.mockImplementation(async ({ entity }: { entity: string }) => {
     if (entity === "cart") {
-      return { data: [{ id: "cart_1", metadata: { company_name: "Acme" } }] }
+      return {
+        data: [
+          {
+            id: "cart_1",
+            metadata: { company_name: "Acme" },
+            shipping_address: opts.cartAddress ?? null,
+          },
+        ],
+      }
     }
     if (entity === "store") {
       return {
         data: [
           {
             id: "store_1",
-            metadata:
-              opts.location === undefined
-                ? { business_location: warehouse }
-                : { business_location: opts.location },
+            metadata: {
+              business_location: opts.location === undefined ? warehouse : opts.location,
+              ...(opts.area === undefined ? {} : { delivery_area: opts.area }),
+            },
           },
         ],
       }
@@ -88,10 +105,25 @@ function makeRes() {
   return res
 }
 
+/** Osu, Accra — inside the delivery area. */
+const ACCRA_PIN = { lat: 5.556, lng: -0.182 }
+/** Kumasi — outside it. */
+const KUMASI_PIN = { lat: 6.6885, lng: -1.6244 }
+
+function addressAt(pin: { lat: number; lng: number } | null) {
+  return {
+    first_name: "Ama",
+    address_1: "1 Probe St",
+    city: "Accra",
+    country_code: "gh",
+    metadata: { instructions: "Blue gate", ...(pin ?? {}) },
+  }
+}
+
 const body = {
   email: "ama@example.com",
-  shipping_address: { first_name: "Ama", address_1: "1 Probe St", city: "Accra", country_code: "gh" },
-  billing_address: { first_name: "Ama", address_1: "1 Probe St", city: "Accra", country_code: "gh" },
+  shipping_address: addressAt(ACCRA_PIN),
+  billing_address: addressAt(ACCRA_PIN),
 }
 
 beforeEach(() => {
@@ -254,6 +286,90 @@ describe("POST /store/carts/:id/delivery — pickup", () => {
 
     expect(res.status).toHaveBeenCalledWith(409)
     expect(run.update).not.toHaveBeenCalled()
+  })
+})
+
+describe("POST /store/carts/:id/delivery — Greater Accra only", () => {
+  const yangoCart = {
+    id: "cart_1",
+    shipping_methods: [{ shipping_option_id: "so_yango", amount: 43.2, name: "Yango Delivery" }],
+  }
+
+  it("refuses a delivery pinned outside Greater Accra with 409, BEFORE touching the cart", async () => {
+    const res = makeRes()
+    await POST(
+      makeReq({ ...body, shipping_address: addressAt(KUMASI_PIN), billing_address: addressAt(KUMASI_PIN) }),
+      res as never
+    )
+    expect(res.status).toHaveBeenCalledWith(409)
+    expect(res.json).toHaveBeenCalledWith({
+      message:
+        "We currently deliver only within Greater Accra. To order for delivery elsewhere in Ghana, please contact us.",
+      code: "outside_delivery_area",
+    })
+    expect(run.update).not.toHaveBeenCalled()
+    expect(run.attach).not.toHaveBeenCalled()
+  })
+
+  it("refuses a delivery with no pin", async () => {
+    const res = makeRes()
+    await POST(makeReq({ ...body, shipping_address: addressAt(null) }), res as never)
+    expect(res.status).toHaveBeenCalledWith(409)
+    expect(res.json.mock.calls[0][0].code).toBe("delivery_pin_missing")
+    expect(run.update).not.toHaveBeenCalled()
+  })
+
+  it("refuses an address given by id (no visible pin)", async () => {
+    const res = makeRes()
+    await POST(makeReq({ ...body, shipping_address: "addr_123" }), res as never)
+    expect(res.status).toHaveBeenCalledWith(409)
+    expect(run.update).not.toHaveBeenCalled()
+  })
+
+  it("checks the cart's saved address when the request sends none", async () => {
+    setStore({ cartAddress: addressAt(KUMASI_PIN) })
+    const res = makeRes()
+    await POST(makeReq({ email: "ama@example.com" }), res as never)
+    expect(res.status).toHaveBeenCalledWith(409)
+
+    jest.clearAllMocks()
+    run.update.mockResolvedValue({})
+    run.attach.mockResolvedValue({})
+    run.list.mockResolvedValue({ result: [flat, yango] })
+    refetchCart.mockResolvedValue(yangoCart)
+    setStore({ cartAddress: addressAt(ACCRA_PIN) })
+    const ok = makeRes()
+    await POST(makeReq({ email: "ama@example.com" }), ok as never)
+    expect(ok.status).not.toHaveBeenCalled()
+    expect(run.attach).toHaveBeenCalledTimes(1)
+  })
+
+  it("delivers anywhere once the switch is saved off", async () => {
+    setStore({ area: { accra_only: false } })
+    refetchCart.mockResolvedValue(yangoCart)
+    const res = makeRes()
+    await POST(
+      makeReq({ ...body, shipping_address: addressAt(KUMASI_PIN), billing_address: addressAt(KUMASI_PIN) }),
+      res as never
+    )
+    expect(res.status).not.toHaveBeenCalled()
+    expect(run.attach).toHaveBeenCalledTimes(1)
+  })
+
+  it("never limits pickup: a collector's out-of-area address is irrelevant", async () => {
+    setStore({ area: { accra_only: true } })
+    run.list.mockResolvedValue({ result: [pickupOpt, flat, yango] })
+    refetchCart.mockResolvedValue({
+      id: "cart_1",
+      shipping_methods: [{ shipping_option_id: "so_pickup", amount: 0, name: "Store Pickup" }],
+    })
+    const res = makeRes()
+    await POST(
+      makeReq({ method: "pickup", email: "ama@example.com", shipping_address: addressAt(KUMASI_PIN) }),
+      res as never
+    )
+    expect(res.status).not.toHaveBeenCalled()
+    expect(run.attach.mock.calls[0][0].input.options).toEqual([{ id: "so_pickup" }])
   })
 })
 

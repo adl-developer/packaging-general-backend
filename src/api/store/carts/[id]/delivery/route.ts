@@ -24,6 +24,8 @@ import {
   listPickupOptionIds,
   loadPickupPoint,
 } from "../../../../../utils/pickup-options"
+import { checkDeliveryArea, pinOf } from "../../../../../utils/delivery-area"
+import { readDeliveryArea } from "../../../../admin/pg/settings/delivery-area"
 import type { DeliveryBodyType } from "./validators"
 
 /**
@@ -62,6 +64,11 @@ import type { DeliveryBodyType } from "./validators"
  * before choosing and before the zero-price fallback — otherwise a Yango
  * outage would fall back to free pickup (see `utils/pickup.ts`).
  *
+ * Greater Accra only (2026-09-24): while Settings → Platform's switch is on,
+ * a DELIVERY whose map pin is missing or outside Greater Accra is refused with
+ * 409 BEFORE the cart is touched (`utils/delivery-area.ts`). Pickup is never
+ * limited.
+ *
  * `cart.metadata.fulfillment_method` records the choice for the storefront's
  * own prefill only. Ops and notifications never trust it — they read the
  * attached shipping option (`fulfillmentMethodOf`).
@@ -77,6 +84,13 @@ export const NO_DELIVERY_OPTIONS_MESSAGE =
 
 export const PICKUP_UNAVAILABLE_MESSAGE =
   "Pickup isn't available right now. Please choose delivery or contact support."
+
+/** Machine-readable twin of the refusal message, for clients that can read
+ *  the body. The storefront's SDK surfaces only the message, so it matches
+ *  on that (see its `lib/delivery-area.ts`). */
+function verdictCode(reason: "missing_pin" | "outside"): string {
+  return reason === "outside" ? "outside_delivery_area" : "delivery_pin_missing"
+}
 
 type CartWithMethods = {
   shipping_methods?:
@@ -105,7 +119,7 @@ export async function POST(
   const fulfillment: FulfillmentMethod = requested ?? "delivery"
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
 
-  const [pickupPoint, pickupIds, existing] = await Promise.all([
+  const [pickupPoint, pickupIds, existing, stores] = await Promise.all([
     fulfillment === "pickup" ? loadPickupPoint(query) : Promise.resolve(null),
     fulfillment === "pickup"
       ? listPickupOptionIds(query)
@@ -113,9 +127,32 @@ export async function POST(
     query.graph({
       entity: "cart",
       filters: { id: cartId },
-      fields: ["id", "metadata"],
+      fields: ["id", "metadata", "shipping_address.metadata"],
     }),
+    fulfillment === "delivery"
+      ? query.graph({ entity: "store", fields: ["id", "metadata"] })
+      : Promise.resolve({ data: [] as { metadata?: unknown }[] }),
   ])
+
+  if (fulfillment === "delivery") {
+    // Greater Accra only (client, 2026-09-24). Refused BEFORE the cart is
+    // touched, like pickup's refusals. The pin checked is the one this request
+    // saves, or — when it sends no address — the one already on the cart. An
+    // address given by id (a string) carries no pin we can see: refused as
+    // missing rather than waved through.
+    const { accra_only } = readDeliveryArea(
+      (stores.data[0]?.metadata as Record<string, unknown> | null) ?? null
+    )
+    const address =
+      body.shipping_address !== undefined
+        ? body.shipping_address
+        : (existing.data?.[0] as { shipping_address?: unknown } | undefined)
+            ?.shipping_address
+    const verdict = checkDeliveryArea({ accraOnly: accra_only, ...pinOf(address) })
+    if (!verdict.ok) {
+      return res.status(409).json({ message: verdict.message, code: verdictCode(verdict.reason) })
+    }
+  }
 
   let update: Record<string, unknown> = { ...body }
   if (fulfillment === "pickup") {

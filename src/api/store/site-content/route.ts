@@ -5,6 +5,7 @@ import {
   readLegalDoc,
 } from "../../admin/pg/settings/site-content"
 import { readAbout } from "../../admin/pg/settings/about"
+import { readDeliveryArea } from "../../admin/pg/settings/delivery-area"
 import { getConfiguredLevies } from "../../../utils/levy-config"
 
 /**
@@ -46,5 +47,8 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     // Rides here because a Settings → Platform save already refreshes the
     // storefront's site-content cache (client, 2026-09-23).
     levies,
+    // Greater Accra only switch, so the delivery form can warn the moment a
+    // pin lands outside. Advisory: the delivery route enforces it regardless.
+    delivery_area: readDeliveryArea(metadata),
   })
 }

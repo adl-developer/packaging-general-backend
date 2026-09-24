@@ -32,6 +32,12 @@ import {
   validateDeliveryQuote,
   type DeliveryQuoteConfig,
 } from "../delivery-quote"
+import {
+  DELIVERY_AREA_KEY,
+  readDeliveryArea,
+  validateDeliveryArea,
+  type DeliveryAreaConfig,
+} from "../delivery-area"
 import { syncYangoShippingOptionDataSafely } from "../../../../../utils/yango-option-sync"
 
 const COUNTRY = "gh"
@@ -148,6 +154,10 @@ export async function GET(
     delivery_quote: readDeliveryQuote(
       (stores[0]?.metadata as Record<string, unknown> | null) ?? null
     ),
+    /** Home delivery limited to Greater Accra (ON unless saved off). */
+    delivery_area: readDeliveryArea(
+      (stores[0]?.metadata as Record<string, unknown> | null) ?? null
+    ),
     shipping_options: shippingOptions.map(
       (o: { id: string; name?: string; price_type?: string }) => ({
         id: o.id,
@@ -180,6 +190,7 @@ export async function POST(
   const body = req.body as Partial<Levies> & {
     platform_fee?: Partial<PlatformFee>
     delivery_quote?: Partial<DeliveryQuoteConfig>
+    delivery_area?: Partial<DeliveryAreaConfig>
   }
   const errors = validateLevies(body)
   if (errors.length) {
@@ -227,6 +238,17 @@ export async function POST(
     }
   }
 
+  // Same optional-means-untouched rule again.
+  let deliveryArea: DeliveryAreaConfig | null = null
+  if (body.delivery_area !== undefined) {
+    const areaErrors = validateDeliveryArea(body.delivery_area)
+    if (areaErrors.length) {
+      res.status(400).json({ message: areaErrors[0].message, errors: areaErrors })
+      return
+    }
+    deliveryArea = { accra_only: body.delivery_area!.accra_only as boolean }
+  }
+
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
   const { data: regions } = await query.graph({
     entity: "tax_region",
@@ -265,7 +287,7 @@ export async function POST(
   // between them. Levies first: they are what customers are charged today, and
   // a fee that failed to save leaves the store charging LESS than intended,
   // never more.
-  if (platformFee || deliveryQuote) {
+  if (platformFee || deliveryQuote || deliveryArea) {
     const { data: stores } = await query.graph({
       entity: "store",
       fields: ["id", "metadata"],
@@ -288,6 +310,7 @@ export async function POST(
             ...((store.metadata as Record<string, unknown> | null) ?? {}),
             ...(platformFee ? { [PLATFORM_FEE_KEY]: platformFee } : {}),
             ...(deliveryQuote ? { [DELIVERY_QUOTE_KEY]: deliveryQuote } : {}),
+            ...(deliveryArea ? { [DELIVERY_AREA_KEY]: deliveryArea } : {}),
           },
         },
       },
@@ -309,5 +332,6 @@ export async function POST(
     effective_rate: effectiveRate(levies),
     ...(platformFee ? { platform_fee: platformFee } : {}),
     ...(deliveryQuote ? { delivery_quote: deliveryQuote } : {}),
+    ...(deliveryArea ? { delivery_area: deliveryArea } : {}),
   })
 }
