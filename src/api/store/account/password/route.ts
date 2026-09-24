@@ -10,6 +10,7 @@ import { mintCustomerLoginToken } from "../../../../utils/email-verification";
 import { markPasswordChanged } from "../../../utils/token-denylist";
 import { ChangePasswordSchema } from "../middlewares";
 import { getAuthedCustomer, verifyPassword } from "../helpers";
+import { requestStorefrontUrl } from "../../../../utils/frontend-url";
 
 /**
  * POST /store/account/password  { current_password, new_password }
@@ -66,6 +67,7 @@ export async function POST(
   await emailSvc.sendPasswordChanged({
     email,
     firstName: customer.first_name,
+    site_url: requestStorefrontUrl(req),
   });
 
   res.json({ changed: true, token });

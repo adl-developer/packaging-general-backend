@@ -22,6 +22,7 @@ function makeContainer(opts: {
   users?: Array<{ email: string; first_name?: string | null }>
   listUsers?: jest.Mock
   emailEnabled?: boolean
+  customers?: Array<{ first_name?: string | null; metadata?: Record<string, unknown> | null }>
 }) {
   const logger = { warn: jest.fn(), info: jest.fn(), error: jest.fn() }
   const emailSvc = {
@@ -34,7 +35,7 @@ function makeContainer(opts: {
     jest.fn(async (filter: { email: string }) =>
       (opts.users ?? []).filter((u) => u.email === filter.email)
     )
-  const query = { graph: jest.fn().mockResolvedValue({ data: [] }) }
+  const query = { graph: jest.fn().mockResolvedValue({ data: opts.customers ?? [] }) }
 
   const container = {
     resolve: (key: string) => {
@@ -57,7 +58,12 @@ function makeContainer(opts: {
 
 function run(
   container: unknown,
-  data: { entity_id: string; actor_type: string; token: string }
+  data: {
+    entity_id: string
+    actor_type: string
+    token: string
+    metadata?: Record<string, unknown>
+  }
 ) {
   return passwordResetEmailHandler({
     event: { data, name: "auth.password_reset" },
@@ -145,5 +151,53 @@ describe("passwordResetEmailHandler — staff branch", () => {
 
     expect(emailSvc.sendStaffPasswordReset).not.toHaveBeenCalled()
     expect(logger.warn).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("passwordResetEmailHandler — customer link follows the storefront (2026-09-24)", () => {
+  const ORIGINAL = process.env.FRONTEND_URL
+  beforeEach(() => {
+    process.env.FRONTEND_URL =
+      "https://www.packaginggeneral.com,https://app.packaginggeneral.com"
+  })
+  afterEach(() => {
+    if (ORIGINAL === undefined) delete process.env.FRONTEND_URL
+    else process.env.FRONTEND_URL = ORIGINAL
+  })
+
+  const resetUrlOf = (emailSvc: { sendPasswordReset: jest.Mock }) =>
+    emailSvc.sendPasswordReset.mock.calls[0][0].resetUrl as string
+
+  it("uses the storefront the reset was requested from", async () => {
+    const { container, emailSvc } = makeContainer({})
+    await run(container, {
+      entity_id: CUSTOMER_EMAIL,
+      actor_type: "customer",
+      token: "tok",
+      metadata: { storefront_url: "https://app.packaginggeneral.com" },
+    })
+    expect(resetUrlOf(emailSvc).startsWith("https://app.packaginggeneral.com/reset-password?token=tok")).toBe(true)
+    expect(emailSvc.sendPasswordReset.mock.calls[0][0].site_url).toBe(
+      "https://app.packaginggeneral.com"
+    )
+  })
+
+  it("falls back to the storefront the account was made on", async () => {
+    const { container, emailSvc } = makeContainer({
+      customers: [{ first_name: "Ama", metadata: { storefront_url: "https://app.packaginggeneral.com" } }],
+    })
+    await run(container, { entity_id: CUSTOMER_EMAIL, actor_type: "customer", token: "tok" })
+    expect(resetUrlOf(emailSvc).startsWith("https://app.packaginggeneral.com/")).toBe(true)
+  })
+
+  it("never links to a storefront outside FRONTEND_URL", async () => {
+    const { container, emailSvc } = makeContainer({})
+    await run(container, {
+      entity_id: CUSTOMER_EMAIL,
+      actor_type: "customer",
+      token: "tok",
+      metadata: { storefront_url: "https://evil.example" },
+    })
+    expect(resetUrlOf(emailSvc).startsWith("https://www.packaginggeneral.com/")).toBe(true)
   })
 })

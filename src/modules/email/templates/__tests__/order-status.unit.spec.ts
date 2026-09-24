@@ -127,3 +127,33 @@ describe("orderStatusEmail: courier details on the on-its-way email (2026-09-24)
     expect(text).not.toContain("Kwame")
   })
 })
+
+describe("links follow the storefront the order was placed on (2026-09-24)", () => {
+  const ORIGINAL = process.env.FRONTEND_URL
+  beforeEach(() => {
+    process.env.FRONTEND_URL =
+      "https://www.packaginggeneral.com,https://app.packaginggeneral.com"
+  })
+  afterEach(() => {
+    if (ORIGINAL === undefined) delete process.env.FRONTEND_URL
+    else process.env.FRONTEND_URL = ORIGINAL
+  })
+
+  it("uses site_url for the fallback links and the footer", () => {
+    const { html, text } = orderStatusEmail({
+      ...BASE,
+      track_url: undefined as never,
+      status: "delivered",
+      site_url: "https://app.packaginggeneral.com",
+    })
+    expect(html).toContain('href="https://app.packaginggeneral.com/products"')
+    expect(html).toContain("https://app.packaginggeneral.com/track-order")
+    expect(text).toContain("https://app.packaginggeneral.com")
+    expect(html).not.toContain("https://www.packaginggeneral.com/products")
+  })
+
+  it("falls back to the primary storefront without site_url", () => {
+    const { html } = orderStatusEmail({ ...BASE, status: "delivered" })
+    expect(html).toContain('href="https://www.packaginggeneral.com/products"')
+  })
+})

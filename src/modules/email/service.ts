@@ -198,8 +198,17 @@ class EmailModuleService {
 
   /* ─── High-level helpers ─── */
 
-  async sendAccountWelcome(email: string, firstName?: string | null) {
-    const { subject, html, text } = accountWelcomeEmail({ email, firstName })
+  async sendAccountWelcome(
+    email: string,
+    firstName?: string | null,
+    /** Storefront the customer used; absent = primary. */
+    siteUrl?: string | null
+  ) {
+    const { subject, html, text } = accountWelcomeEmail({
+      email,
+      firstName,
+      site_url: siteUrl,
+    })
     return this.send({
       to: email,
       subject,
@@ -215,6 +224,7 @@ class EmailModuleService {
     email: string
     verifyUrl: string
     firstName?: string | null
+    site_url?: string | null
   }) {
     const { subject, html, text } = verifyEmailEmail(opts)
     return this.send({
@@ -226,7 +236,11 @@ class EmailModuleService {
     })
   }
 
-  async sendPasswordChanged(opts: { email: string; firstName?: string | null }) {
+  async sendPasswordChanged(opts: {
+    email: string
+    firstName?: string | null
+    site_url?: string | null
+  }) {
     const { subject, html, text } = accountNoticeEmail({
       type: "password_changed",
       ...opts,
@@ -239,6 +253,7 @@ class EmailModuleService {
     email: string
     newEmail: string
     firstName?: string | null
+    site_url?: string | null
   }) {
     const { subject, html, text } = accountNoticeEmail({
       type: "email_changed",
@@ -247,7 +262,11 @@ class EmailModuleService {
     return this.send({ to: opts.email, subject, html, text, tag: "email-changed" })
   }
 
-  async sendAccountDeleted(opts: { email: string; firstName?: string | null }) {
+  async sendAccountDeleted(opts: {
+    email: string
+    firstName?: string | null
+    site_url?: string | null
+  }) {
     const { subject, html, text } = accountNoticeEmail({
       type: "account_deleted",
       ...opts,
@@ -259,6 +278,7 @@ class EmailModuleService {
     email: string
     resetUrl: string
     firstName?: string | null
+    site_url?: string | null
   }) {
     const { subject, html, text } = passwordResetEmail(opts)
     return this.send({
@@ -343,6 +363,8 @@ class EmailModuleService {
     track_url?: string | null
     /** Customer self-pickup (2026-09-22); absent = delivery. */
     fulfillment?: "delivery" | "pickup" | null
+    /** Storefront the order was placed on; absent = primary. */
+    site_url?: string | null
   }) {
     const { subject, html, text } = orderConfirmationEmail(opts)
     return this.send({

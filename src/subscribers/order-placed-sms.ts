@@ -4,6 +4,7 @@ import { SMS_MODULE } from "../modules/sms"
 import SmsModuleService from "../modules/sms/service"
 import { formatOrderNumber } from "../utils/order-number"
 import { buildTrackUrl } from "../utils/order-tracking-token"
+import { storefrontUrlFrom } from "../utils/frontend-url"
 
 export default async function orderPlacedSmsHandler({
   event: { data },
@@ -64,7 +65,7 @@ export default async function orderPlacedSmsHandler({
     currencyCode: order.currency_code || "ghs",
     // Opaque token link — no order number/email in the URL.
     // Short form (`/t/24.…`) — an SMS is billed per 160-char segment.
-    trackUrl: buildTrackUrl(order.id, order.display_id),
+    trackUrl: buildTrackUrl(order.id, order.display_id, storefrontUrlFrom(order.metadata)),
   })
 }
 

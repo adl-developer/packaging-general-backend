@@ -25,6 +25,8 @@ export function passwordResetEmail(opts: {
   email: string
   resetUrl: string
   firstName?: string | null
+  /** Storefront to link back to (the one the customer used); absent = primary. */
+  site_url?: string | null
 }) {
   const subject = "Reset your password"
   const preheader =
@@ -53,11 +55,13 @@ export function passwordResetEmail(opts: {
   return {
     subject,
     html: renderBrandedEmail({
+      siteUrl: opts.site_url,
       preheader,
       title: subject,
       bodyHtml,
     }),
     text: renderPlainText({
+      siteUrl: opts.site_url,
       title: subject,
       body: bodyText,
       ctaLabel: "Reset Password",

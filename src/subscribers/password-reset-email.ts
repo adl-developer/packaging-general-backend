@@ -1,4 +1,7 @@
-import { primaryFrontendUrl } from "../utils/frontend-url"
+import {
+  STOREFRONT_URL_KEY,
+  resolveStorefrontUrl,
+} from "../utils/frontend-url"
 import type { SubscriberArgs, SubscriberConfig } from "@medusajs/framework"
 import type { IUserModuleService } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
@@ -36,7 +39,14 @@ import { staffPasswordResetUrl } from "../utils/admin-url"
 export default async function passwordResetEmailHandler({
   event: { data },
   container,
-}: SubscriberArgs<{ entity_id: string; actor_type: string; token: string }>) {
+}: SubscriberArgs<{
+  entity_id: string
+  actor_type: string
+  token: string
+  /** Whatever the reset request carried as `metadata` — the storefront
+   *  sends `storefront_url` (the site the customer asked from). */
+  metadata?: Record<string, unknown> | null
+}>) {
   const logger = container.resolve(ContainerRegistrationKeys.LOGGER)
   const query = container.resolve(ContainerRegistrationKeys.QUERY)
   const emailSvc = container.resolve<EmailModuleService>(EMAIL_MODULE)
@@ -108,23 +118,36 @@ export default async function passwordResetEmailHandler({
 
   // Best-effort name for a friendlier greeting; never blocks the email.
   let firstName: string | null = null
+  let customerMetadata: Record<string, unknown> | null = null
   try {
     const { data: customers } = await query.graph({
       entity: "customer",
       filters: { email },
-      fields: ["first_name"],
+      fields: ["first_name", "metadata"],
     })
     firstName = customers?.[0]?.first_name ?? null
+    customerMetadata =
+      (customers?.[0]?.metadata as Record<string, unknown> | null) ?? null
   } catch {
     /* non-fatal — send without a name */
   }
 
-  const frontendUrl = primaryFrontendUrl()
+  // The site the reset was requested from, else the one the account was made
+  // on, else the primary. resolveStorefrontUrl only ever returns a
+  // FRONTEND_URL storefront, so the metadata can't point the link elsewhere.
+  const frontendUrl = resolveStorefrontUrl(
+    data.metadata?.[STOREFRONT_URL_KEY] ?? customerMetadata?.[STOREFRONT_URL_KEY]
+  )
   const resetUrl = `${frontendUrl}/reset-password?token=${encodeURIComponent(
     data.token
   )}&email=${encodeURIComponent(email)}`
 
-  await emailSvc.sendPasswordReset({ email, resetUrl, firstName })
+  await emailSvc.sendPasswordReset({
+    email,
+    resetUrl,
+    firstName,
+    site_url: frontendUrl,
+  })
 }
 
 export const config: SubscriberConfig = {

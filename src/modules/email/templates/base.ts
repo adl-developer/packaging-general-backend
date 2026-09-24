@@ -19,6 +19,8 @@ export type BrandedEmailOptions = {
   title: string
   /** Full white-panel content, composed from the block helpers below. */
   bodyHtml: string
+  /** Storefront to link back to (the one the customer used); absent = primary. */
+  siteUrl?: string | null
 }
 
 const COLORS = {
@@ -564,7 +566,7 @@ export function progressTracker(
 /* ───────────────────────────── layout shell ───────────────────────────── */
 
 export function renderBrandedEmail(opts: BrandedEmailOptions): string {
-  const site = siteUrl()
+  const site = opts.siteUrl || siteUrl()
   const logoUrl = process.env.EMAIL_LOGO_URL || `${site}/logo.png`
   const supportEmail = process.env.EMAIL_SUPPORT_ADDRESS || "support@packaginggeneral.com"
   const preheader = opts.preheader || ""
@@ -666,6 +668,8 @@ export function renderPlainText(parts: {
   ctaUrl?: string
   secondaryCtaLabel?: string
   secondaryCtaUrl?: string
+  /** Storefront to link back to (the one the customer used); absent = primary. */
+  siteUrl?: string | null
 }): string {
   const lines = [
     parts.title.toUpperCase(),
@@ -683,7 +687,7 @@ export function renderPlainText(parts: {
     "",
     "Packaging General · Accra, Ghana",
     "West Africa's Digital-First Packaging Platform for SMEs & Growing Brands",
-    siteUrl(),
+    parts.siteUrl || siteUrl(),
   )
   return lines.join("\n")
 }

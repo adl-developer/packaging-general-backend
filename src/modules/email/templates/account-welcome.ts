@@ -17,8 +17,10 @@ import {
 export function accountWelcomeEmail(opts: {
   email: string
   firstName?: string | null
+  /** Storefront to link back to (the one the customer used); absent = primary. */
+  site_url?: string | null
 }) {
-  const site = siteUrl()
+  const site = opts.site_url || siteUrl()
   const subject = "Welcome to Packaging General 🎉"
   const preheader =
     "You're all set! Place orders, track production and deliveries, download invoices, and reorder from one place."
@@ -46,11 +48,13 @@ export function accountWelcomeEmail(opts: {
   return {
     subject,
     html: renderBrandedEmail({
+      siteUrl: site,
       preheader,
       title: subject,
       bodyHtml,
     }),
     text: renderPlainText({
+      siteUrl: site,
       title: subject,
       body: bodyText,
       ctaLabel: "Start Your First Order",

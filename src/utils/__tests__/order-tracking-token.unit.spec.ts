@@ -98,3 +98,23 @@ describe("buildTrackUrl / buildInvoiceUrl", () => {
     expect(buildTrackUrl(ORDER_ID, 0)).toBe(url)
   })
 })
+
+describe("site override (links follow the order's storefront, 2026-09-24)", () => {
+  it("builds the short link on the given storefront", () => {
+    expect(
+      buildTrackUrl(ORDER_ID, 24, "https://other.example").startsWith(
+        "https://other.example/t/24."
+      )
+    ).toBe(true)
+  })
+
+  it("carries the site through the invoice link", () => {
+    const url = buildInvoiceUrl(ORDER_ID, 24, "https://other.example")
+    expect(url.startsWith("https://other.example/t/24.")).toBe(true)
+    expect(url.endsWith("?invoice=1")).toBe(true)
+  })
+
+  it("still defaults to the primary storefront", () => {
+    expect(buildTrackUrl(ORDER_ID, 24).startsWith("https://app.packaginggeneral.com/t/")).toBe(true)
+  })
+})

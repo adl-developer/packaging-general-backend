@@ -29,6 +29,8 @@ export type AccountNoticeType =
   | "account_deleted"
 
 export type AccountNoticeOptions = {
+  /** Storefront to link back to (the one the customer used); absent = primary. */
+  site_url?: string | null
   type: AccountNoticeType
   email: string
   firstName?: string | null
@@ -37,7 +39,7 @@ export type AccountNoticeOptions = {
 }
 
 export function accountNoticeEmail(opts: AccountNoticeOptions) {
-  const site = siteUrl()
+  const site = opts.site_url || siteUrl()
   const support = supportEmail()
   const dashboardUrl = `${site}/account/orders`
   const supportCta = { label: "Contact Support", url: `mailto:${support}` }
@@ -89,6 +91,7 @@ export function accountNoticeEmail(opts: AccountNoticeOptions) {
   }
 
   const html = renderBrandedEmail({
+    siteUrl: site,
     preheader: bodyText.slice(0, 140),
     title: subject,
     bodyHtml: `
@@ -101,6 +104,7 @@ export function accountNoticeEmail(opts: AccountNoticeOptions) {
   })
 
   const text = renderPlainText({
+    siteUrl: site,
     title: subject,
     body: (opts.firstName ? `Hello, ${opts.firstName}.\n\n` : "") + bodyText,
     ctaLabel: primary.label,

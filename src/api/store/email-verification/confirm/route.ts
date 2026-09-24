@@ -9,6 +9,7 @@ import {
   verificationTokenMatches,
 } from "../../../../utils/email-verification";
 import { ConfirmVerificationSchema } from "../middlewares";
+import { requestStorefrontUrl } from "../../../../utils/frontend-url";
 
 const INVALID_LINK =
   "This verification link is invalid or has expired. Please request a new one.";
@@ -52,7 +53,11 @@ export async function POST(
 
   // Welcome the now-active account — best-effort, never blocks verification.
   const emailSvc = req.scope.resolve<EmailModuleService>(EMAIL_MODULE);
-  await emailSvc.sendAccountWelcome(customer.email, customer.first_name);
+  await emailSvc.sendAccountWelcome(
+    customer.email,
+    customer.first_name,
+    requestStorefrontUrl(req, customer.metadata)
+  );
 
   res.json({ verified: true, ...(loginToken ? { token: loginToken } : {}) });
 }

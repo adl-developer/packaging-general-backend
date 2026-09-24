@@ -15,6 +15,7 @@ import {
 import { formatOrderNumber } from "./order-number"
 import { isPlatformFeeLine, orderPlatformFeeTotal } from "./platform-fee-config"
 import { buildInvoiceUrl, buildTrackUrl } from "./order-tracking-token"
+import { storefrontUrlFrom } from "./frontend-url"
 import type { FulfillmentMethod } from "./pickup"
 import { loadOrderFulfillmentMethod, type GraphQuery } from "./pickup-options"
 import { loadOrderPromoCodes } from "./order-promo-codes"
@@ -55,6 +56,8 @@ export const RECEIPT_ORDER_FIELDS: string[] = [
   "display_id",
   "created_at",
   "email",
+  // storefront_url: links follow the storefront the order came from.
+  "metadata",
   "currency_code",
   "item_total",
   "shipping_total",
@@ -129,6 +132,9 @@ export type ReceiptOrder = {
   shipping_subtotal?: number
   discount_subtotal?: number
   items?: ReceiptOrderItem[] | null
+  /** Carries `storefront_url` — the receipt's links go back to the
+   *  storefront the order was placed on. */
+  metadata?: Record<string, unknown> | null
   shipping_address?: {
     first_name?: string
     last_name?: string
@@ -236,6 +242,7 @@ export async function buildOrderReceipt(
   order: ReceiptOrder
 ): Promise<OrderReceipt> {
   const addr = order.shipping_address
+  const site = storefrontUrlFrom(order.metadata)
   const billToAddress =
     [addr?.address_1, addr?.address_2, addr?.city, addr?.province]
       .filter(Boolean)
@@ -288,8 +295,8 @@ export async function buildOrderReceipt(
     breakdown,
     currency_code: order.currency_code || "ghs",
     evat: EVAT_PENDING,
-    track_url: order.id ? buildTrackUrl(order.id, order.display_id) : "",
-    receipt_url: order.id ? buildInvoiceUrl(order.id, order.display_id) : "",
+    track_url: order.id ? buildTrackUrl(order.id, order.display_id, site) : "",
+    receipt_url: order.id ? buildInvoiceUrl(order.id, order.display_id, site) : "",
     fulfillment_method: fulfillmentMethod,
   }
 }

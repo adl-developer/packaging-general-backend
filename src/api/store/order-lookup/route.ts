@@ -14,6 +14,7 @@ import {
   verifyTrackingToken,
 } from "../../../utils/order-tracking-token";
 import { formatOrderNumber } from "../../../utils/order-number";
+import { storefrontUrlFrom } from "../../../utils/frontend-url";
 import { getConfiguredLevies } from "../../../utils/levy-config";
 import {
   ORDER_ITEM_DETAIL_FIELDS,
@@ -190,8 +191,8 @@ export async function GET(
       // Signed, PII-free links the storefront can't mint itself — the invoice
       // dialog encodes `invoice_url` in its QR so a scan reopens this invoice.
       // Safe to return: the caller already proved they hold the credentials.
-      track_url: order.id ? buildTrackUrl(order.id, order.display_id) : null,
-      invoice_url: order.id ? buildInvoiceUrl(order.id, order.display_id) : null,
+      track_url: order.id ? buildTrackUrl(order.id, order.display_id, storefrontUrlFrom(order.metadata)) : null,
+      invoice_url: order.id ? buildInvoiceUrl(order.id, order.display_id, storefrontUrlFrom(order.metadata)) : null,
       status: order.status,
       fulfillment_status: order.fulfillment_status ?? null,
       payment_status: order.payment_status ?? null,

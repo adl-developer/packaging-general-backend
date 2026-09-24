@@ -24,6 +24,8 @@ export function verifyEmailEmail(opts: {
   email: string
   verifyUrl: string
   firstName?: string | null
+  /** Storefront to link back to (the one the customer used); absent = primary. */
+  site_url?: string | null
 }) {
   const subject = "Verify your Packaging General account"
   const preheader =
@@ -56,11 +58,13 @@ export function verifyEmailEmail(opts: {
   return {
     subject,
     html: renderBrandedEmail({
+      siteUrl: opts.site_url,
       preheader,
       title: subject,
       bodyHtml,
     }),
     text: renderPlainText({
+      siteUrl: opts.site_url,
       title: subject,
       body: bodyText,
       ctaLabel: "Verify My Email",

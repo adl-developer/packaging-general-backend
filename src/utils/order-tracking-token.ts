@@ -140,9 +140,11 @@ export function verifyOrderTrackingToken(token: string): string | null {
  */
 export function buildTrackUrl(
   orderId: string,
-  displayId?: number | string | null
+  displayId?: number | string | null,
+  /** The storefront the order was placed on (`storefrontUrlFrom(order.metadata)`).
+   *  Omitted = the primary storefront. */
+  site: string = primaryFrontendUrl()
 ): string {
-  const site = primaryFrontendUrl()
   const id = asDisplayId(displayId)
   if (id != null) {
     return `${site}/t/${shortOrderTrackingToken(id)}`
@@ -159,8 +161,9 @@ export function buildTrackUrl(
  */
 export function buildInvoiceUrl(
   orderId: string,
-  displayId?: number | string | null
+  displayId?: number | string | null,
+  site?: string
 ): string {
-  const url = buildTrackUrl(orderId, displayId)
+  const url = buildTrackUrl(orderId, displayId, site)
   return `${url}${url.includes("?") ? "&" : "?"}invoice=1`
 }

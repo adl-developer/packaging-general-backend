@@ -4,6 +4,7 @@ import {
   isUnverified,
   issueVerificationEmail,
 } from "../../../../utils/email-verification";
+import { requestStorefrontUrl } from "../../../../utils/frontend-url";
 import { RequestVerificationSchema } from "../middlewares";
 
 /**
@@ -23,7 +24,11 @@ export async function POST(
 
   const customer = await findRegisteredCustomer(req.scope, email);
   if (customer && isUnverified(customer.metadata)) {
-    await issueVerificationEmail(req.scope, customer);
+    await issueVerificationEmail(
+      req.scope,
+      customer,
+      requestStorefrontUrl(req, customer.metadata)
+    );
   }
 
   res.status(201).json({ sent: true });

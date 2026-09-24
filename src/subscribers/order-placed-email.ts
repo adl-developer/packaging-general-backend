@@ -4,6 +4,7 @@ import { EMAIL_MODULE } from "../modules/email"
 import EmailModuleService from "../modules/email/service"
 import { formatOrderNumber } from "../utils/order-number"
 import { buildTrackUrl } from "../utils/order-tracking-token"
+import { storefrontUrlFrom } from "../utils/frontend-url"
 import { fulfillmentMethodOf } from "../utils/pickup"
 import { listPickupOptionIds } from "../utils/pickup-options"
 import {
@@ -153,7 +154,8 @@ export default async function orderPlacedEmailHandler({
     breakdown,
     currency_code: order.currency_code || "ghs",
     shipping_address: order.shipping_address || null,
-    track_url: buildTrackUrl(order.id, order.display_id),
+    track_url: buildTrackUrl(order.id, order.display_id, storefrontUrlFrom(order.metadata)),
+    site_url: storefrontUrlFrom(order.metadata),
     fulfillment,
   })
 }

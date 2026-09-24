@@ -1,4 +1,4 @@
-import { primaryFrontendUrl } from "./frontend-url"
+import { primaryFrontendUrl, storefrontUrlFrom } from "./frontend-url"
 import { createHash, randomBytes } from "crypto"
 import type { MedusaContainer } from "@medusajs/framework/types"
 import type {
@@ -52,8 +52,12 @@ export function isUnverified(
   return metadata?.email_verified === false
 }
 
-export function buildVerifyUrl(email: string, token: string): string {
-  const frontendUrl = primaryFrontendUrl()
+export function buildVerifyUrl(
+  email: string,
+  token: string,
+  /** Storefront the customer signed up / asked on; absent = primary. */
+  frontendUrl: string = primaryFrontendUrl()
+): string {
   return `${frontendUrl}/verify-email?token=${encodeURIComponent(
     token
   )}&email=${encodeURIComponent(email)}`
@@ -80,8 +84,12 @@ export async function findRegisteredCustomer(
  */
 export async function issueVerificationEmail(
   container: MedusaContainer,
-  customer: VerifiableCustomer
+  customer: VerifiableCustomer,
+  /** The storefront the request came from; absent = the one recorded on the
+   *  customer at sign-up (`metadata.storefront_url`), else the primary. */
+  site?: string
 ): Promise<void> {
+  const siteUrl = site ?? storefrontUrlFrom(customer.metadata)
   const token = randomBytes(32).toString("base64url")
   const record: VerificationRecord = {
     token_hash: hashVerificationToken(token),
@@ -109,8 +117,9 @@ export async function issueVerificationEmail(
   }
   await emailSvc.sendEmailVerification({
     email: customer.email,
-    verifyUrl: buildVerifyUrl(customer.email, token),
+    verifyUrl: buildVerifyUrl(customer.email, token, siteUrl),
     firstName: customer.first_name ?? null,
+    site_url: siteUrl,
   })
 }
 

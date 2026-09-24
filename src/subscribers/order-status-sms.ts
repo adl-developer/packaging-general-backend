@@ -12,6 +12,7 @@ import {
 import { fulfillmentMethodOf } from "../utils/pickup"
 import { listPickupOptionIds, loadPickupPoint } from "../utils/pickup-options"
 import { buildTrackUrl } from "../utils/order-tracking-token"
+import { storefrontUrlFrom } from "../utils/frontend-url"
 import { loadCustomerCourier } from "../utils/customer-courier"
 
 /**
@@ -132,7 +133,7 @@ export default async function orderStatusSmsHandler({
     name: order.shipping_address?.first_name || order.customer?.first_name || null,
     // Opaque token link — no order number/email in the URL.
     // Short form (`/t/24.…`) — an SMS is billed per 160-char segment.
-    trackUrl: buildTrackUrl(order.id, order.display_id),
+    trackUrl: buildTrackUrl(order.id, order.display_id, storefrontUrlFrom(order.metadata)),
   })
 }
 

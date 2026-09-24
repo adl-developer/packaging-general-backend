@@ -12,6 +12,7 @@ import type EmailModuleService from "../../../modules/email/service";
 import { revokeToken } from "../../utils/token-denylist";
 import { DeleteAccountSchema } from "./middlewares";
 import { getAuthedCustomer, verifyPassword } from "./helpers";
+import { requestStorefrontUrl } from "../../../utils/frontend-url";
 
 /**
  * DELETE /store/account  { password }
@@ -53,6 +54,7 @@ export async function DELETE(
   await emailSvc.sendAccountDeleted({
     email: customer.email,
     firstName: customer.first_name,
+    site_url: requestStorefrontUrl(req),
   });
 
   res.json({ deleted: true });

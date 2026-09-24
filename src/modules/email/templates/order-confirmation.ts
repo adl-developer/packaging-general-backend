@@ -47,6 +47,8 @@ export type OrderAddress = {
  * table with Ghana levy breakdown, SHIPPING TO strip, checklist.
  */
 export function orderConfirmationEmail(opts: {
+  /** Storefront to link back to (the one the customer used); absent = primary. */
+  site_url?: string | null
   customer_email: string
   customer_name: string
   /** Formatted customer-facing number, e.g. "PG-2026-019". */
@@ -81,7 +83,7 @@ export function orderConfirmationEmail(opts: {
 }) {
   const isPickup = opts.fulfillment === "pickup"
   const feeLabel = isPickup ? "Pickup" : "Delivery"
-  const site = siteUrl()
+  const site = opts.site_url || siteUrl()
   // Deep-link so the track page runs the lookup immediately; the View Invoice
   // dialog lives there too. Falls back to the bare page (manual form) rather
   // than ever putting email/order params back in the URL.
@@ -208,11 +210,13 @@ export function orderConfirmationEmail(opts: {
   return {
     subject,
     html: renderBrandedEmail({
+      siteUrl: site,
       preheader: `Order ${opts.order_number} confirmed · ${fmt(opts.total)}`,
       title: subject,
       bodyHtml,
     }),
     text: renderPlainText({
+      siteUrl: site,
       title: subject,
       body: bodyText,
       ctaLabel: "Track My Order",

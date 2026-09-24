@@ -54,6 +54,8 @@ export type OrderStatusEmailStatus =
   | "canceled"
 
 export type OrderStatusEmailOptions = {
+  /** Storefront to link back to (the one the customer used); absent = primary. */
+  site_url?: string | null
   status: OrderStatusEmailStatus
   /** Customer-facing number, e.g. "PG-2026-019". */
   order_number: string
@@ -403,7 +405,7 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
     ? pickupVariant(CONFIG[opts.status], opts.status)
     : CONFIG[opts.status]
   const stages = isPickup ? PICKUP_ORDER_STAGES : undefined
-  const site = siteUrl()
+  const site = opts.site_url || siteUrl()
   const track = opts.track_url || `${site}/track-order`
   const urls: CtaUrls = {
     track,
@@ -533,6 +535,7 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
     ${contactLine()}`
 
   const text = renderPlainText({
+    siteUrl: site,
     title: cfg.subject,
     body:
       (opts.customer_name ? `Hello, ${opts.customer_name}.\n\n` : "") +
@@ -572,6 +575,7 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
   return {
     subject: cfg.subject,
     html: renderBrandedEmail({
+      siteUrl: site,
       preheader: `${cfg.subject} · ${opts.order_number}`,
       title: cfg.subject,
       bodyHtml,

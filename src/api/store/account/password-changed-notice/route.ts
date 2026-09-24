@@ -5,6 +5,7 @@ import type {
 import { EMAIL_MODULE } from "../../../../modules/email";
 import type EmailModuleService from "../../../../modules/email/service";
 import { getAuthedCustomer } from "../helpers";
+import { requestStorefrontUrl } from "../../../../utils/frontend-url";
 
 /**
  * POST /store/account/password-changed-notice
@@ -24,6 +25,7 @@ export async function POST(
   const result = await emailSvc.sendPasswordChanged({
     email: customer.email,
     firstName: customer.first_name,
+    site_url: requestStorefrontUrl(req),
   });
   res.json({ sent: result.sent });
 }

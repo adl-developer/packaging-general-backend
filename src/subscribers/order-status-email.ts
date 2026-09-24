@@ -13,7 +13,7 @@ import { fulfillmentMethodOf } from "../utils/pickup"
 import { listPickupOptionIds, loadPickupPoint } from "../utils/pickup-options"
 import { buildTrackUrl } from "../utils/order-tracking-token"
 import { loadCustomerCourier } from "../utils/customer-courier"
-import { primaryFrontendUrl } from "../utils/frontend-url"
+import { storefrontUrlFrom } from "../utils/frontend-url"
 import { isPlatformFeeLine, orderPlatformFeeTotal } from "../utils/platform-fee-config"
 import { chargeBreakdownFromTotals } from "../utils/charge-breakdown"
 import { getConfiguredLevies } from "../utils/levy-config"
@@ -182,11 +182,12 @@ export default async function orderStatusEmailHandler({
     order_number: number,
     customer_name:
       order.shipping_address?.first_name || order.customer?.first_name || null,
-    track_url: buildTrackUrl(order.id, order.display_id),
+    track_url: buildTrackUrl(order.id, order.display_id, storefrontUrlFrom(order.metadata)),
+    site_url: storefrontUrlFrom(order.metadata),
     // Delivered email's "Reorder" button: the storefront page that runs the
     // real one-click reorder for a signed-in owner (signed out → /products).
     // The id is opaque and the page enforces ownership, so it is safe in mail.
-    reorder_url: `${primaryFrontendUrl()}/account/orders/reorder/${order.id}`,
+    reorder_url: `${storefrontUrlFrom(order.metadata)}/account/orders/reorder/${order.id}`,
     // "Delivery Option: Yango Delivery" on the Delivery Details card — the
     // method the customer chose at checkout, never re-derived.
     delivery_option: order.shipping_methods?.[0]?.name || null,

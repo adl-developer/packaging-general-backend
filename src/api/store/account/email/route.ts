@@ -11,6 +11,7 @@ import { EMAIL_MODULE } from "../../../../modules/email";
 import type EmailModuleService from "../../../../modules/email/service";
 import { ChangeEmailSchema } from "../middlewares";
 import { getAuthedCustomer, verifyPassword } from "../helpers";
+import { requestStorefrontUrl } from "../../../../utils/frontend-url";
 
 /**
  * POST /store/account/email  { new_email, password }
@@ -98,11 +99,13 @@ export async function POST(
       email: newEmail,
       newEmail,
       firstName: customer.first_name,
+      site_url: requestStorefrontUrl(req),
     }),
     emailSvc.sendEmailChanged({
       email: oldEmail,
       newEmail,
       firstName: customer.first_name,
+      site_url: requestStorefrontUrl(req),
     }),
   ]);
 

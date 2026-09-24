@@ -81,6 +81,8 @@ describe("POST /store/account/password", () => {
     expect(emailSvc.sendPasswordChanged).toHaveBeenCalledWith({
       email: "ama@example.com",
       firstName: "Ama",
+      // No x-storefront-url header on this request → the primary storefront.
+      site_url: expect.stringMatching(/^https?:\/\//),
     })
     expect(res.json).toHaveBeenCalledWith({ changed: true, token: "fresh.jwt.token" })
   })
