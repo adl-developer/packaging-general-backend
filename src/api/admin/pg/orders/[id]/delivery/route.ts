@@ -11,7 +11,15 @@ import { randomUUID } from "node:crypto"
 import { ORDER_OPS_MODULE } from "../../../../../../modules/order-ops"
 import type OrderOpsModuleService from "../../../../../../modules/order-ops/service"
 import { YangoApiError } from "../../../../../../modules/yango-delivery/client"
+import {
+  applyMarkup,
+  planCheckoutQuote,
+  type FallbackReason,
+} from "../../../../../../modules/yango-delivery/quote-plan"
 import { quoteCurrency } from "../../../../../../modules/yango-delivery/types"
+import { buildYangoOptionData } from "../../../../../../utils/yango-option-sync"
+import { readBusinessLocation } from "../../../settings/business-location"
+import { readDeliveryQuote } from "../../../settings/delivery-quote"
 import {
   ORDER_ITEM_DETAIL_FIELDS,
   ORDER_ITEM_WEIGHT_FIELDS,
@@ -21,6 +29,13 @@ import { loadOrderFulfillmentMethod } from "../../../../../../utils/pickup-optio
 import { resolveActor } from "../../../helpers"
 import { syncMedusaToStage } from "../stage/medusa-sync"
 import { applyClaimUpdate } from "./claim-sync"
+import {
+  addressEditBlocker,
+  describeAddressChanges,
+  planAddressUpdate,
+  quoteContextFromOrder,
+  type StoredAddress,
+} from "./delivery-address"
 import {
   deliveryBodySchema,
   describeDelivery,
@@ -73,6 +88,11 @@ import {
  *                    that amount or less, since Yango re-prices every call
  *                    (`cancelFeeDecision`); couriers already carrying items
  *                    are support-only ("unavailable").
+ *   update_address → staff edit the destination (recipient, phone, address,
+ *                    instructions, pin) on the order's shipping address.
+ *                    Refused for pickup, delivered, cancelled, or while a
+ *                    courier is booked. The fee is never changed; a moved
+ *                    pin returns { fee: { paid, estimate, basis, note } }.
  *
  * Open to every authenticated portal user like the stage route — booking
  * spends the CLIENT's Yango balance, which every operator is trusted with;
@@ -96,7 +116,7 @@ export async function POST(
     })
     return
   }
-  const { action, delivery, acknowledged_fee, pin } = parsed.data
+  const { action, delivery, acknowledged_fee, pin, address } = parsed.data
 
   const orderOps = req.scope.resolve<OrderOpsModuleService>(ORDER_OPS_MODULE)
   // Independent reads — one round trip, not two in series.
@@ -104,13 +124,6 @@ export async function POST(
     resolveActor(req),
     orderOps.ensureAssignment(req.params.id),
   ])
-  if (assignment.stage === "cancelled") {
-    res.status(400).json({
-      message: "This order is cancelled, so delivery cannot be set up.",
-    })
-    return
-  }
-
   // Customer self-pickup (2026-09-22): the customer is collecting it, so
   // there is nothing to schedule, quote or book. The portal hides the dialog
   // for these orders; this is the API-side guarantee.
@@ -118,6 +131,78 @@ export async function POST(
     req.scope.resolve(ContainerRegistrationKeys.QUERY),
     req.params.id
   )
+
+  // ── destination edit (2026-09-24) ─────────────────────────────────────
+  // Staff correct the customer's delivery address / phone / pin in place on
+  // the order's shipping address. Under the booking lock with a fresh
+  // re-read, so it can't interleave with a courier being booked to the old
+  // destination. The delivery fee the customer paid is never changed; when
+  // the pin moves, the response carries what checkout would charge today.
+  if (action === "update_address") {
+    if (!address) {
+      res.status(400).json({ message: "Missing the delivery address." })
+      return
+    }
+    type EditOutcome =
+      | { kind: "refused"; status: number; message: string }
+      | { kind: "ok"; changed: boolean; pinMoved: boolean; order: Awaited<ReturnType<typeof loadOrder>> }
+    let outcome: EditOutcome
+    try {
+      outcome = await withBookingLock(req.scope, req.params.id, async () => {
+      const [fresh] = await orderOps.listOrderAssignments({ id: assignment.id })
+      const blocker = addressEditBlocker({
+        stage: fresh.stage,
+        fulfillment,
+        bookingLive: decideBookingStart(fresh, () => "").mode !== "create",
+      })
+      if (blocker) return { kind: "refused" as const, status: 409, message: blocker }
+      const order = await loadOrder(req)
+      const current = order?.shipping_address as StoredAddress | null | undefined
+      if (!current?.id) {
+        return {
+          kind: "refused" as const,
+          status: 400,
+          message: "This order has no delivery address to edit.",
+        }
+      }
+      const plan = planAddressUpdate(current, address)
+      if (!plan) return { kind: "ok" as const, changed: false, pinMoved: false, order }
+      await req.scope.resolve(Modules.ORDER).updateOrderAddresses([plan.update])
+      await orderOps.createOrderActivities({
+        order_id: req.params.id,
+        type: "delivery_updated",
+        actor_id: actor.id,
+        actor_name: actor.name,
+        detail: describeAddressChanges(plan.changes),
+      })
+      return { kind: "ok" as const, changed: true, pinMoved: plan.pinMoved, order }
+      })
+    } catch (e) {
+      // Lock busy: a courier is being booked or cancelled right now.
+      if (e instanceof BookingRefusedError) {
+        res.status(409).json({ message: e.message })
+        return
+      }
+      throw e
+    }
+    if (outcome.kind === "refused") {
+      res.status(outcome.status).json({ message: outcome.message })
+      return
+    }
+    const fee =
+      outcome.pinMoved && address.pin && outcome.order
+        ? await estimateDeliveryFee(req, outcome.order, address.pin)
+        : null
+    res.json({ ok: true, changed: outcome.changed, fee })
+    return
+  }
+
+  if (assignment.stage === "cancelled") {
+    res.status(400).json({
+      message: "This order is cancelled, so delivery cannot be set up.",
+    })
+    return
+  }
   if (fulfillment === "pickup") {
     res.status(409).json({
       message:
@@ -608,6 +693,14 @@ async function loadOrder(req: AuthenticatedMedusaRequest) {
       // Real unit weights for the quote + claim manifest (2026-09-18).
       ...ORDER_ITEM_WEIGHT_FIELDS,
       "items.metadata",
+      // Dimensions for the fee estimate after an address edit — the checkout
+      // quote planner sends them when all three are present.
+      "items.variant.length",
+      "items.variant.width",
+      "items.variant.height",
+      // What the customer was charged for delivery (ex-VAT), for the
+      // "customer paid" side of the estimate.
+      "shipping_methods.amount",
       "shipping_address.id",
       "shipping_address.first_name",
       "shipping_address.last_name",
@@ -618,6 +711,69 @@ async function loadOrder(req: AuthenticatedMedusaRequest) {
     ],
   })
   return order ?? null
+}
+
+export type DeliveryFeeEstimate = {
+  currency: "GHS"
+  /** Delivery charged at checkout, before VAT (null if the order has none). */
+  paid: number | null
+  /** What checkout would charge for the new pin today, before VAT. */
+  estimate: number | null
+  /** "quote" = live Yango price + markup; "flat" = the configured fallback
+   *  fee checkout would charge (quotes off, unweighed item, over the ladder,
+   *  no token). null when the estimate failed. */
+  basis: "quote" | "flat" | null
+  note: string | null
+}
+
+/**
+ * Price the NEW pin exactly the way checkout priced the original: the same
+ * option config (built from store settings, as the option sync does), the
+ * same planner, the same markup. Never throws and never writes; the order
+ * total stays what the customer paid.
+ */
+async function estimateDeliveryFee(
+  req: AuthenticatedMedusaRequest,
+  order: NonNullable<Awaited<ReturnType<typeof loadOrder>>>,
+  pin: { lat: number; lng: number }
+): Promise<DeliveryFeeEstimate> {
+  const methods = ((order as { shipping_methods?: Array<{ amount?: unknown } | null> }).shipping_methods ?? [])
+    .map((m) => Number(m?.amount))
+    .filter((n) => Number.isFinite(n))
+  const paid = methods.length ? Math.round(methods.reduce((a, b) => a + b, 0) * 100) / 100 : null
+  try {
+    const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
+    const { data: stores } = await query.graph({ entity: "store", fields: ["id", "metadata"] })
+    const metadata = (stores[0]?.metadata as Record<string, unknown> | null) ?? null
+    const plan = planCheckoutQuote(
+      buildYangoOptionData(null, readDeliveryQuote(metadata), readBusinessLocation(metadata).location),
+      quoteContextFromOrder(
+        (order as { items?: Parameters<typeof quoteContextFromOrder>[0] }).items,
+        pin
+      )
+    )
+    if (plan.kind === "fallback") {
+      return { currency: "GHS", paid, estimate: plan.fee, basis: "flat", note: FLAT_NOTE[plan.reason] ?? null }
+    }
+    const client = resolveYangoClient(req.scope)
+    if (!client) {
+      return { currency: "GHS", paid, estimate: plan.fee, basis: "flat", note: "Yango is not configured, so checkout charges the flat fee." }
+    }
+    const res = await client.checkPrice(plan.payload, { timeoutMs: 10_000, retry: false })
+    const raw = Number(res.price)
+    if (!Number.isFinite(raw)) throw new Error(`non-numeric price ${JSON.stringify(res.price)}`)
+    return { currency: "GHS", paid, estimate: applyMarkup(raw, plan.markupPercent), basis: "quote", note: null }
+  } catch (e) {
+    return { currency: "GHS", paid, estimate: null, basis: null, note: yangoMessage(req, e) }
+  }
+}
+
+const FLAT_NOTE: Partial<Record<FallbackReason, string>> = {
+  disabled: "Live delivery quotes are switched off, so checkout charges the flat fee.",
+  no_warehouse: "The Business Location is not set, so checkout charges the flat fee.",
+  unweighed_line: "An item has no weight, so checkout charges the flat fee.",
+  over_ladder: "The order is heavier than the delivery ladder covers, so checkout charges the flat fee.",
+  no_config: "Delivery quotes are not configured, so checkout charges the flat fee.",
 }
 
 /** Operator-safe wording for a failure in the Yango path — never the raw

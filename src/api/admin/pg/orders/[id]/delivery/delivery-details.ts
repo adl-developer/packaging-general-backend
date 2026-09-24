@@ -3,6 +3,7 @@ import {
   DELIVERY_CLASSES,
   VEHICLE_TYPES,
 } from "../../../../../../modules/order-ops/models/order-assignment"
+import { addressEditSchema } from "./delivery-address"
 
 /**
  * Pure validation for the Delivery Setup dialog (Figma 4242:7174) — kept free
@@ -67,6 +68,7 @@ export const deliveryBodySchema = z.object({
     "cancel_booking",
     "set_pin",
     "refresh_status",
+    "update_address",
   ]),
   /** Optional for quote/book/cancel_booking/set_pin — they read the STORED
    *  state, optionally overlaid by whatever the dialog sends. */
@@ -91,6 +93,8 @@ export const deliveryBodySchema = z.object({
       lng: z.number().min(-3.5, "Longitude outside Ghana").max(1.5, "Longitude outside Ghana"),
     })
     .optional(),
+  /** update_address only: the edited destination (see delivery-address.ts). */
+  address: addressEditSchema.optional(),
 })
 
 export type DeliveryBody = z.infer<typeof deliveryBodySchema>
