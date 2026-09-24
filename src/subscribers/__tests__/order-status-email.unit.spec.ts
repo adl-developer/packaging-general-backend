@@ -40,7 +40,7 @@ const ORDER = {
   payment_collections: [],
 }
 
-function makeContainer(order: unknown) {
+function makeContainer(order: unknown, orderOps?: unknown) {
   const logger = { warn: jest.fn(), info: jest.fn(), error: jest.fn() }
   const emailSvc = {
     isEnabled: () => true,
@@ -56,6 +56,9 @@ function makeContainer(order: unknown) {
           return query
         case "email":
           return emailSvc
+        case "order_ops":
+          if (orderOps) return orderOps
+          throw new Error("unexpected resolve(order_ops)")
         default:
           throw new Error(`unexpected resolve(${key})`)
       }
@@ -160,5 +163,47 @@ describe("order-status-email", () => {
     })
     await run(container)
     expect(emailSvc.sendOrderStatusUpdate).not.toHaveBeenCalled()
+  })
+})
+
+describe("order-status-email: courier details (2026-09-24)", () => {
+  const PROGRESS = {
+    courier_name: "Kwame A.",
+    car_model: "Toyota Corolla",
+    car_number: "GR 1234-24",
+    transport_type: "car",
+    courier_phone: "+233302000000",
+    courier_phone_ext: "0163",
+  }
+  const ops = (yango_status: string) => ({
+    listOrderAssignments: jest.fn().mockResolvedValue([
+      { yango_claim_id: "claim_1", yango_status, yango_progress: PROGRESS },
+    ]),
+  })
+
+  it("names the courier once Yango reports the pickup", async () => {
+    const { container, emailSvc } = makeContainer(ORDER, ops("pickuped"))
+    await run(container)
+    expect(emailSvc.sendOrderStatusUpdate.mock.calls[0][0].courier).toEqual({
+      name: "Kwame A.",
+      vehicle: "Toyota Corolla, GR 1234-24",
+      phone: "+233302000000",
+      ext: "0163",
+    })
+  })
+
+  it("sends none when staff marked it in transit before the courier had it", async () => {
+    const { container, emailSvc } = makeContainer(ORDER, ops("performer_found"))
+    await run(container)
+    expect(emailSvc.sendOrderStatusUpdate.mock.calls[0][0].courier).toBeNull()
+  })
+
+  it("still sends the email when the booking can't be read", async () => {
+    const { container, emailSvc } = makeContainer(ORDER, {
+      listOrderAssignments: jest.fn().mockRejectedValue(new Error("db down")),
+    })
+    await run(container)
+    expect(emailSvc.sendOrderStatusUpdate).toHaveBeenCalledTimes(1)
+    expect(emailSvc.sendOrderStatusUpdate.mock.calls[0][0].courier).toBeNull()
   })
 })

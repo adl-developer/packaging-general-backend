@@ -102,3 +102,48 @@ describe("pickup orders (self-pickup, 2026-09-22)", () => {
     )
   })
 })
+
+describe("orderStatusSms: courier details (2026-09-24)", () => {
+  const courier = {
+    name: "Kwame A.",
+    vehicle: "Toyota Corolla, GR 1234-24",
+    phone: "+233302000000",
+    ext: "0163",
+  }
+
+  it("names the courier, vehicle and number on the on-its-way message", () => {
+    const body = orderStatusSms("shipped", { orderNumber: "PG-2026-036", trackUrl: TRACK, courier })
+    expect(body).toBe(
+      "Your order PG-2026-036 is on its way! Courier: Kwame A., Toyota Corolla, GR 1234-24. Call +233302000000 ext 0163. Track: https://app.packaginggeneral.com/t/24.iG3oqsoDWx - Packaging General"
+    )
+    expect(isGsm7(body!)).toBe(true)
+    // Budget: two segments (a concatenated GSM-7 SMS carries 153 per part).
+    expect(body!.length).toBeLessThanOrEqual(306)
+  })
+
+  it("drops whatever Yango didn't send", () => {
+    expect(
+      orderStatusSms("shipped", {
+        orderNumber: "PG-1",
+        courier: { name: null, vehicle: "Motorcycle", phone: null, ext: null },
+      })
+    ).toBe("Your order PG-1 is on its way! Courier: Motorcycle. - Packaging General")
+    expect(
+      orderStatusSms("shipped", {
+        orderNumber: "PG-1",
+        courier: { name: null, vehicle: null, phone: "+233302000000", ext: null },
+      })
+    ).toBe("Your order PG-1 is on its way! Call your courier on +233302000000. - Packaging General")
+  })
+
+  it("reads exactly as before without a courier (manual Mark In Transit)", () => {
+    expect(orderStatusSms("shipped", { orderNumber: "PG-1", courier: null })).toBe(
+      "Your order PG-1 is on its way! - Packaging General"
+    )
+  })
+
+  it("never adds courier details to any other message", () => {
+    expect(orderStatusSms("delivered", { orderNumber: "PG-1", courier })).not.toContain("Kwame")
+    expect(orderStatusSms("processing", { orderNumber: "PG-1", courier })).not.toContain("Kwame")
+  })
+})

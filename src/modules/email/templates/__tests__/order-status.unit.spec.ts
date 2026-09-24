@@ -92,3 +92,38 @@ describe("pickup orders (self-pickup, 2026-09-22)", () => {
     expect(html).toContain("Out for Delivery")
   })
 })
+
+describe("orderStatusEmail: courier details on the on-its-way email (2026-09-24)", () => {
+  const courier = {
+    name: "Kwame A.",
+    vehicle: "Toyota Corolla, GR 1234-24",
+    phone: "+233302000000",
+    ext: "0163",
+  }
+
+  it("adds Courier, Vehicle and a tap-to-call Courier Phone row", () => {
+    const { html, text } = orderStatusEmail({ ...BASE, status: "shipped", courier })
+    expect(html).toContain("Courier")
+    expect(html).toContain("Kwame A.")
+    expect(html).toContain("Toyota Corolla, GR 1234-24")
+    // The comma makes the dialler wait, then key in the extension.
+    expect(html).toContain('href="tel:+233302000000,0163"')
+    expect(html).toContain("+233302000000 ext 0163")
+    expect(text).toContain("Courier: Kwame A.")
+    expect(text).toContain("Vehicle: Toyota Corolla, GR 1234-24")
+    expect(text).toContain("Courier phone: +233302000000 ext 0163")
+  })
+
+  it("renders exactly as before without a courier", () => {
+    const withNull = orderStatusEmail({ ...BASE, status: "shipped", courier: null })
+    const without = orderStatusEmail({ ...BASE, status: "shipped" })
+    expect(withNull.html).toBe(without.html)
+    expect(without.html).not.toContain("Courier Phone")
+  })
+
+  it("never shows the courier on any other status", () => {
+    const { html, text } = orderStatusEmail({ ...BASE, status: "delivered", courier })
+    expect(html).not.toContain("Kwame")
+    expect(text).not.toContain("Kwame")
+  })
+})

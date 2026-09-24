@@ -26,6 +26,10 @@ import {
 } from "./base"
 import { addressLine } from "../../../utils/pickup"
 import type { ChargeBreakdown } from "../../../utils/charge-breakdown"
+import {
+  formatCourierPhone,
+  type CustomerCourier,
+} from "../../yango-delivery/courier-details"
 
 /**
  * Order lifecycle status emails.
@@ -93,6 +97,9 @@ export type OrderStatusEmailOptions = {
     maps_url?: string | null
     instructions?: string | null
   } | null
+  /** The Yango courier (2026-09-24). Rendered on the SHIPPED email only, and
+   *  only set once the courier has picked up (`customerCourier`). */
+  courier?: CustomerCourier | null
 }
 
 type StatusConfig = {
@@ -460,6 +467,18 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
       rows.push({ label: "Instructions", valueHtml: escapeHtml(p.instructions) })
     }
   }
+  // Who is bringing it (Yango, after pickup). The phone is Yango's forwarded
+  // line: `tel:` gets ",ext" so the dialler pauses, then keys the extension.
+  const c = opts.status === "shipped" ? opts.courier : null
+  if (c?.name) rows.push({ label: "Courier", valueHtml: escapeHtml(c.name) })
+  if (c?.vehicle) rows.push({ label: "Vehicle", valueHtml: escapeHtml(c.vehicle) })
+  if (c?.phone) {
+    const dial = c.phone.replace(/[^0-9+]/g, "") + (c.ext ? `,${c.ext.replace(/[^0-9]/g, "")}` : "")
+    rows.push({
+      label: "Courier Phone",
+      valueHtml: `<a href="tel:${escapeAttr(dial)}" style="color:#6c4db5;text-decoration:none;">${escapeHtml(formatCourierPhone(c.phone, c.ext))}</a>`,
+    })
+  }
   if (opts.eta_label && cfg.etaRowLabel) {
     rows.push({ label: cfg.etaRowLabel, valueHtml: escapeHtml(opts.eta_label) })
   }
@@ -537,6 +556,12 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
           (p.phone ? `\nCall us: ${p.phone}` : "") +
           (p.maps_url ? `\nMap: ${p.maps_url}` : "") +
           (p.instructions ? `\nInstructions: ${p.instructions}` : "")
+        : "") +
+      (c
+        ? (c.name || c.vehicle || c.phone ? "\n" : "") +
+          (c.name ? `\nCourier: ${c.name}` : "") +
+          (c.vehicle ? `\nVehicle: ${c.vehicle}` : "") +
+          (c.phone ? `\nCourier phone: ${formatCourierPhone(c.phone, c.ext)}` : "")
         : ""),
     ctaLabel: cfg.primary(urls).label,
     ctaUrl: cfg.primary(urls).url,

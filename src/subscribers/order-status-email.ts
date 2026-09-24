@@ -12,6 +12,7 @@ import {
 import { fulfillmentMethodOf } from "../utils/pickup"
 import { listPickupOptionIds, loadPickupPoint } from "../utils/pickup-options"
 import { buildTrackUrl } from "../utils/order-tracking-token"
+import { loadCustomerCourier } from "../utils/customer-courier"
 import { primaryFrontendUrl } from "../utils/frontend-url"
 import { isPlatformFeeLine, orderPlatformFeeTotal } from "../utils/platform-fee-config"
 import { chargeBreakdownFromTotals } from "../utils/charge-breakdown"
@@ -136,6 +137,11 @@ export default async function orderStatusEmailHandler({
     order.metadata?.fulfillment_method
   )
   const point = method === "pickup" ? await loadPickupPoint(query) : null
+  // Same rule as the SMS twin: shipped + delivery + Yango reported pickup.
+  const courier =
+    mapped.status === "shipped" && method !== "pickup"
+      ? await loadCustomerCourier(container, order.id)
+      : null
 
   // Exclude service lines (printing setup fee) from the product summary —
   // same is_service rule as the order-lookup route — and the platform fee,
@@ -172,6 +178,7 @@ export default async function orderStatusEmailHandler({
     status: mapped.status === "ready_for_pickup" ? "pickup" : mapped.status,
     fulfillment: method,
     pickup: point,
+    courier,
     order_number: number,
     customer_name:
       order.shipping_address?.first_name || order.customer?.first_name || null,

@@ -1,6 +1,15 @@
 import type { MedusaContainer } from "@medusajs/framework/types"
 import type OrderOpsModuleService from "../../../../../../modules/order-ops/service"
-import { summarizeClaim } from "../../../../../../modules/yango-delivery/claim-progress"
+import {
+  summarizeClaim,
+  type ClaimProgress,
+} from "../../../../../../modules/yango-delivery/claim-progress"
+import {
+  ON_THE_WAY_STATUSES,
+  carryCourierPhone,
+  phoneFromForwarding,
+  phoneNeedsRefresh,
+} from "../../../../../../modules/yango-delivery/courier-details"
 import type { YangoClient } from "../../../../../../modules/yango-delivery/client"
 import type { Claim } from "../../../../../../modules/yango-delivery/types"
 import { syncMedusaToStage } from "../stage/medusa-sync"
@@ -14,6 +23,8 @@ import { syncMedusaToStage } from "../stage/medusa-sync"
  *   1. `yango_status` + the `yango_progress` snapshot (courier, vehicle, ETA,
  *      stop visits) — the snapshot is written on EVERY call, not only on a
  *      status change, because ETA and stop visits move between statuses.
+ *      From pickup on it also carries Yango's forwarded courier number for
+ *      the customer (`courier-details.ts`).
  *   2. `yango_tracking_url`, filled in once Yango has a sharing page (it
  *      only exists after a courier is assigned — seen live 2026-09-03).
  *   3. The ORDER-OPS stage, forward only (`STAGE_RANK`): pickuped /
@@ -31,6 +42,8 @@ type Assignment = {
   stage: string
   yango_status?: string | null
   yango_tracking_url?: string | null
+  /** Previous snapshot — carries the courier phone between readings. */
+  yango_progress?: unknown
 }
 
 export type ClaimSyncResult = {
@@ -59,10 +72,32 @@ export async function applyClaimUpdate(opts: {
     }
   }
 
+  const progress: ClaimProgress = summarizeClaim(claim, opts.now)
+  Object.assign(
+    progress,
+    carryCourierPhone(a.yango_progress as ClaimProgress | null, progress.courier_name)
+  )
+  // The customer's courier number, once the courier HAS the order. Saved
+  // here, BEFORE the stage move below fires the "on its way" SMS/email, so
+  // both can print it; renewed near expiry so the tracking page stays
+  // callable. A failed lookup only means the messages go without a number.
+  if (ON_THE_WAY_STATUSES.has(claim.status) && phoneNeedsRefresh(progress, opts.now)) {
+    const dest = (claim.route_points ?? []).find((p) => p.type === "destination")
+    try {
+      const fresh = phoneFromForwarding(
+        await client.getCourierPhone(claim.id, dest?.id),
+        opts.now
+      )
+      if (fresh) Object.assign(progress, fresh)
+    } catch {
+      /* no number this reading — next one retries */
+    }
+  }
+
   await orderOps.updateOrderAssignments({
     id: a.id,
     yango_status: claim.status,
-    yango_progress: summarizeClaim(claim, opts.now),
+    yango_progress: progress,
     ...(tracking ? { yango_tracking_url: tracking } : {}),
   })
 

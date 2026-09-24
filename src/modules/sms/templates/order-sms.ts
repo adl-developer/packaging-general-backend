@@ -1,5 +1,9 @@
 import { toGsm7Safe } from "../../../utils/gsm7"
 import { addressLine } from "../../../utils/pickup"
+import {
+  formatCourierPhone,
+  type CustomerCourier,
+} from "../../yango-delivery/courier-details"
 
 /**
  * SMS copy for transactional order messages. Kept deliberately short — Ghana
@@ -40,6 +44,20 @@ export type OrderSmsContext = {
     phone?: string | null
     mapsUrl?: string | null
   } | null
+  /** The Yango courier, for the on-its-way message ONLY. Set by the
+   *  subscriber once the courier has picked up (`customerCourier`); null when
+   *  staff marked the order in transit themselves. */
+  courier?: CustomerCourier | null
+}
+
+/** " Courier: Kwame A., Toyota Corolla, GR 1234-24. Call +233… ext 0163."
+ *  Pushes the message to two segments: accepted for the details (2026-09-24). */
+function courierLine(c: CustomerCourier | null | undefined): string {
+  if (!c) return ""
+  const who = [c.name, c.vehicle].filter(Boolean).join(", ")
+  const phone = c.phone ? formatCourierPhone(c.phone, c.ext) : ""
+  if (who) return ` Courier: ${who}.${phone ? ` Call ${phone}.` : ""}`
+  return phone ? ` Call your courier on ${phone}.` : ""
 }
 
 /** Order placed → confirmation. */
@@ -94,7 +112,7 @@ export function orderStatusSms(
       break
     }
     case "shipped":
-      body = `Your order ${ctx.orderNumber} is on its way!${track} - ${BRAND}`
+      body = `Your order ${ctx.orderNumber} is on its way!${courierLine(ctx.courier)}${track} - ${BRAND}`
       break
     case "delivered":
       body = pickup

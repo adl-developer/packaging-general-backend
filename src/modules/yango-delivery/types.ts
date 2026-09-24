@@ -249,6 +249,17 @@ export interface TrackingLinksResponse {
   route_points?: Array<{ point_id: number; sharing_url: string }>
 }
 
+/** `POST /v2/driver-voiceforwarding` — a TEMPORARY forwarded number for the
+ *  assigned courier (never their own). 404 = no claim/courier, 409 = claim
+ *  already finished. */
+export interface CourierPhoneResponse {
+  phone: string
+  /** Extension to dial after the number connects. */
+  ext: string
+  /** How long this number keeps working. */
+  ttl_seconds: number
+}
+
 export interface CancelInfoResponse {
   cancel_state: "free" | "paid" | "unavailable"
   /** Paid-cancel fee in major units. */

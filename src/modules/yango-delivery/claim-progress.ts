@@ -32,6 +32,12 @@ export type ClaimProgress = {
   dropoff: StopProgress
   /** When this snapshot was taken (ours, not Yango's). */
   updated_at: string
+  /** Yango's TEMPORARY forwarded courier number (driver-voiceforwarding),
+   *  fetched once the courier has picked up — never by `summarizeClaim`.
+   *  See `courier-details.ts`. */
+  courier_phone?: string | null
+  courier_phone_ext?: string | null
+  courier_phone_expires_at?: string | null
 }
 
 const EMPTY_STOP: StopProgress = { status: null, expected: null, actual: null }

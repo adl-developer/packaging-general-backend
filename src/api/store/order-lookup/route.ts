@@ -37,6 +37,10 @@ import {
 import { ORDER_OPS_MODULE } from "../../../modules/order-ops";
 import { currentStepFor } from "./current-step";
 import type OrderOpsModuleService from "../../../modules/order-ops/service";
+import {
+  trackingPageCourier,
+  type TrackingPageCourier,
+} from "../../../modules/yango-delivery/courier-details";
 import { chargeBreakdownFromTotals } from "../../../utils/charge-breakdown";
 import { loadOrderPromoCodes } from "../../../utils/order-promo-codes";
 
@@ -145,14 +149,21 @@ export async function GET(
   );
   let opsStage: string | null = null;
   let pickupLocation: PickupPoint | null = null;
-  if (method === "pickup" && order.id) {
+  let courier: TrackingPageCourier | null = null;
+  if (order.id) {
     const orderOps = req.scope.resolve<OrderOpsModuleService>(ORDER_OPS_MODULE);
     const [[assignment], point] = await Promise.all([
       orderOps.listOrderAssignments({ order_id: order.id }, { take: 1 }),
-      loadPickupPoint(graph),
+      method === "pickup" ? loadPickupPoint(graph) : Promise.resolve(null),
     ]);
-    opsStage = (assignment?.stage as string | undefined) ?? null;
-    pickupLocation = point;
+    if (method === "pickup") {
+      opsStage = (assignment?.stage as string | undefined) ?? null;
+      pickupLocation = point;
+    } else {
+      // The Yango courier + live link, only while it is on its way
+      // (courier-details.ts).
+      courier = trackingPageCourier(assignment as Parameters<typeof trackingPageCourier>[0]);
+    }
   }
 
   const addr = order.shipping_address;
@@ -276,6 +287,9 @@ export async function GET(
               (carrierData.scheduled_for as string | null | undefined) ?? null,
           }
         : null,
+      // { name, vehicle, phone, ext, tracking_url } | null — Yango courier
+      // after pickup. Older storefronts ignore the field.
+      courier,
     },
   });
 }

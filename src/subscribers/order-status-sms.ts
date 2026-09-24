@@ -12,6 +12,7 @@ import {
 import { fulfillmentMethodOf } from "../utils/pickup"
 import { listPickupOptionIds, loadPickupPoint } from "../utils/pickup-options"
 import { buildTrackUrl } from "../utils/order-tracking-token"
+import { loadCustomerCourier } from "../utils/customer-courier"
 
 /**
  * Customer-facing order-status SMS. One handler bound to the status-change
@@ -108,6 +109,12 @@ export default async function orderStatusSmsHandler({
   )
   const point =
     mapped.status === "ready_for_pickup" ? await loadPickupPoint(query) : null
+  // Courier name/vehicle/number: on-its-way only, and only when YANGO says it
+  // was picked up (a manual Mark In Transit before that gets none).
+  const courier =
+    mapped.status === "shipped" && method !== "pickup"
+      ? await loadCustomerCourier(container, order.id)
+      : null
 
   await smsSvc.sendOrderStatusUpdate(phone, mapped.status, {
     method,
@@ -119,6 +126,7 @@ export default async function orderStatusSmsHandler({
           mapsUrl: point.maps_url,
         }
       : null,
+    courier,
     orderId: order.id,
     orderNumber: number,
     name: order.shipping_address?.first_name || order.customer?.first_name || null,

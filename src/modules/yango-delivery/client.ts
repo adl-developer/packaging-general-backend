@@ -2,6 +2,7 @@ import type { Logger } from "@medusajs/framework/types"
 
 import type {
   CancelInfoResponse,
+  CourierPhoneResponse,
   CancelRequest,
   CheckPriceRequest,
   CheckPriceResponse,
@@ -169,6 +170,16 @@ export class YangoClient {
   async getPerformerPosition(claimId: string): Promise<PerformerPositionResponse> {
     return this.get("/b2b/cargo/integration/v2/claims/performer-position", {
       claim_id: claimId,
+    })
+  }
+
+  /** Temporary forwarded number for the assigned courier. `pointId` is the
+   *  route point the caller is (Yango's `route_points[].id`) — the customer's
+   *  destination for the customer-facing number. Safe to retry (a read). */
+  async getCourierPhone(claimId: string, pointId?: number): Promise<CourierPhoneResponse> {
+    return this.post("/b2b/cargo/integration/v2/driver-voiceforwarding", {
+      claim_id: claimId,
+      ...(Number.isFinite(pointId) ? { point_id: pointId } : {}),
     })
   }
 
