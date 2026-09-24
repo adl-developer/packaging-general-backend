@@ -22,7 +22,7 @@ import { GREATER_ACCRA_RING } from "./greater-accra-boundary"
 export const BORDER_TOLERANCE_M = 200
 
 export const OUTSIDE_DELIVERY_AREA_MESSAGE =
-  "We currently deliver only within Greater Accra. To order for delivery elsewhere in Ghana, please contact us."
+  "Our delivery service area is restricted to Greater Accra Region at this time. For exceptions to be considered, kindly contact us."
 
 export const MISSING_PIN_MESSAGE =
   "Please set your delivery location on the map so we can confirm we deliver there."

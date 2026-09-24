@@ -304,7 +304,7 @@ describe("POST /store/carts/:id/delivery — Greater Accra only", () => {
     expect(res.status).toHaveBeenCalledWith(409)
     expect(res.json).toHaveBeenCalledWith({
       message:
-        "We currently deliver only within Greater Accra. To order for delivery elsewhere in Ghana, please contact us.",
+        "Our delivery service area is restricted to Greater Accra Region at this time. For exceptions to be considered, kindly contact us.",
       code: "outside_delivery_area",
     })
     expect(run.update).not.toHaveBeenCalled()
