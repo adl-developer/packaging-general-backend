@@ -182,3 +182,24 @@ describe("trackingPageCourier", () => {
     ).toBeNull()
   })
 })
+
+describe("Cyrillic lookalike letters in plates (seen live 2026-09-25)", () => {
+  // Yango sent "TVS Bike" / "М-25-НD416" with CYRILLIC М and Н. GSM-7 has no
+  // Cyrillic, so the SMS cleanup dropped them and the text read "-25-D416".
+  const cyrillic = "М-25-НD416"
+
+  it("turns lookalike Cyrillic letters into their Latin twins", () => {
+    expect(vehicleLine(progress({ car_model: "TVS Bike", car_number: cyrillic }))).toBe(
+      "TVS Bike, M-25-HD416"
+    )
+    expect(vehicleLine(progress({ car_model: "Bajaj Bike", car_number: "М-22-GТ2230" }))).toBe(
+      "Bajaj Bike, M-22-GT2230"
+    )
+  })
+
+  it("reaches every channel through customerCourier", () => {
+    expect(customerCourier("pickuped", progress({ car_model: "TVS Bike", car_number: cyrillic }))?.vehicle).toBe(
+      "TVS Bike, M-25-HD416"
+    )
+  })
+})

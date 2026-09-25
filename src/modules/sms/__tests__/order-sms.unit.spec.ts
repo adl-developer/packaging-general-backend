@@ -147,3 +147,18 @@ describe("orderStatusSms: courier details (2026-09-24)", () => {
     expect(orderStatusSms("processing", { orderNumber: "PG-1", courier })).not.toContain("Kwame")
   })
 })
+
+describe("orderStatusSms: live Yango plate (2026-09-25)", () => {
+  it("keeps the whole plate once the courier details are read", () => {
+    const { customerCourier } = require("../../yango-delivery/courier-details")
+    const courier = customerCourier("pickuped", {
+      courier_name: "Saderh Solomon",
+      transport_type: "motorcycle",
+      car_model: "TVS Bike",
+      car_number: "М-25-НD416",
+    })
+    const body = orderStatusSms("shipped", { orderNumber: "PG-2026-001", courier })
+    expect(body).toContain("TVS Bike, M-25-HD416")
+    expect(isGsm7(body!)).toBe(true)
+  })
+})

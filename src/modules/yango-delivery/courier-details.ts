@@ -47,10 +47,30 @@ function str(v: unknown): string | null {
   return typeof v === "string" && v.trim() ? v.trim() : null
 }
 
+/**
+ * Yango's courier records can carry CYRILLIC letters that only look Latin
+ * (seen live 2026-09-25: plate "М-25-НD416" with Cyrillic М and Н). GSM-7 has
+ * no Cyrillic, so the SMS cleanup dropped them and the text read "-25-D416".
+ * Ghana plates and vehicle models are Latin, so map each lookalike to its
+ * Latin twin. Vehicle fields only: a name is never rewritten letter by letter.
+ */
+const CYRILLIC_LOOKALIKES: Record<string, string> = {
+  А: "A", В: "B", Е: "E", К: "K", М: "M", Н: "H", О: "O", Р: "P",
+  С: "C", Т: "T", У: "Y", Х: "X", І: "I", Ј: "J", Ѕ: "S",
+  а: "a", в: "b", е: "e", к: "k", м: "m", н: "h", о: "o", р: "p",
+  с: "c", т: "t", у: "y", х: "x", і: "i", ј: "j", ѕ: "s",
+}
+
+function latinLookalikes(s: string | null): string | null {
+  return s ? s.replace(/[Ѐ-ӿ]/g, (ch) => CYRILLIC_LOOKALIKES[ch] ?? ch) : s
+}
+
 /** "Toyota Corolla, GR 1234-24"; the transport type when neither is known. */
 export function vehicleLine(p: ClaimProgress | null | undefined): string | null {
   if (!p) return null
-  const line = [str(p.car_model), str(p.car_number)].filter(Boolean).join(", ")
+  const line = [latinLookalikes(str(p.car_model)), latinLookalikes(str(p.car_number))]
+    .filter(Boolean)
+    .join(", ")
   if (line) return line
   const type = str(p.transport_type)
   return type ? type.charAt(0).toUpperCase() + type.slice(1) : null
