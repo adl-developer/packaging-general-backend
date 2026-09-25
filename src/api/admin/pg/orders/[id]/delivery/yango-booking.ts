@@ -269,10 +269,13 @@ export function buildClaimPayload(
   dest: BookingDestination,
   details: BookingDetails,
   items: YangoItem[],
-  orderRef: { id: string; display: string }
+  orderRef: { id: string; display: string },
+  /** Our status webhook (utils/yango-callback.ts); null = poll only. */
+  callbackUrl: string | null = null
 ): ClaimCreateRequest {
   const due = composeDue(details.pickup_date, details.pickup_time)
   return {
+    ...(callbackUrl ? { callback_properties: { callback_url: callbackUrl } } : {}),
     items,
     route_points: [
       {

@@ -25,6 +25,7 @@ import {
   ORDER_ITEM_WEIGHT_FIELDS,
 } from "../../../../../../utils/order-items"
 import { formatOrderNumber } from "../../../../../../utils/order-number"
+import { yangoCallbackUrl } from "../../../../../../utils/yango-callback"
 import { loadOrderFulfillmentMethod } from "../../../../../../utils/pickup-options"
 import { resolveActor } from "../../../helpers"
 import { syncMedusaToStage } from "../stage/medusa-sync"
@@ -388,7 +389,10 @@ export async function POST(
       {
         id: order!.id,
         display: formatOrderNumber(order!.display_id, order!.created_at, order!.id),
-      }
+      },
+      // Yango pings this on every status change (seconds, not the poller's
+      // 5 minutes). Null when the backend has no public https URL.
+      yangoCallbackUrl()
     )
 
     // ── the money section, single-writer per order ──────────────────────

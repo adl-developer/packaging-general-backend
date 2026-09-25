@@ -267,3 +267,27 @@ describe("claimPrice", () => {
     expect(claimPrice({})).toEqual({ price: null, currency: null })
   })
 })
+
+describe("buildClaimPayload: status callback (2026-09-25)", () => {
+  const dest = {
+    name: "Ama Mensah",
+    phone: "+233551234567",
+    address: "12 Test Road, Accra",
+    coords: [-0.18701, 5.60371] as [number, number],
+  }
+  const items = bookingItems([{ title: "Box", quantity: 1, unit_price: 5, weight_grams: 120 }])
+  const ref = { id: "order_1", display: "PG-2026-002" }
+
+  it("asks Yango to ping our webhook on every status change", () => {
+    const c = buildClaimPayload(WAREHOUSE, dest, DETAILS, items, ref, "https://api.example.com/webhooks/yango/claim-status/abc?")
+    expect(c.callback_properties).toEqual({
+      callback_url: "https://api.example.com/webhooks/yango/claim-status/abc?",
+    })
+  })
+
+  it("sends no callback when none is configured", () => {
+    const c = buildClaimPayload(WAREHOUSE, dest, DETAILS, items, ref, null)
+    expect(c).not.toHaveProperty("callback_properties")
+    expect(buildClaimPayload(WAREHOUSE, dest, DETAILS, items, ref)).not.toHaveProperty("callback_properties")
+  })
+})

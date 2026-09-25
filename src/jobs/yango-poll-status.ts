@@ -5,14 +5,16 @@ import {
 } from "@medusajs/framework/utils"
 
 import { applyClaimUpdate } from "../api/admin/pg/orders/[id]/delivery/claim-sync"
-import { resolveYangoClient } from "../api/admin/pg/orders/[id]/delivery/yango-booking"
+import { resolveYangoClient, withBookingLock } from "../api/admin/pg/orders/[id]/delivery/yango-booking"
 import { ORDER_OPS_MODULE } from "../modules/order-ops"
 import type OrderOpsModuleService from "../modules/order-ops/service"
 import { TERMINAL_STATUSES } from "../modules/yango-delivery/types"
 
 /**
- * Scheduled status sync for Yango Delivery claims (quickstart step 4 —
- * Yango is pull-only, no webhooks).
+ * Scheduled status sync for Yango Delivery claims (quickstart step 4).
+ * Since 2026-09-25 each booking also registers a status webhook
+ * (`api/webhooks/yango/claim-status`) that applies changes within seconds;
+ * this poll stays as the backstop because Yango doesn't guarantee delivery.
  *
  * REWRITTEN 2026-08-19 for the booking flow: claims are booked through
  * `POST /admin/pg/orders/:id/delivery` and live on **order_assignment**
@@ -96,15 +98,28 @@ export default async function pollYangoStatuses(container: MedusaContainer) {
     for (const a of active) {
       const claimId = String(a.yango_claim_id)
       try {
-        const claim = await client.getClaim(claimId)
-        // Written on EVERY tick, not only on a status change: the courier's
-        // ETA and stop visits move within a status, and the banner shows
-        // them. All the writing lives in applyClaimUpdate, shared with the
-        // dialog's Refresh status action.
-        const result = await applyClaimUpdate({ container, orderOps, assignment: a, claim, client })
-        if (result.statusChanged) {
+        // Under the order's booking lock, from a FRESH read: the Yango
+        // status webhook (2026-09-25) writes the same record and may have
+        // just done so; a cycle-old snapshot must not overwrite it.
+        const result = await withBookingLock(container, a.order_id, async () => {
+          const [fresh] = await orderOps.listOrderAssignments({ id: a.id }, { take: 1 })
+          if (!fresh || fresh.yango_claim_id !== a.yango_claim_id) return null
+          const claim = await client.getClaim(claimId)
+          // Written on EVERY tick, not only on a status change: the courier's
+          // ETA and stop visits move within a status, and the banner shows
+          // them. All the writing lives in applyClaimUpdate, shared with the
+          // dialog's Refresh status action and the webhook.
+          return applyClaimUpdate({
+            container,
+            orderOps,
+            assignment: fresh as Parameters<typeof applyClaimUpdate>[0]["assignment"],
+            claim,
+            client,
+          })
+        })
+        if (result?.statusChanged) {
           logger.info?.(
-            `[yango-poll] order ${a.order_id}: ${a.yango_status ?? "—"} → ${claim.status}${
+            `[yango-poll] order ${a.order_id}: ${a.yango_status ?? "—"} → ${result.status}${
               result.stageAdvancedTo ? ` (stage → ${result.stageAdvancedTo})` : ""
             }`
           )
