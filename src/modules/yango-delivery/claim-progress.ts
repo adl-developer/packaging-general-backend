@@ -1,4 +1,5 @@
 import type { Claim, ClaimRoutePoint, ClaimStatus } from "./types"
+import { vehicleLine } from "./courier-details"
 
 /**
  * What the portal shows about a booked courier, distilled from claims/info.
@@ -108,7 +109,10 @@ export function describeProgress(status: string, progress: ClaimProgress | null)
   const stage = STAGE_TEXT[status as ClaimStatus] ?? status.replace(/_/g, " ")
   if (NO_COURIER_YET.has(status) || !progress?.courier_name) return stage
 
-  const vehicle = [progress.transport_type, progress.car_number].filter(Boolean).join(" ")
+  // Same wording as the customer SMS/email: model + plate ("Royal Star Bike,
+  // M26GC1487"), Cyrillic lookalikes made Latin; the transport type only when
+  // Yango sent neither. (Yango's "car" type came with a bike, 2026-09-25.)
+  const vehicle = vehicleLine(progress)
   const eta =
     ETA_STATUSES.has(status) && progress.eta_minutes != null ? `, ETA ${progress.eta_minutes} min` : ""
   return [progress.courier_name, vehicle || null, `${stage}${eta}`].filter(Boolean).join(" · ")

@@ -71,7 +71,7 @@ describe("describeProgress — the banner's live line", () => {
 
   it("names the courier and vehicle and says where they are heading", () => {
     expect(describeProgress("performer_found", p)).toBe(
-      "Kwame A. · motorcycle GR 1234-24 · heading to your pickup, ETA 25 min"
+      "Kwame A. · Honda CG125, GR 1234-24 · heading to your pickup, ETA 25 min"
     )
   })
 
@@ -79,18 +79,40 @@ describe("describeProgress — the banner's live line", () => {
     expect(describeProgress("performer_lookup", { ...p, courier_name: null, car_number: null })).toBe(
       "Searching for a courier"
     )
-    expect(describeProgress("pickup_arrived", p)).toBe("Kwame A. · motorcycle GR 1234-24 · at your pickup point")
+    expect(describeProgress("pickup_arrived", p)).toBe("Kwame A. · Honda CG125, GR 1234-24 · at your pickup point")
     expect(describeProgress("pickuped", p)).toBe(
-      "Kwame A. · motorcycle GR 1234-24 · items collected, on the way to the customer, ETA 25 min"
+      "Kwame A. · Honda CG125, GR 1234-24 · items collected, on the way to the customer, ETA 25 min"
     )
-    expect(describeProgress("delivery_arrived", p)).toBe("Kwame A. · motorcycle GR 1234-24 · arrived at the customer")
-    expect(describeProgress("delivered", p)).toBe("Kwame A. · motorcycle GR 1234-24 · delivered")
+    expect(describeProgress("delivery_arrived", p)).toBe("Kwame A. · Honda CG125, GR 1234-24 · arrived at the customer")
+    expect(describeProgress("delivered", p)).toBe("Kwame A. · Honda CG125, GR 1234-24 · delivered")
     expect(describeProgress("accepted", null)).toBe("Booked: Yango will assign a courier close to the pickup time")
   })
 
   it("leaves out an unknown ETA and vehicle without leaving gaps", () => {
-    expect(describeProgress("performer_found", { ...p, eta_minutes: null, car_number: null, transport_type: null })).toBe(
+    expect(describeProgress("performer_found", { ...p, eta_minutes: null, car_model: null, car_number: null, transport_type: null })).toBe(
       "Kwame A. · heading to your pickup"
+    )
+  })
+})
+
+describe("describeProgress: live Yango vehicle (2026-09-25)", () => {
+  it("names the bike model and plate as Yango sends them, in Latin letters", () => {
+    // Yango sent "Royal Star Bike" + "М26GС1487" with CYRILLIC М and С; the
+    // banner showed "car М26GС1487" while Yango's own page said the bike.
+    const p = summarizeClaim(
+      base({
+        performer_info: {
+          courier_name: "Asilevi Tetteh Eric",
+          transport_type: "car",
+          car_model: "Royal Star Bike",
+          car_number: "М26GС1487",
+        },
+        eta: 18,
+      }),
+      NOW
+    )!
+    expect(describeProgress("performer_found", p)).toBe(
+      "Asilevi Tetteh Eric · Royal Star Bike, M26GC1487 · heading to your pickup, ETA 18 min"
     )
   })
 })
