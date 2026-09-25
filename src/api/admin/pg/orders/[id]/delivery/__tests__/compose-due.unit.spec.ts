@@ -19,3 +19,9 @@ describe("composeDue", () => {
     expect(composeDue(date, time)).toBeNull()
   })
 })
+
+describe("composeDue: pickup Now (2026-09-25)", () => {
+  it("sends Yango no due at all, so it searches for a courier straight away", () => {
+    expect(composeDue("2026-09-25", "now")).toBeNull()
+  })
+})

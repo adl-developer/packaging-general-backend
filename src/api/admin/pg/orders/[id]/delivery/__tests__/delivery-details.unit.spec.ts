@@ -3,6 +3,8 @@ import {
   deliveryDetailsSchema,
   describeDelivery,
   missingForSchedule,
+  PICKUP_NOW,
+  withNowPickup,
 } from "../delivery-details"
 
 describe("deliveryDetailsSchema", () => {
@@ -159,5 +161,45 @@ describe("describeDelivery", () => {
 
   it("falls back when nothing is set", () => {
     expect(describeDelivery({})).toBe("details saved")
+  })
+})
+
+describe("pickup time Now (2026-09-25)", () => {
+  it("stores the word now, never ASAP", () => {
+    expect(PICKUP_NOW).toBe("now")
+  })
+
+  it("is accepted as a pickup time; other words are not", () => {
+    expect(deliveryDetailsSchema.safeParse({ pickup_time: "now" }).success).toBe(true)
+    expect(deliveryDetailsSchema.safeParse({ pickup_time: "asap" }).success).toBe(false)
+    expect(deliveryDetailsSchema.safeParse({ pickup_time: "soon" }).success).toBe(false)
+  })
+
+  it("reads as now before booking, and now + the real booking time after", () => {
+    const merged = { delivery_class: "courier", pickup_date: "2026-09-25", pickup_time: "now" }
+    expect(describeDelivery(merged)).toBe("Courier · pickup 2026-09-25 now")
+    expect(
+      describeDelivery(merged, { bookedAt: new Date("2026-09-25T11:32:40Z") })
+    ).toBe("Courier · pickup 2026-09-25 now (11:32)")
+    expect(describeDelivery(merged).toLowerCase()).not.toContain("asap")
+  })
+
+  it("leaves clock slots exactly as they were", () => {
+    expect(
+      describeDelivery(
+        { pickup_date: "2026-08-20", pickup_time: "14:30" },
+        { bookedAt: new Date("2026-08-20T09:00:00Z") }
+      )
+    ).toBe("pickup 2026-08-20 14:30")
+  })
+
+  it("booking with Now moves the pickup date to the day it went through", () => {
+    const bookedAt = new Date("2026-09-26T08:05:00Z")
+    expect(withNowPickup({ pickup_date: "2026-09-25", pickup_time: "now" }, bookedAt)).toEqual({
+      pickup_date: "2026-09-26",
+      pickup_time: "now",
+    })
+    const slot = { pickup_date: "2026-09-27", pickup_time: "09:30" }
+    expect(withNowPickup(slot, bookedAt)).toEqual(slot)
   })
 })

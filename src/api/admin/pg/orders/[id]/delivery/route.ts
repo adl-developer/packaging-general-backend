@@ -39,6 +39,7 @@ import {
 import {
   deliveryBodySchema,
   describeDelivery,
+  withNowPickup,
   missingForSchedule,
 } from "./delivery-details"
 import {
@@ -446,13 +447,16 @@ export async function POST(
           await client.acceptClaim(ready.id, ready.version)
         }
         // Money is committed here — persist BEFORE anything else can fail.
+        // `bookedAt` is also what a "now" pickup reads as (date + time).
+        const bookedAt = new Date()
         await orderOps.updateOrderAssignments({
           id: fresh.id,
           yango_status: "accepted",
           yango_price: price,
           yango_currency: currency,
-          booked_at: new Date(),
+          booked_at: bookedAt,
         })
+        const booked = withNowPickup(merged, bookedAt)
 
         let trackingUrl: string | null = null
         try {
@@ -474,7 +478,7 @@ export async function POST(
         }
         const updated = await orderOps.updateOrderAssignments({
           id: fresh.id,
-          ...merged,
+          ...booked,
           stage: "scheduled" as const,
           scheduled_at: fresh.scheduled_at ?? new Date(),
           yango_tracking_url: trackingUrl,
@@ -486,7 +490,7 @@ export async function POST(
           actor_name: actor.name,
           // "GHS 40.80", not the API's "40.8000 GHS" — the timeline is read
           // by people.
-          detail: `${describeDelivery(merged)}${
+          detail: `${describeDelivery(booked, { bookedAt })}${
             price && Number.isFinite(Number(price))
               ? ` · ${currency ?? "GHS"} ${Number(price).toFixed(2)}`
               : ""

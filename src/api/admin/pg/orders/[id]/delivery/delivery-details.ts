@@ -27,6 +27,26 @@ import { addressEditSchema } from "./delivery-address"
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/
 
+/**
+ * The "Now" pickup time (2026-09-25, user request). Stored as the word "now"
+ * instead of a clock slot; the booking then sends Yango NO `due`, so it
+ * searches for a courier straight away (a slot in the future makes Yango wait,
+ * which is why earlier bookings sat in "courier search"). Shown everywhere as
+ * "now" plus the time the booking actually went through, never as "ASAP"
+ * (user: it doesn't look professional).
+ */
+export const PICKUP_NOW = "now"
+
+/** A Now booking's pickup date is the day it went through, not the day the
+ *  setup was saved. Clock slots are returned untouched. */
+export function withNowPickup<T extends { pickup_date?: string | null; pickup_time?: string | null }>(
+  details: T,
+  bookedAt: Date
+): T {
+  if (details.pickup_time !== PICKUP_NOW) return details
+  return { ...details, pickup_date: bookedAt.toISOString().slice(0, 10) }
+}
+
 export const deliveryDetailsSchema = z.object({
   delivery_class: z.enum(DELIVERY_CLASSES).nullable().optional(),
   vehicle_type: z.enum(VEHICLE_TYPES).nullable().optional(),
@@ -44,7 +64,7 @@ export const deliveryDetailsSchema = z.object({
     .optional(),
   pickup_time: z
     .string()
-    .regex(TIME_RE, "Pick-up time must be HH:MM (24h)")
+    .refine((v) => v === PICKUP_NOW || TIME_RE.test(v), "Pick-up time must be HH:MM (24h) or now")
     .nullable()
     .optional(),
   delivery_time: z
@@ -149,7 +169,7 @@ export function describeDelivery(merged: {
   loaders?: number | null
   pickup_date?: string | null
   pickup_time?: string | null
-}): string {
+}, opts: { bookedAt?: Date | null } = {}): string {
   const parts: string[] = []
   if (merged.delivery_class)
     parts.push(CLASS_LABEL[merged.delivery_class] ?? merged.delivery_class)
@@ -157,9 +177,13 @@ export function describeDelivery(merged: {
     parts.push(VEHICLE_LABEL[merged.vehicle_type] ?? merged.vehicle_type)
   if (merged.loaders != null && merged.loaders > 0)
     parts.push(`${merged.loaders} loader${merged.loaders === 1 ? "" : "s"}`)
-  if (merged.pickup_date)
-    parts.push(
-      `pickup ${merged.pickup_date}${merged.pickup_time ? ` ${merged.pickup_time}` : ""}`
-    )
+  if (merged.pickup_date) {
+    // "now" gains the time the booking went through (Accra = UTC): "now (11:32)".
+    const time =
+      merged.pickup_time === PICKUP_NOW && opts.bookedAt
+        ? `now (${opts.bookedAt.toISOString().slice(11, 16)})`
+        : merged.pickup_time
+    parts.push(`pickup ${merged.pickup_date}${time ? ` ${time}` : ""}`)
+  }
   return parts.join(" · ") || "details saved"
 }

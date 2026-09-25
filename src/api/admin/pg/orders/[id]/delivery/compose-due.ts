@@ -22,6 +22,10 @@ export function composeDue(
   pickupTime: string | null | undefined
 ): string | null {
   if (!pickupDate || !pickupTime) return null
+  // Pickup "now": no due at all, so Yango searches for a courier straight
+  // away (delivery-details.ts PICKUP_NOW). Also caught by TIME_RE below; this
+  // line says it on purpose.
+  if (pickupTime === "now") return null
   const d = pickupDate.match(DATE_RE)
   const t = pickupTime.match(TIME_RE)
   if (!d || !t) return null
