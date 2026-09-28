@@ -74,6 +74,15 @@ export function toInvoiceUrl(trackUrl: string): string {
   return `${trackUrl}${trackUrl.includes("?") ? "&" : "?"}invoice=1`
 }
 
+/**
+ * Official support line, for calls AND WhatsApp chat (client, 2026-09-28).
+ * Twin of the storefront's `SUPPORT_PHONE` in `src/lib/whatsapp.ts`; nothing
+ * checks the two against each other.
+ */
+export const SUPPORT_PHONE = "+233591207616"
+export const SUPPORT_PHONE_DISPLAY = "+233 59 120 7616"
+export const SUPPORT_WHATSAPP_URL = "https://wa.me/233591207616"
+
 export function supportEmail(): string {
   return (
     process.env.EMAIL_SUPPORT_ADDRESS ||
@@ -490,6 +499,8 @@ export function contactLine(center = false): string {
     <p style="margin:32px 0 0 0;font-family:${FONT};font-size:13px;line-height:21px;color:${COLORS.muted};${center ? "text-align:center;" : ""}">
       ${center ? "Need help? Contact us at" : "Have a question? Reply to this email or reach us at"}
       <a href="mailto:${escapeAttr(support)}" style="color:${COLORS.lavender};text-decoration:none;">${escapeHtml(support)}</a>
+      <br>Call or WhatsApp:
+      <a href="tel:${SUPPORT_PHONE}" style="color:${COLORS.lavender};text-decoration:none;">${SUPPORT_PHONE_DISPLAY}</a>
     </p>`
 }
 
@@ -641,6 +652,9 @@ export function renderBrandedEmail(opts: BrandedEmailOptions): string {
                   </td>
                 </tr>
               </table>
+              <p style="margin:16px 0 0 0;font-family:${FONT};font-size:12px;line-height:19px;color:${COLORS.line};">
+                Call <a href="tel:${SUPPORT_PHONE}" style="color:${COLORS.lavender};text-decoration:none;">${SUPPORT_PHONE_DISPLAY}</a><span style="color:rgba(122,117,117,0.4);">&nbsp;·&nbsp;</span><a href="${SUPPORT_WHATSAPP_URL}" style="color:${COLORS.lavender};text-decoration:none;">Chat on WhatsApp</a>
+              </p>
               <div style="margin-top:28px;height:1px;line-height:1px;font-size:0;background:rgba(196,188,176,0.2);">&nbsp;</div>
               <p style="margin:24px 0 0 0;font-family:${FONT};font-size:11px;line-height:16px;letter-spacing:0.88px;text-transform:uppercase;color:${COLORS.line};">Business Hours</p>
               <p style="margin:4px 0 0 0;font-family:${FONT};font-size:12px;line-height:20px;color:${COLORS.muted};">Mon – Fri: 8:00 AM – 6:00 PM (GMT) · Sat: 9:00 AM – 2:00 PM (GMT)</p>
@@ -686,6 +700,7 @@ export function renderPlainText(parts: {
   lines.push(
     "",
     "Packaging General · Accra, Ghana",
+    `Call or WhatsApp: ${SUPPORT_PHONE_DISPLAY}`,
     "West Africa's Digital-First Packaging Platform for SMEs & Growing Brands",
     parts.siteUrl || siteUrl(),
   )
