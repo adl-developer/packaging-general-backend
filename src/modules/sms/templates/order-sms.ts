@@ -48,6 +48,10 @@ export type OrderSmsContext = {
    *  subscriber once the courier has picked up (`customerCourier`); null when
    *  staff marked the order in transit themselves. */
   courier?: CustomerCourier | null
+  /** Money returned: the cancellation's refunded total, or THIS refund for
+   *  "refunded". Null/absent on a cancel = nothing was refunded. */
+  refundAmount?: number | null
+  currencyCode?: string | null
 }
 
 /** " Courier: Kwame A., Toyota Corolla, GR 1234-24. Call +233… ext 0163."
@@ -85,6 +89,7 @@ export type OrderSmsStatus =
   | "shipped"
   | "delivered"
   | "canceled"
+  | "refunded"
 
 /** Status-update SMS body for a given transition. Returns null for statuses
  *  we deliberately don't notify on. */
@@ -120,7 +125,17 @@ export function orderStatusSms(
         : `Your order ${ctx.orderNumber} has been delivered. Thank you for choosing ${BRAND}!`
       break
     case "canceled":
-      body = `Your order ${ctx.orderNumber} has been canceled. If this wasn't expected, please contact us. - ${BRAND}`
+      // One combined message when the cancel also refunded (user decision
+      // 2026-09-28): the amount rides on the cancellation, no second SMS.
+      body =
+        ctx.refundAmount != null
+          ? `Your order ${ctx.orderNumber} has been canceled. A refund of ${formatAmount(ctx.refundAmount, ctx.currencyCode ?? undefined)} has been sent to your original payment method. - ${BRAND}`
+          : `Your order ${ctx.orderNumber} has been canceled. If this wasn't expected, please contact us. - ${BRAND}`
+      break
+    case "refunded":
+      // Issue Refund on a delivered order. No amount → nothing true to say.
+      if (ctx.refundAmount == null) return null
+      body = `A refund of ${formatAmount(ctx.refundAmount, ctx.currencyCode ?? undefined)} for order ${ctx.orderNumber} has been sent to your original payment method. It may take a few business days to show. - ${BRAND}`
       break
     default:
       return null

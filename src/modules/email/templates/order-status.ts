@@ -52,6 +52,7 @@ export type OrderStatusEmailStatus =
   | "delivered"
   | "delivery_failed"
   | "canceled"
+  | "refunded"
 
 export type OrderStatusEmailOptions = {
   /** Storefront to link back to (the one the customer used); absent = primary. */
@@ -86,7 +87,8 @@ export type OrderStatusEmailOptions = {
   eta_label?: string | null
   /** "Fast – 48 Hours" etc. (ready-for-delivery only). */
   delivery_option?: string | null
-  /** Refund amount (canceled only). */
+  /** Refund amount: the cancellation's refunded total (canceled), or THIS
+   *  refund (refunded — Issue Refund on a delivered order). */
   refund_amount?: number | null
   /** Customer self-pickup (2026-09-22). Absent = "delivery" — every email
    *  written before pickup existed renders exactly as it did. */
@@ -343,6 +345,35 @@ const CONFIG: Record<OrderStatusEmailStatus, StatusConfig> = {
     primary: (u) => ({ label: "Place New Order", url: u.products }),
     secondary: (u) => ({ label: "Contact Support", url: u.support }),
   },
+  // Issue Refund on a delivered order (2026-09-28). No Figma frame: follows
+  // the cancelled layout. A cancel-with-refund never sends this; its refund
+  // rides on the cancelled email.
+  refunded: {
+    subject: "Your refund has been issued",
+    title: "Your refund has been issued",
+    banner: { label: "Refunded", tone: "lavender" },
+    step: null,
+    cardTitle: "Refund Details",
+    statusValue: { label: "Refunded", tone: "lavender" },
+    totalRowLabel: "Total Paid",
+    bodyHtml: () =>
+      "We&#39;ve issued a refund for your order. The amount below has been sent back to the payment method you used at checkout. If you have any questions about this refund, please contact our support team and we&#39;ll be happy to help.",
+    bodyText: () =>
+      "We've issued a refund for your order. The amount below has been sent " +
+      "back to the payment method you used at checkout. If you have any " +
+      "questions about this refund, please contact our support team and " +
+      "we'll be happy to help.",
+    checklist: {
+      title: "What happens next",
+      items: [
+        "The refund goes back to your original payment method",
+        "Refunds arrive within 5–7 business days",
+        "Contact us if it hasn't arrived after that",
+      ],
+    },
+    primary: (u) => ({ label: "View Order", url: u.track }),
+    secondary: (u) => ({ label: "Contact Support", url: u.support }),
+  },
 }
 
 /**
@@ -496,16 +527,19 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
   if (cfg.totalRowLabel && opts.total != null) {
     rows.push({ label: cfg.totalRowLabel, valueHtml: escapeHtml(fmt(opts.total)), big: true })
   }
-  if (opts.status === "canceled" && opts.refund_amount != null) {
+  const showRefund =
+    (opts.status === "canceled" || opts.status === "refunded") &&
+    opts.refund_amount != null
+  if (showRefund) {
     rows.push({
       label: "Refund Amount",
-      valueHtml: escapeHtml(fmt(opts.refund_amount)),
+      valueHtml: escapeHtml(fmt(opts.refund_amount as number)),
       big: true,
     })
   }
 
   const refundNote =
-    opts.status === "canceled" && opts.refund_amount != null
+    showRefund
       ? `<p style="margin:8px 0 0 0;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:18px;color:#7a7575;">Refunded to your original payment method within 5–7 business days.</p>`
       : ""
 
@@ -554,6 +588,7 @@ export function orderStatusEmail(opts: OrderStatusEmailOptions): {
       (cfg.totalRowLabel && opts.total != null
         ? `\n${cfg.totalRowLabel}: ${fmt(opts.total)}`
         : "") +
+      (showRefund ? `\nRefund Amount: ${fmt(opts.refund_amount as number)}` : "") +
       (p
         ? `\n\nPickup address: ${addressLine(p.address, p.city)}` +
           (p.phone ? `\nCall us: ${p.phone}` : "") +

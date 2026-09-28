@@ -5,6 +5,7 @@ import EmailModuleService from "../modules/email/service"
 import { formatOrderNumber } from "../utils/order-number"
 import {
   ORDER_STATUS_EVENTS,
+  notifiedRefundAmount,
   resolveOrderId,
   resolveStatusEvent,
   type StatusEventData,
@@ -105,7 +106,8 @@ export default async function orderStatusEmailHandler({
       "shipping_methods.is_tax_inclusive",
       // Delivery vs pickup (self-pickup, 2026-09-22) — from the charged option.
       "shipping_methods.shipping_option_id",
-      // Only consumed for status "canceled" (real refund figure below), but
+      // Only consumed for status "canceled" (real refund figure below — a
+      // "refunded" event carries its own amount), but
       // reading it here — rather than threading it through from the caller —
       // means it's correct regardless of what triggered the cancellation
       // (this route, the stage route, or Medusa's own admin UI).
@@ -155,20 +157,19 @@ export default async function orderStatusEmailHandler({
     0
   )
 
-  // Real refund figure for the cancellation email, so a refunded customer
-  // sees the actual sum rather than generic "any applicable refunds"
-  // wording. Same completed-collection-first pick as the cancel/refund route
-  // and the admin order-detail route. Only set when a refund actually
-  // happened — the template's refund line is otherwise omitted.
-  let refundAmount: number | null = null
-  if (mapped.status === "canceled") {
-    const collections = order.payment_collections ?? []
-    const collection =
-      collections.find((c: any) => c?.status === "completed") ??
-      collections[0] ??
-      null
-    const refunded = Number(collection?.refunded_amount ?? 0)
-    refundAmount = refunded > 0 ? refunded : null
+  // Real refund figure (cancellation or Issue Refund), so a refunded customer
+  // sees the actual sum rather than generic "any applicable refunds" wording.
+  // Shared with the SMS twin — see notifiedRefundAmount.
+  const refundAmount = notifiedRefundAmount(
+    mapped.status,
+    data,
+    order.payment_collections as any
+  )
+  if (mapped.status === "refunded" && refundAmount === null) {
+    logger.warn?.(
+      `[order-status-email] ${event.name} for order ${order.id} carried no amount — skipping`
+    )
+    return
   }
 
   await emailSvc.sendOrderStatusUpdate({

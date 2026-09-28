@@ -10,6 +10,9 @@
 const resolveOrderId = jest.fn()
 const resolveStatusEvent = jest.fn()
 jest.mock("../../utils/order-status-events", () => ({
+  // Pure — the real one, so the refund figure is exercised, not stubbed.
+  notifiedRefundAmount: jest.requireActual("../../utils/order-status-events")
+    .notifiedRefundAmount,
   resolveOrderId: (...args: unknown[]) => resolveOrderId(...args),
   resolveStatusEvent: (...args: unknown[]) => resolveStatusEvent(...args),
 }))

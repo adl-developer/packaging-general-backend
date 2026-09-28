@@ -162,3 +162,38 @@ describe("orderStatusSms: live Yango plate (2026-09-25)", () => {
     expect(isGsm7(body!)).toBe(true)
   })
 })
+
+describe("orderStatusSms: refunds (2026-09-28)", () => {
+  it("a cancel that refunded names the amount in the one cancellation SMS", () => {
+    const body = orderStatusSms("canceled", {
+      orderNumber: "PG-2026-024",
+      refundAmount: 1234.5,
+      currencyCode: "ghs",
+    })!
+    expect(body).toContain("has been canceled")
+    expect(body).toContain("A refund of GHS 1234.50")
+    expect(isGsm7(body)).toBe(true)
+    expect(body.length).toBeLessThanOrEqual(160)
+  })
+
+  it("a cancel with no refund keeps the original wording", () => {
+    const body = orderStatusSms("canceled", { orderNumber: "PG-2026-024" })!
+    expect(body).toContain("If this wasn't expected")
+    expect(body).not.toContain("refund")
+  })
+
+  it("Issue Refund: amount + order number, one GSM-7 segment", () => {
+    const body = orderStatusSms("refunded", {
+      orderNumber: "PG-2026-024",
+      refundAmount: 99999.99,
+      currencyCode: "ghs",
+    })!
+    expect(body).toContain("A refund of GHS 99999.99 for order PG-2026-024")
+    expect(isGsm7(body)).toBe(true)
+    expect(body.length).toBeLessThanOrEqual(160)
+  })
+
+  it("refunded with no amount sends nothing rather than a vague message", () => {
+    expect(orderStatusSms("refunded", { orderNumber: "PG-2026-024" })).toBeNull()
+  })
+})

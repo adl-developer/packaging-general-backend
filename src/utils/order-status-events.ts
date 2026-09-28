@@ -25,6 +25,7 @@ export type OrderStatusEvent =
   | "shipped"
   | "delivered"
   | "canceled"
+  | "refunded"
 
 /**
  * Our own event (not Medusa's), emitted by the stage sync when an operator
@@ -34,6 +35,18 @@ export type OrderStatusEvent =
  */
 export const READY_FOR_PICKUP_EVENT = "pg.order.ready_for_pickup"
 
+/**
+ * Our own event, emitted by `POST /admin/pg/orders/:id/refund` (Issue Refund
+ * on a DELIVERED order) once Paystack accepted the refund. Data:
+ * `{ id: orderId, amount }` — `amount` is THIS refund, not the running total,
+ * so a second partial refund reports its own figure.
+ *
+ * ⚠ Cancel Order does NOT emit it: a cancel-with-refund tells the customer
+ * once, through the `order.canceled` message, which carries the refunded
+ * amount (user decision 2026-09-28 — one combined message, not two).
+ */
+export const REFUNDED_EVENT = "pg.order.refunded"
+
 /** Every event the order-status SMS + email subscribers listen to. */
 export const ORDER_STATUS_EVENTS = [
   "order.fulfillment_created",
@@ -41,12 +54,15 @@ export const ORDER_STATUS_EVENTS = [
   "shipment.created",
   "delivery.created",
   "order.canceled",
+  REFUNDED_EVENT,
 ]
 
 export type StatusEventData = {
   id?: string
   order_id?: string
   no_notification?: boolean
+  /** REFUNDED_EVENT only: the amount this refund returned. */
+  amount?: number
 }
 
 export type OrderLookup =
@@ -78,9 +94,41 @@ export function resolveStatusEvent(
         : null
     case "order.canceled":
       return data.id ? { status: "canceled", lookup: { kind: "order", id: data.id } } : null
+    case REFUNDED_EVENT:
+      return data.id ? { status: "refunded", lookup: { kind: "order", id: data.id } } : null
     default:
       return null
   }
+}
+
+/**
+ * The refund figure a status message should state, shared by the SMS and
+ * email twins so the two channels can never quote different amounts.
+ *
+ *   refunded → the amount on the event (this refund only).
+ *   canceled → the order's refunded total, read off the payment collection
+ *              (completed-collection-first, the same pick as the cancel route
+ *              and the admin order detail) so it is right whatever cancelled
+ *              the order. The cancel route refunds BEFORE it cancels, so the
+ *              figure is already there when `order.canceled` fires.
+ *   anything else, or nothing refunded → null (the message omits the line).
+ */
+export function notifiedRefundAmount(
+  status: OrderStatusEvent,
+  data: StatusEventData,
+  collections: { status?: string | null; refunded_amount?: unknown }[] | null | undefined
+): number | null {
+  if (status === "refunded") {
+    const amount = Number(data.amount)
+    return Number.isFinite(amount) && amount > 0 ? amount : null
+  }
+  if (status === "canceled") {
+    const list = collections ?? []
+    const collection = list.find((c) => c?.status === "completed") ?? list[0] ?? null
+    const refunded = Number(collection?.refunded_amount ?? 0)
+    return Number.isFinite(refunded) && refunded > 0 ? refunded : null
+  }
+  return null
 }
 
 /** Minimal shape of Medusa's remote query we depend on (keeps tests mock-light). */

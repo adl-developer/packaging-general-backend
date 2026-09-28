@@ -5,6 +5,7 @@ import SmsModuleService from "../modules/sms/service"
 import { formatOrderNumber } from "../utils/order-number"
 import {
   ORDER_STATUS_EVENTS,
+  notifiedRefundAmount,
   resolveOrderId,
   resolveStatusEvent,
   type StatusEventData,
@@ -73,6 +74,10 @@ export default async function orderStatusSmsHandler({
       // Delivery vs pickup is read off the option actually charged, never
       // off cart metadata (see utils/pickup.ts).
       "shipping_methods.shipping_option_id",
+      // The refunded figure on a cancellation (notifiedRefundAmount).
+      "currency_code",
+      "payment_collections.status",
+      "payment_collections.refunded_amount",
     ],
   })
 
@@ -103,6 +108,19 @@ export default async function orderStatusSmsHandler({
 
   const number = formatOrderNumber(order.display_id, order.created_at, order.id)
 
+  // Same figure as the email twin (cancel-with-refund / Issue Refund).
+  const refundAmount = notifiedRefundAmount(
+    mapped.status,
+    data,
+    order.payment_collections as any
+  )
+  if (mapped.status === "refunded" && refundAmount === null) {
+    logger.warn?.(
+      `[order-status-sms] ${event.name} for order ${order.id} carried no amount — skipping`
+    )
+    return
+  }
+
   const method = fulfillmentMethodOf(
     order.shipping_methods,
     await listPickupOptionIds(query),
@@ -128,6 +146,8 @@ export default async function orderStatusSmsHandler({
         }
       : null,
     courier,
+    refundAmount,
+    currencyCode: order.currency_code ?? null,
     orderId: order.id,
     orderNumber: number,
     name: order.shipping_address?.first_name || order.customer?.first_name || null,

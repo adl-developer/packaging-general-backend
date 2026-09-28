@@ -2,9 +2,10 @@ import type {
   AuthenticatedMedusaRequest,
   MedusaResponse,
 } from "@medusajs/framework/http"
-import { ContainerRegistrationKeys, MedusaError } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys, MedusaError, Modules } from "@medusajs/framework/utils"
 import { refundPaymentWorkflow } from "@medusajs/medusa/core-flows"
 import { z } from "zod"
+import { REFUNDED_EVENT } from "../../../../../../utils/order-status-events"
 import { ORDER_OPS_MODULE } from "../../../../../../modules/order-ops"
 import type OrderOpsModuleService from "../../../../../../modules/order-ops/service"
 import { resolveActorRole } from "../../../helpers"
@@ -141,6 +142,27 @@ export async function POST(
   // Refund-only has no second step, so the claim's job is done. Release it
   // so a further partial refund is not locked out (see header).
   await orderOps.releaseCancellation(result.claimId)
+
+  // Tell the customer (SMS + email via the order-status subscribers). The
+  // money has already moved, so a failed emit must never turn this into an
+  // error response: an operator seeing "failed" would refund again.
+  if (result.refunded !== null) {
+    try {
+      const eventBus = req.scope.resolve(Modules.EVENT_BUS)
+      await eventBus.emit({
+        name: REFUNDED_EVENT,
+        data: { id: order.id, amount: result.refunded },
+      })
+    } catch (e) {
+      req.scope
+        .resolve(ContainerRegistrationKeys.LOGGER)
+        ?.error?.(
+          `[refund] refund notification not queued for order ${order.id}: ${
+            e instanceof Error ? e.message : e
+          }`
+        )
+    }
+  }
 
   res.json({ ok: true, refunded: result.refunded })
 }

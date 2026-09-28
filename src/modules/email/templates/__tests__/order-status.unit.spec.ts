@@ -157,3 +157,38 @@ describe("links follow the storefront the order was placed on (2026-09-24)", () 
     expect(html).toContain('href="https://www.packaginggeneral.com/products"')
   })
 })
+
+describe("orderStatusEmail: refunds (2026-09-28)", () => {
+  it("refunded: own subject, Total Paid + Refund Amount, no tracker", () => {
+    const out = orderStatusEmail({
+      status: "refunded",
+      order_number: "PG-2026-030",
+      total: 500,
+      refund_amount: 120,
+      currency_code: "ghs",
+    })
+    expect(out.subject).toBe("Your refund has been issued")
+    expect(out.html).toContain("Refund Amount")
+    expect(out.html).toContain("Total Paid")
+    expect(out.text).toContain("Refund Amount:")
+    expect(out.text).toContain("PG-2026-030")
+  })
+
+  it("canceled with a refund: the plain-text part states the amount too", () => {
+    const out = orderStatusEmail({
+      status: "canceled",
+      order_number: "PG-2026-031",
+      total: 500,
+      refund_amount: 500,
+      currency_code: "ghs",
+    })
+    expect(out.html).toContain("Refund Amount")
+    expect(out.text).toContain("Refund Amount:")
+  })
+
+  it("canceled without a refund has no refund line", () => {
+    const out = orderStatusEmail({ status: "canceled", order_number: "PG-2026-032", total: 500 })
+    expect(out.html).not.toContain("Refund Amount")
+    expect(out.text).not.toContain("Refund Amount")
+  })
+})
