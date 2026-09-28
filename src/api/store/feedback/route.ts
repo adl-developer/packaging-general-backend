@@ -8,12 +8,12 @@ import { renderFeedbackEmail } from "../../../modules/email/templates/feedback"
 import { feedbackRecipients, type FeedbackBody } from "./validators"
 
 /**
- * POST /store/feedback  { title, message, context?, reporter? }
+ * POST /store/feedback  { title, message, context?, reporter?, contact? }
  *
  * The storefront's floating feedback button. One email per submission to the
  * team addresses in `feedbackRecipients()`, with the captured application
- * state rendered for debugging. Reply-To is the reporter's email when they
- * were signed in, so a reply from the inbox reaches them directly.
+ * state rendered for debugging. Reply-To is the email the reporter typed,
+ * else their signed-in account's, so a reply from the inbox reaches them.
  *
  * Public route (guests can report too), rate-limited in middlewares.ts. The
  * body is validated by `FeedbackBodySchema`, which also caps the context size.
@@ -34,7 +34,7 @@ export async function POST(
   req: MedusaRequest<FeedbackBody>,
   res: MedusaResponse
 ) {
-  const { title, message, context, reporter } = req.validatedBody
+  const { title, message, context, reporter, contact } = req.validatedBody
   const logger = req.scope.resolve(ContainerRegistrationKeys.LOGGER)
   const emailSvc = req.scope.resolve<EmailModuleService>(EMAIL_MODULE)
 
@@ -44,8 +44,13 @@ export async function POST(
     message,
     context: context ?? {},
     reporter: reporter ?? null,
+    contact: contact ?? null,
     receivedAt,
   })
+
+  // Reply goes to the address the reporter TYPED first (they may have given
+  // a work address), else the signed-in account's.
+  const replyTo = contact?.email || reporter?.email
 
   const outcome = emailSvc.isEnabled()
     ? await emailSvc.send({
@@ -53,7 +58,7 @@ export async function POST(
         subject: rendered.subject,
         html: rendered.html,
         text: rendered.text,
-        replyTo: reporter?.email,
+        replyTo,
         tag: "storefront-feedback",
       })
     : { sent: false, skipped: true, error: "transport not configured" }
@@ -69,6 +74,7 @@ export async function POST(
       message,
       context: context ?? {},
       reporter: reporter ?? null,
+      contact: contact ?? null,
       receivedAt,
       deliveryError: outcome.error ?? null,
     })

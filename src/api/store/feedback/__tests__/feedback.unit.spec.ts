@@ -128,3 +128,44 @@ describe("renderFeedbackEmail", () => {
     expect(text).toContain("No context was captured")
   })
 })
+
+describe("contact details (2026-09-28: Name / Phone / Email, all optional)", () => {
+  const base = { title: "t", message: "m" }
+
+  it("accepts none, some or all of them; blanks count as not given", () => {
+    expect(FeedbackBodySchema.safeParse(base).success).toBe(true)
+    const r = FeedbackBodySchema.safeParse({
+      ...base,
+      contact: { name: "Ama", phone: "", email: "  " },
+    })
+    expect(r.success).toBe(true)
+    expect(r.success && r.data.contact).toEqual({ name: "Ama" })
+    expect(
+      FeedbackBodySchema.safeParse({
+        ...base,
+        contact: { name: "Ama Mensah", phone: "+233 24 123 4567", email: "ama@shop.gh" },
+      }).success
+    ).toBe(true)
+  })
+
+  it("rejects a malformed email or phone", () => {
+    expect(FeedbackBodySchema.safeParse({ ...base, contact: { email: "ama@" } }).success).toBe(false)
+    expect(FeedbackBodySchema.safeParse({ ...base, contact: { phone: "call me" } }).success).toBe(false)
+  })
+
+  it("the team email lists what was typed and marks the rest '-'", () => {
+    const { html, text } = renderFeedbackEmail({
+      title: "Broken button",
+      message: "It does nothing",
+      context: {},
+      reporter: null,
+      contact: { name: "Ama Mensah", phone: "0241234567" },
+      receivedAt: "2026-09-28T01:00:00.000Z",
+    })
+    expect(html).toContain("Ama Mensah")
+    expect(html).toContain("0241234567")
+    expect(text).toContain("Name: Ama Mensah")
+    expect(text).toContain("Phone: 0241234567")
+    expect(text).toContain("Email: -")
+  })
+})

@@ -3,8 +3,9 @@ import { z } from "zod"
 /**
  * POST /store/feedback — the storefront's floating feedback button.
  *
- * The body is what the storefront's server action assembles: the two fields
- * the customer typed, the automatically captured application state, and the
+ * The body is what the storefront's server action assembles: the fields the
+ * customer typed (title, message, optional contact details), the
+ * automatically captured application state, and the
  * signed-in customer (if any) so the team can reply directly.
  *
  * The context is an opaque object on purpose — the storefront decides what
@@ -16,6 +17,32 @@ import { z } from "zod"
 /** Hard cap on the serialised context. 32 KB comfortably holds the page,
  *  session, device and a 20-entry error ring buffer. */
 export const MAX_CONTEXT_BYTES = 32 * 1024
+
+/** A blank optional field arrives as "" from the form; treat it as absent. */
+const blankToUndefined = (v: unknown) =>
+  typeof v === "string" && v.trim() === "" ? undefined : v
+
+/**
+ * What the reporter typed into the Name / Phone / Email fields (2026-09-28).
+ * ALL OPTIONAL (user decision): a guest may report anonymously. Signed-in
+ * customers get them prefilled and may change them. Distinct from `reporter`,
+ * which is the account the server saw on the auth cookie.
+ */
+export const FeedbackContactSchema = z.object({
+  name: z.preprocess(blankToUndefined, z.string().trim().max(120).optional()),
+  phone: z.preprocess(
+    blankToUndefined,
+    z
+      .string()
+      .trim()
+      .max(40)
+      .regex(/^\+?\(?[0-9][0-9\s()-]{5,}$/, "phone must be a phone number")
+      .optional()
+  ),
+  email: z.preprocess(blankToUndefined, z.string().trim().max(254).email().optional()),
+})
+
+export type FeedbackContact = z.infer<typeof FeedbackContactSchema>
 
 export const FeedbackBodySchema = z.object({
   title: z.string().trim().min(1).max(120),
@@ -33,6 +60,7 @@ export const FeedbackBodySchema = z.object({
       customerId: z.string().trim().min(1).optional(),
     })
     .optional(),
+  contact: FeedbackContactSchema.optional(),
 })
 
 export type FeedbackBody = z.infer<typeof FeedbackBodySchema>

@@ -23,6 +23,8 @@ export type FeedbackEmailInput = {
   message: string
   context: Record<string, unknown>
   reporter: { email?: string; customerId?: string } | null
+  /** What the reporter typed into the optional Name / Phone / Email fields. */
+  contact?: { name?: string; phone?: string; email?: string } | null
   /** ISO timestamp of when the backend received it. */
   receivedAt: string
 }
@@ -42,9 +44,19 @@ export function renderFeedbackEmail(input: FeedbackEmailInput): {
   const hasContext = sections.length > 0
   const rawJson = hasContext ? JSON.stringify(input.context, null, 2) : ""
 
+  // The typed contact details lead: they are how the team follows up. Absent
+  // fields print "-" so a reader can tell "not given" from "lost".
+  const c = input.contact ?? {}
+  const contactRows: [string, string][] = [
+    ["Name", c.name || "-"],
+    ["Phone", c.phone || "-"],
+    ["Email", c.email || "-"],
+  ]
+
   // detailsCard escapes labels itself; values are pre-escaped HTML.
   const metaRows: DetailRow[] = [
-    { label: "From", valueHtml: escapeHtml(reporterLabel) },
+    ...contactRows.map(([label, value]) => ({ label, valueHtml: escapeHtml(value) })),
+    { label: "Account", valueHtml: escapeHtml(reporterLabel) },
     { label: "Received", valueHtml: escapeHtml(input.receivedAt) },
   ]
 
@@ -94,7 +106,8 @@ export function renderFeedbackEmail(input: FeedbackEmailInput): {
     body: [
       input.message,
       "",
-      `From: ${reporterLabel}`,
+      ...contactRows.map(([label, value]) => `${label}: ${value}`),
+      `Account: ${reporterLabel}`,
       `Received: ${input.receivedAt}`,
       "",
       hasContext
