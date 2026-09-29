@@ -83,12 +83,12 @@ export const SUPPORT_PHONE = "+233591207616"
 export const SUPPORT_PHONE_DISPLAY = "+233 59 120 7616"
 export const SUPPORT_WHATSAPP_URL = "https://wa.me/233591207616"
 
+/** The public "contact PG" address shown in every email (client,
+ *  2026-09-29: hello@, was info@ via EMAIL_REPLY_TO). Deliberately NOT
+ *  derived from EMAIL_REPLY_TO any more: where replies land and what we
+ *  print are separate settings. */
 export function supportEmail(): string {
-  return (
-    process.env.EMAIL_SUPPORT_ADDRESS ||
-    process.env.EMAIL_REPLY_TO ||
-    "hello@packaginggeneral.com"
-  )
+  return process.env.EMAIL_SUPPORT_ADDRESS || "hello@packaginggeneral.com"
 }
 
 /** "GH₵ 1,050.00" — Intl currency with a space after the symbol (per Figma). */
@@ -579,7 +579,7 @@ export function progressTracker(
 export function renderBrandedEmail(opts: BrandedEmailOptions): string {
   const site = opts.siteUrl || siteUrl()
   const logoUrl = process.env.EMAIL_LOGO_URL || `${site}/logo.png`
-  const supportEmail = process.env.EMAIL_SUPPORT_ADDRESS || "support@packaginggeneral.com"
+  const support = supportEmail()
   const preheader = opts.preheader || ""
   const year = new Date().getFullYear()
 
@@ -648,7 +648,7 @@ export function renderBrandedEmail(opts: BrandedEmailOptions): string {
               <table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:24px auto 0 auto;">
                 <tr>
                   <td style="border:1px solid ${COLORS.lavender};border-radius:99px;">
-                    <a href="mailto:${escapeAttr(supportEmail)}" style="display:inline-block;padding:10px 28px;font-family:${FONT};font-size:13px;line-height:20px;color:${COLORS.lavender};text-decoration:none;">💬 Contact Support</a>
+                    <a href="mailto:${escapeAttr(support)}" style="display:inline-block;padding:10px 28px;font-family:${FONT};font-size:13px;line-height:20px;color:${COLORS.lavender};text-decoration:none;">💬 Contact Support</a>
                   </td>
                 </tr>
               </table>
