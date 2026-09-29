@@ -6,6 +6,7 @@ import { EMAIL_MODULE } from "../modules/email"
 import type EmailModuleService from "../modules/email/service"
 import { readThreshold } from "../api/admin/pg/inventory/aggregate"
 import { diffAlerts, type AlertRow } from "../utils/stock-alert-diff"
+import { activeAdminEmails } from "../utils/admin-recipients"
 
 /**
  * Hourly low-stock check.
@@ -82,7 +83,7 @@ export default async function checkStockAlerts(container: MedusaContainer) {
   let recipients: string[] = []
   let sendResult: { sent: boolean; error?: string } | null = null
   if (crossed.length) {
-    recipients = await adminEmails(query)
+    recipients = await activeAdminEmails(query)
     if (!recipients.length) {
       // No one to tell means the alert would be lost silently if we stamped
       // it anyway — leave it unstamped so the next run tries again.
@@ -192,7 +193,7 @@ export type StampPlan = {
 export function planStampWrites(params: {
   crossed: AlertRow[]
   recovered: AlertRow[]
-  /** How many admin addresses `adminEmails` resolved (0 if none, or if no
+  /** How many admin addresses `activeAdminEmails` resolved (0 if none, or if no
    *  crossed rows meant it was never queried). */
   recipientCount: number
   /** null when no send was attempted (no crossed rows, or no recipients). */
@@ -247,18 +248,6 @@ export function buildAlertRow(productTitle: string, variant: RawVariant): AlertR
 }
 
 // ── I/O helpers ──────────────────────────────────────────────────────────
-
-type GraphQuery = { graph: (cfg: Record<string, unknown>) => Promise<{ data: unknown[] }> }
-
-async function adminEmails(query: GraphQuery): Promise<string[]> {
-  const { data: users } = await query.graph({
-    entity: "user",
-    fields: ["id", "email", "deleted_at"],
-  })
-  return (users as { email?: string | null; deleted_at?: string | null }[])
-    .filter((u) => u.email && !u.deleted_at)
-    .map((u) => u.email as string)
-}
 
 /**
  * Set or clear `low_stock_alerted_at`, preserving the threshold beside it.

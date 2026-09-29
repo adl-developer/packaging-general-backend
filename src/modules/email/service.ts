@@ -18,6 +18,7 @@ import {
   orderInvoiceEmail,
   OrderInvoiceEmailOptions,
 } from "./templates/order-invoice"
+import { newOrderAlertEmail, NewOrderAlertOptions } from "./templates/new-order-alert"
 import { orderStatusEmail, OrderStatusEmailOptions } from "./templates/order-status"
 import { passwordResetEmail } from "./templates/password-reset"
 import { staffPasswordResetEmail } from "./templates/staff-password-reset"
@@ -430,6 +431,23 @@ class EmailModuleService {
     }
     const { subject, html, text } = renderStockAlertEmail(opts.rows)
     return this.send({ to: opts.to, subject, html, text, tag: "stock-alert" })
+  }
+
+  /** Internal new-order notice. `to` is the admin team; Reply-To is the
+   *  customer, so answering the alert reaches them directly. */
+  async sendNewOrderAlert(opts: NewOrderAlertOptions & { to: string[] }) {
+    if (!opts.to.length) {
+      return { sent: false, skipped: true, error: "no recipients" }
+    }
+    const { subject, html, text } = newOrderAlertEmail(opts)
+    return this.send({
+      to: opts.to,
+      subject,
+      html,
+      text,
+      replyTo: opts.customer_email || undefined,
+      tag: "new-order-alert",
+    })
   }
 
   /**
