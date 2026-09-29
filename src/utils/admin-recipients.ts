@@ -11,6 +11,12 @@
  * so the stock-alert job and the order subscriber can share it.
  */
 
+import {
+  parseSuperAdminEmails,
+  resolveRole,
+  roleAtLeast,
+} from "../api/admin/pg/roles"
+
 type GraphQuery = { graph: (cfg: Record<string, unknown>) => Promise<{ data: unknown[] }> }
 
 export type AdminUserRow = { email?: string | null; deleted_at?: string | Date | null }
@@ -36,4 +42,37 @@ export async function activeAdminEmails(query: GraphQuery): Promise<string[]> {
     fields: ["id", "email", "deleted_at"],
   })
   return adminEmailsFrom(users as AdminUserRow[])
+}
+
+export type RoledUserRow = AdminUserRow & { metadata?: Record<string, unknown> | null }
+
+/**
+ * Pure half of `adminAndSuperAdminEmails`: active users whose EFFECTIVE role
+ * (metadata or the SUPER_ADMIN_EMAILS bootstrap) is Admin or above. Order
+ * Managers are left out on purpose — restock requests are a stock/purchasing
+ * decision (user, 2026-09-29: "all super admins and admins").
+ */
+export function adminRoleEmailsFrom(
+  users: RoledUserRow[],
+  superAdminEmails: string[]
+): string[] {
+  return adminEmailsFrom(
+    users.filter((u) =>
+      roleAtLeast(
+        resolveRole(u.email ?? null, (u.metadata ?? null) as Record<string, unknown> | null, superAdminEmails),
+        "admin"
+      )
+    )
+  )
+}
+
+export async function adminAndSuperAdminEmails(query: GraphQuery): Promise<string[]> {
+  const { data: users } = await query.graph({
+    entity: "user",
+    fields: ["id", "email", "deleted_at", "metadata"],
+  })
+  return adminRoleEmailsFrom(
+    users as RoledUserRow[],
+    parseSuperAdminEmails(process.env.SUPER_ADMIN_EMAILS)
+  )
 }

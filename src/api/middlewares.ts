@@ -15,6 +15,7 @@ import { DeliveryBody } from "./store/carts/[id]/delivery/validators";
 import { accountMiddlewares } from "./store/account/middlewares";
 import { emailVerificationMiddlewares } from "./store/email-verification/middlewares";
 import { feedbackMiddlewares } from "./store/feedback/middlewares";
+import { restockRequestMiddlewares } from "./store/restock-request/middlewares";
 import { orderCompletionFailedMiddlewares } from "./store/order-completion-failed/middlewares";
 import { orderLookupMiddlewares } from "./store/order-lookup/middlewares";
 import { mergeStoreMetadataMiddlewares } from "./utils/merge-store-metadata";
@@ -175,6 +176,7 @@ export default defineMiddlewares({
     ...accountMiddlewares,
     ...emailVerificationMiddlewares,
     ...feedbackMiddlewares,
+    ...restockRequestMiddlewares,
     ...revalidatePromotionsMiddlewares,
     // Medusa's store update REPLACES metadata; make it a merge (see file).
     ...mergeStoreMetadataMiddlewares,
