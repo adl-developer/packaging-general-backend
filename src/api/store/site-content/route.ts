@@ -6,6 +6,7 @@ import {
 } from "../../admin/pg/settings/site-content"
 import { readAbout } from "../../admin/pg/settings/about"
 import { readDeliveryArea } from "../../admin/pg/settings/delivery-area"
+import { readDeliveryQuote } from "../../admin/pg/settings/delivery-quote"
 import { getConfiguredLevies } from "../../../utils/levy-config"
 
 /**
@@ -50,5 +51,8 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     // Greater Accra only switch, so the delivery form can warn the moment a
     // pin lands outside. Advisory: the delivery route enforces it regardless.
     delivery_area: readDeliveryArea(metadata),
+    // Settings → Platform → Delivery quotes → "Live quotes": the storefront
+    // shows "Powered by Yango Delivery" only while it is on (user, 2026-09-29).
+    yango_delivery: { live_quotes: readDeliveryQuote(metadata).enabled },
   })
 }
