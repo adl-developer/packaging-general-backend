@@ -40,6 +40,30 @@ const dbUseSsl =
   process.env.DATABASE_SSL === "true" ||
   (process.env.DATABASE_SSL !== "false" && !dbIsPrivate)
 
+/** Customer "Continue with Google" (2026-09-29). Registered ONLY when both
+ *  credentials are set: the provider throws at boot without a secret, so an
+ *  unconditional entry would take the whole backend down until Render has
+ *  GOOGLE_CLIENT_SECRET. The storefront sends its own callback_url on every
+ *  sign-in (www and app.* both work); callbackUrl is only the fallback. Each
+ *  one must be listed under the OAuth client's Authorized redirect URIs. */
+const googleAuthProvider =
+  process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
+    ? {
+        resolve: "@medusajs/medusa/auth-google",
+        id: "google",
+        options: {
+          clientId: process.env.GOOGLE_CLIENT_ID,
+          clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+          callbackUrl:
+            process.env.GOOGLE_CALLBACK_URL ||
+            `${(process.env.FRONTEND_URL || "https://www.packaginggeneral.com")
+              .split(",")[0]
+              .trim()
+              .replace(/\/+$/, "")}/auth/google/callback`,
+        },
+      }
+    : null
+
 module.exports = defineConfig({
   // Experimental admin "view configurations" — allows customizing the Orders
   // table columns so the custom_display_id ("PG-YYYY-XXX", stamped by
@@ -87,9 +111,27 @@ module.exports = defineConfig({
       // the stolen-token window and the in-memory denylist fallback when
       // Redis is unavailable (see api/utils/token-denylist.ts).
       jwtExpiresIn: "24h",
+      // Without this map Medusa lets EVERY actor use EVERY provider — adding
+      // Google would open /auth/user/google for staff. Staff stay emailpass.
+      authMethodsPerActor: {
+        user: ["emailpass"],
+        customer: googleAuthProvider ? ["emailpass", "google"] : ["emailpass"],
+      },
     },
   },
   modules: [
+    // ⚠ Declaring the auth module REPLACES Medusa's default options (see the
+    // user-module note below), so emailpass must be re-listed or password
+    // sign-in disappears for customers AND staff.
+    {
+      resolve: "@medusajs/medusa/auth",
+      options: {
+        providers: [
+          { resolve: "@medusajs/medusa/auth-emailpass", id: "emailpass" },
+          ...(googleAuthProvider ? [googleAuthProvider] : []),
+        ],
+      },
+    },
     // Public product media: Cloudflare R2 via its S3-compatible API.
     // Credentials live only in the backend environment. The public custom
     // domain is returned to browsers; the S3 API endpoint is never exposed.

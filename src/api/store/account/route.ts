@@ -11,8 +11,13 @@ import { EMAIL_MODULE } from "../../../modules/email";
 import type EmailModuleService from "../../../modules/email/service";
 import { revokeToken } from "../../utils/token-denylist";
 import { DeleteAccountSchema } from "./middlewares";
-import { getAuthedCustomer, verifyPassword } from "./helpers";
+import {
+  customerPasswordIdentity,
+  getAuthedCustomer,
+  verifyPassword,
+} from "./helpers";
 import { requestStorefrontUrl } from "../../../utils/frontend-url";
+import { GOOGLE_IDENTITY_KEY } from "../../../utils/google-sign-in";
 
 /**
  * DELETE /store/account  { password }
@@ -34,8 +39,22 @@ export async function DELETE(
   // Login first (auth identity), then the customer record. If the second
   // write fails the account can no longer be signed into but support can
   // still see the customer — the safe side of a partial failure.
+  // …and a linked Google login too (2026-09-29): it keeps the customer's
+  // name, email and picture, and would otherwise outlive the account.
+  // The password login is looked up too: from a Google session it isn't the
+  // session's own identity.
+  const googleIdentityId = await linkedGoogleIdentity(req, customer.id);
+  const passwordIdentity = await customerPasswordIdentity(req, customer);
   const authModule = req.scope.resolve<IAuthModuleService>(Modules.AUTH);
-  await authModule.deleteAuthIdentities([req.auth_context.auth_identity_id]);
+  await authModule.deleteAuthIdentities([
+    ...new Set(
+      [
+        req.auth_context.auth_identity_id,
+        googleIdentityId,
+        passwordIdentity?.auth_identity_id,
+      ].filter((id): id is string => !!id)
+    ),
+  ]);
 
   const customerModule = req.scope.resolve<ICustomerModuleService>(
     Modules.CUSTOMER
@@ -58,4 +77,20 @@ export async function DELETE(
   });
 
   res.json({ deleted: true });
+}
+
+/** The Google auth identity recorded on the customer at link/sign-up. */
+async function linkedGoogleIdentity(
+  req: AuthenticatedMedusaRequest,
+  customerId: string
+): Promise<string | null> {
+  const query = req.scope.resolve("query");
+  const { data } = await query.graph({
+    entity: "customer",
+    filters: { id: customerId },
+    fields: ["metadata"],
+  });
+  const id = (data?.[0] as { metadata?: Record<string, unknown> | null })
+    ?.metadata?.[GOOGLE_IDENTITY_KEY];
+  return typeof id === "string" && id ? id : null;
 }

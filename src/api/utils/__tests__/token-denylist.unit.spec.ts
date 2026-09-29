@@ -10,6 +10,7 @@ jest.mock("../redis", () => ({
 }))
 
 import {
+  customerMarkerKey,
   isIssuedBeforePasswordChange,
   markPasswordChanged,
   rejectRevokedTokens,
@@ -60,6 +61,32 @@ describe("markPasswordChanged / isIssuedBeforePasswordChange", () => {
     const sameSecond = fakeJwt({ auth_identity_id: id, iat: NOW_S, exp: NOW_S + 3600 })
     await markPasswordChanged(id, NOW_S)
     expect(await isIssuedBeforePasswordChange(sameSecond)).toBe(false)
+  })
+
+  it("the account marker ends sessions from EVERY login on the customer (password + Google)", async () => {
+    const cus = `cus_${Date.now()}_g`
+    const googleSession = fakeJwt({
+      auth_identity_id: "authid_google",
+      actor_id: cus,
+      actor_type: "customer",
+      iat: NOW_S - 60,
+    })
+    const otherCustomer = fakeJwt({
+      auth_identity_id: "authid_google_2",
+      actor_id: "cus_someone_else",
+      actor_type: "customer",
+      iat: NOW_S - 60,
+    })
+    const staffSameId = fakeJwt({
+      auth_identity_id: "authid_staff",
+      actor_id: cus,
+      actor_type: "user",
+      iat: NOW_S - 60,
+    })
+    await markPasswordChanged(customerMarkerKey(cus), NOW_S)
+    expect(await isIssuedBeforePasswordChange(googleSession)).toBe(true)
+    expect(await isIssuedBeforePasswordChange(otherCustomer)).toBe(false)
+    expect(await isIssuedBeforePasswordChange(staffSameId)).toBe(false)
   })
 
   it("ignores other identities and unparseable tokens", async () => {

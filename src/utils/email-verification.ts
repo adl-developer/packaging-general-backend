@@ -228,8 +228,9 @@ export async function mintCustomerLoginToken(
   }
 }
 
-/** Best-effort guest-order adoption — a failure never fails verification. */
-async function linkGuestOrders(
+/** Best-effort guest-order adoption — a failure never fails verification.
+ *  Also used by Google sign-up, where Google has proven the email. */
+export async function linkGuestOrders(
   container: MedusaContainer,
   customer: VerifiableCustomer
 ): Promise<number> {

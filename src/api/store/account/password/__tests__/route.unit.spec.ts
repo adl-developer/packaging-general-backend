@@ -13,6 +13,7 @@ jest.mock("../../helpers", () => ({
 const markPasswordChanged = jest.fn()
 jest.mock("../../../../utils/token-denylist", () => ({
   markPasswordChanged: (...a: unknown[]) => markPasswordChanged(...a),
+  customerMarkerKey: (id: string) => `customer:${id}`,
 }))
 
 const mintCustomerLoginToken = jest.fn()
@@ -72,6 +73,11 @@ describe("POST /store/account/password", () => {
       authModule.updateProvider.mock.invocationCallOrder[0],
     )
     expect(markPasswordChanged).toHaveBeenCalledWith("authid_1")
+    // …and the whole account, so a linked Google login's sessions end too.
+    expect(markPasswordChanged).toHaveBeenCalledWith("customer:cus_1")
+    expect(markPasswordChanged.mock.invocationCallOrder[1]).toBeLessThan(
+      mintCustomerLoginToken.mock.invocationCallOrder[0],
+    )
     // The marker goes down BEFORE the fresh token is minted, so the new
     // token's iat can never be older than the change.
     expect(markPasswordChanged.mock.invocationCallOrder[0]).toBeLessThan(

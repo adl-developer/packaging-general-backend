@@ -27,7 +27,13 @@ function denyKey(token: string): string {
   return `auth:deny:${createHash("sha256").update(token).digest("hex")}`;
 }
 
-type TokenClaims = { exp?: unknown; iat?: unknown; auth_identity_id?: unknown };
+type TokenClaims = {
+  exp?: unknown;
+  iat?: unknown;
+  auth_identity_id?: unknown;
+  actor_id?: unknown;
+  actor_type?: unknown;
+};
 
 /** Decode the JWT payload WITHOUT verifying the signature. Only ever used to
  *  bound a TTL or pre-filter a token — Medusa's authenticate middleware still
@@ -101,9 +107,19 @@ export async function markPasswordChanged(
   }
 }
 
-/** True when the token's identity changed its password AFTER the token was
- *  issued. Tokens without an `iat`/identity claim are left to the signature
- *  check downstream. */
+/**
+ * Account-wide marker (2026-09-29): a customer can hold two logins — email +
+ * password and a linked Google identity — and the per-identity marker only
+ * signs out the one that changed its password. Marking the CUSTOMER as well
+ * ends every session on the account, whichever login minted it.
+ */
+export function customerMarkerKey(customerId: string): string {
+  return `customer:${customerId}`;
+}
+
+/** True when the token's identity — or its customer account — changed its
+ *  password AFTER the token was issued. Tokens without an `iat`/identity
+ *  claim are left to the signature check downstream. */
 export async function isIssuedBeforePasswordChange(
   token: string
 ): Promise<boolean> {
@@ -112,6 +128,17 @@ export async function isIssuedBeforePasswordChange(
   const iat = claims?.iat;
   if (typeof id !== "string" || !id || typeof iat !== "number") return false;
 
+  if (await changedAfter(id, iat)) return true;
+  const actor = claims?.actor_id;
+  return (
+    claims?.actor_type === "customer" &&
+    typeof actor === "string" &&
+    !!actor &&
+    (await changedAfter(customerMarkerKey(actor), iat))
+  );
+}
+
+async function changedAfter(id: string, iat: number): Promise<boolean> {
   const now = Date.now();
   const local = passwordChangedAt.get(id);
   if (local) {

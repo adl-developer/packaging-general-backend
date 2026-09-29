@@ -19,6 +19,11 @@ import { orderCompletionFailedMiddlewares } from "./store/order-completion-faile
 import { orderLookupMiddlewares } from "./store/order-lookup/middlewares";
 import { mergeStoreMetadataMiddlewares } from "./utils/merge-store-metadata";
 import { revalidatePromotionsMiddlewares } from "./utils/revalidate-promotions";
+import {
+  customerSignupGuardMiddlewares,
+  staffProviderGuardMiddlewares,
+} from "./utils/auth-provider-guards";
+import { protectCustomerMetadataMiddlewares } from "./utils/protect-customer-metadata";
 import { createRateLimiter } from "./utils/rate-limit";
 import { rejectRevokedTokens } from "./utils/token-denylist";
 
@@ -150,6 +155,21 @@ export default defineMiddlewares({
       method: "POST",
       middlewares: [authenticate("customer", ["bearer"])],
     },
+    // Google sign-in: the callback's token has no customer yet, hence
+    // allowUnregistered (same as Medusa's own POST /store/customers).
+    {
+      matcher: "/store/auth/google/complete",
+      method: "POST",
+      middlewares: [
+        authenticate("customer", ["bearer"], { allowUnregistered: true }),
+      ],
+    },
+    // Account-security metadata (email_verified …) is server-only.
+    ...protectCustomerMetadataMiddlewares,
+    // Google customers are created only by /store/auth/google/complete, and
+    // staff never get a Google login (see auth-provider-guards.ts).
+    ...customerSignupGuardMiddlewares,
+    ...staffProviderGuardMiddlewares,
     ...orderLookupMiddlewares,
     ...orderCompletionFailedMiddlewares,
     ...accountMiddlewares,

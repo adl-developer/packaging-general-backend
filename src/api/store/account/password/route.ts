@@ -7,7 +7,10 @@ import type { IAuthModuleService } from "@medusajs/framework/types";
 import { EMAIL_MODULE } from "../../../../modules/email";
 import type EmailModuleService from "../../../../modules/email/service";
 import { mintCustomerLoginToken } from "../../../../utils/email-verification";
-import { markPasswordChanged } from "../../../utils/token-denylist";
+import {
+  customerMarkerKey,
+  markPasswordChanged,
+} from "../../../utils/token-denylist";
 import { ChangePasswordSchema } from "../middlewares";
 import { getAuthedCustomer, verifyPassword } from "../helpers";
 import { requestStorefrontUrl } from "../../../../utils/frontend-url";
@@ -59,7 +62,9 @@ export async function POST(
 
   // Invalidate every other session FIRST, then mint the caller's replacement
   // so the new token's iat is never older than the marker.
+  // The account-wide marker also ends sessions from a linked Google login.
   await markPasswordChanged(req.auth_context.auth_identity_id);
+  await markPasswordChanged(customerMarkerKey(customer.id));
   const token = await mintCustomerLoginToken(req.scope, customer);
 
   // Security notice — best-effort, never fails the change.

@@ -10,8 +10,13 @@ import type {
 import { EMAIL_MODULE } from "../../../../modules/email";
 import type EmailModuleService from "../../../../modules/email/service";
 import { ChangeEmailSchema } from "../middlewares";
-import { getAuthedCustomer, verifyPassword } from "../helpers";
+import {
+  customerPasswordIdentity,
+  getAuthedCustomer,
+  verifyPassword,
+} from "../helpers";
 import { requestStorefrontUrl } from "../../../../utils/frontend-url";
+import { issueVerificationEmail } from "../../../../utils/email-verification";
 
 /**
  * POST /store/account/email  { new_email, password }
@@ -67,12 +72,12 @@ export async function POST(
     );
   }
 
-  // The bearer token's own emailpass identity — the credential to rewrite.
-  const identities = await authModule.listProviderIdentities({
-    auth_identity_id: req.auth_context.auth_identity_id,
-    provider: "emailpass",
+  // The account's emailpass identity — the credential to rewrite. Found via
+  // the customer, not the session, so it also works from a Google session.
+  const identity = await customerPasswordIdentity(req, {
+    id: customer.id,
+    email: oldEmail,
   });
-  const identity = identities[0];
   if (!identity) {
     throw new MedusaError(
       MedusaError.Types.NOT_ALLOWED,
@@ -91,6 +96,30 @@ export async function POST(
     Modules.CUSTOMER
   );
   await customerModule.updateCustomers(customer.id, { email: newEmail });
+
+  // The new address is unproven (security review 2026-09-29): the account
+  // goes back to unverified and the new address gets a confirmation link.
+  // Otherwise anyone could move their verified account onto someone else's
+  // email, and that person's "Continue with Google" would link straight
+  // into an account whose password the mover holds.
+  const { data: fresh } = await query.graph({
+    entity: "customer",
+    filters: { id: customer.id },
+    fields: ["id", "email", "first_name", "metadata"],
+  });
+  const current = fresh?.[0] as
+    | { metadata?: Record<string, unknown> | null }
+    | undefined;
+  await issueVerificationEmail(
+    req.scope,
+    {
+      id: customer.id,
+      email: newEmail,
+      first_name: customer.first_name,
+      metadata: current?.metadata ?? null,
+    },
+    requestStorefrontUrl(req)
+  );
 
   // Security notices to both addresses — never fail the change over email.
   const emailSvc = req.scope.resolve<EmailModuleService>(EMAIL_MODULE);

@@ -30,6 +30,12 @@ export const ChangePasswordSchema = z.object({
 });
 export type ChangePasswordSchema = z.infer<typeof ChangePasswordSchema>;
 
+/** Body for POST /store/account/set-password (Google-only accounts). */
+export const SetPasswordSchema = z.object({
+  password: z.string().min(MIN_PASSWORD_LENGTH).max(200),
+});
+export type SetPasswordSchema = z.infer<typeof SetPasswordSchema>;
+
 /** Body for DELETE /store/account. */
 export const DeleteAccountSchema = z.object({
   password: z.string().min(1),
@@ -75,6 +81,20 @@ export const accountMiddlewares: MiddlewareRoute[] = [
       authenticate("customer", ["bearer"]),
       validateAndTransformBody(ChangePasswordSchema),
     ],
+  },
+  {
+    matcher: "/store/account/set-password",
+    method: "POST",
+    middlewares: [
+      accountSecurityRateLimit,
+      authenticate("customer", ["bearer"]),
+      validateAndTransformBody(SetPasswordSchema),
+    ],
+  },
+  {
+    matcher: "/store/account/sign-in-methods",
+    method: "GET",
+    middlewares: [authenticate("customer", ["bearer"])],
   },
   {
     matcher: "/store/account",
