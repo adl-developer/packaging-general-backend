@@ -24,9 +24,10 @@ const blankToUndefined = (v: unknown) =>
 
 /**
  * What the reporter typed into the Name / Phone / Email fields (2026-09-28).
- * ALL OPTIONAL (user decision): a guest may report anonymously. Signed-in
- * customers get them prefilled and may change them. Distinct from `reporter`,
- * which is the account the server saw on the auth cookie.
+ * ALL OPTIONAL (user decision, reconfirmed 2026-09-29): a guest may report
+ * anonymously. Signed-in customers get them prefilled and may change them.
+ * Distinct from `reporter`, which is the account the server saw on the auth
+ * cookie.
  */
 export const FeedbackContactSchema = z.object({
   name: z.preprocess(blankToUndefined, z.string().trim().max(120).optional()),
@@ -45,7 +46,8 @@ export const FeedbackContactSchema = z.object({
 export type FeedbackContact = z.infer<typeof FeedbackContactSchema>
 
 export const FeedbackBodySchema = z.object({
-  title: z.string().trim().min(1).max(120),
+  /** Optional since 2026-09-29 (user): only the message is required. */
+  title: z.preprocess(blankToUndefined, z.string().trim().max(120).optional()),
   message: z.string().trim().min(1).max(5000),
   context: z
     .record(z.string(), z.unknown())
@@ -64,6 +66,18 @@ export const FeedbackBodySchema = z.object({
 })
 
 export type FeedbackBody = z.infer<typeof FeedbackBodySchema>
+
+const HEADLINE_MAX = 60
+
+/** The email subject/heading: the title when one was given, else the start
+ *  of the message's first line. */
+export function feedbackHeadline(title: string | undefined, message: string): string {
+  if (title) return title
+  const firstLine = message.split(/\r?\n/).find((l) => l.trim())?.trim() ?? ""
+  return firstLine.length > HEADLINE_MAX
+    ? `${firstLine.slice(0, HEADLINE_MAX - 3).trimEnd()}...`
+    : firstLine
+}
 
 /** Where feedback goes. Fixed by the client (2026-09-22); `FEEDBACK_RECIPIENTS`
  *  (comma-separated) overrides without a deploy. */

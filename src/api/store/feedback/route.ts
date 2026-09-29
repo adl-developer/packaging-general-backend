@@ -5,10 +5,10 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { EMAIL_MODULE } from "../../../modules/email"
 import EmailModuleService from "../../../modules/email/service"
 import { renderFeedbackEmail } from "../../../modules/email/templates/feedback"
-import { feedbackRecipients, type FeedbackBody } from "./validators"
+import { feedbackHeadline, feedbackRecipients, type FeedbackBody } from "./validators"
 
 /**
- * POST /store/feedback  { title, message, context?, reporter?, contact? }
+ * POST /store/feedback  { title?, message, context?, reporter?, contact? }
  *
  * The storefront's floating feedback button. One email per submission to the
  * team addresses in `feedbackRecipients()`, with the captured application
@@ -38,9 +38,11 @@ export async function POST(
   const logger = req.scope.resolve(ContainerRegistrationKeys.LOGGER)
   const emailSvc = req.scope.resolve<EmailModuleService>(EMAIL_MODULE)
 
+  // Title is optional (2026-09-29): fall back to the message's first line.
+  const headline = feedbackHeadline(title, message)
   const receivedAt = new Date().toISOString()
   const rendered = renderFeedbackEmail({
-    title,
+    title: headline,
     message,
     context: context ?? {},
     reporter: reporter ?? null,
@@ -64,13 +66,13 @@ export async function POST(
     : { sent: false, skipped: true, error: "transport not configured" }
 
   if (outcome.sent) {
-    logger.info?.(`[feedback] sent "${title}" (${outcome.messageId})`)
+    logger.info?.(`[feedback] sent "${headline}" (${outcome.messageId})`)
     return res.status(200).json({ sent: true })
   }
 
   if (process.env.NODE_ENV !== "production") {
     const outbox = await writeOutbox(rendered, {
-      title,
+      title: headline,
       message,
       context: context ?? {},
       reporter: reporter ?? null,
@@ -79,12 +81,12 @@ export async function POST(
       deliveryError: outcome.error ?? null,
     })
     logger.warn?.(
-      `[feedback] not delivered (${outcome.error}) — wrote "${title}" to ${outbox} (dev outbox)`
+      `[feedback] not delivered (${outcome.error}) — wrote "${headline}" to ${outbox} (dev outbox)`
     )
     return res.status(200).json({ sent: false, outbox })
   }
 
-  logger.error?.(`[feedback] could not deliver "${title}": ${outcome.error}`)
+  logger.error?.(`[feedback] could not deliver "${headline}": ${outcome.error}`)
   return res.status(503).json({
     message: "Feedback could not be sent right now. Please try again later.",
   })

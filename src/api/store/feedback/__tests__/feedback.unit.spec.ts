@@ -1,5 +1,6 @@
 import {
   FeedbackBodySchema,
+  feedbackHeadline,
   feedbackRecipients,
   DEFAULT_FEEDBACK_RECIPIENTS,
   MAX_CONTEXT_BYTES,
@@ -18,9 +19,13 @@ describe("FeedbackBodySchema", () => {
     expect(r.success).toBe(true)
   })
 
-  it("trims and rejects a blank title or message", () => {
-    expect(FeedbackBodySchema.safeParse({ ...valid, title: "   " }).success).toBe(false)
-    expect(FeedbackBodySchema.safeParse({ ...valid, message: "" }).success).toBe(false)
+  it("rejects a blank message; the title is optional (2026-09-29)", () => {
+    expect(FeedbackBodySchema.safeParse({ ...valid, message: "   " }).success).toBe(false)
+    const noTitle = FeedbackBodySchema.safeParse({ ...valid, title: "   " })
+    expect(noTitle.success).toBe(true)
+    expect(noTitle.success && noTitle.data.title).toBeUndefined()
+    const { title: _t, ...withoutTitle } = valid
+    expect(FeedbackBodySchema.safeParse(withoutTitle).success).toBe(true)
   })
 
   it("caps title at 120 and message at 5000 characters", () => {
@@ -33,7 +38,7 @@ describe("FeedbackBodySchema", () => {
   })
 
   it("context is optional but, when given, must be an object under the byte cap", () => {
-    expect(FeedbackBodySchema.safeParse({ title: "t", message: "m" }).success).toBe(true)
+    expect(FeedbackBodySchema.safeParse({ message: "m" }).success).toBe(true)
     expect(
       FeedbackBodySchema.safeParse({ ...valid, context: "not an object" }).success
     ).toBe(false)
@@ -130,7 +135,7 @@ describe("renderFeedbackEmail", () => {
 })
 
 describe("contact details (2026-09-28: Name / Phone / Email, all optional)", () => {
-  const base = { title: "t", message: "m" }
+  const base = { message: "m" }
 
   it("accepts none, some or all of them; blanks count as not given", () => {
     expect(FeedbackBodySchema.safeParse(base).success).toBe(true)
@@ -167,5 +172,21 @@ describe("contact details (2026-09-28: Name / Phone / Email, all optional)", () 
     expect(text).toContain("Name: Ama Mensah")
     expect(text).toContain("Phone: 0241234567")
     expect(text).toContain("Email: -")
+  })
+})
+
+describe("feedbackHeadline", () => {
+  it("uses the title when one was given", () => {
+    expect(feedbackHeadline("Checkout broke", "details")).toBe("Checkout broke")
+  })
+
+  it("falls back to the message's first non-blank line", () => {
+    expect(feedbackHeadline(undefined, "\n  Pay button spins  \nmore")).toBe("Pay button spins")
+  })
+
+  it("shortens a long first line to 60 characters", () => {
+    const h = feedbackHeadline(undefined, "word ".repeat(40))
+    expect(h.length).toBeLessThanOrEqual(60)
+    expect(h.endsWith("...")).toBe(true)
   })
 })
