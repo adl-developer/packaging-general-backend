@@ -84,6 +84,12 @@ const OrderAssignment = model
     /** Optional same-day delivery window, free-text time ("16:00"). */
     delivery_time: model.text().nullable(),
     driver_note: model.text().nullable(),
+    /** Rider confirmation codes for this order's booking (2026-09-30, per
+     *  order). Default false (user decision) = booked with
+     *  `skip_confirmation: true`, the way Yango's own portal books; true =
+     *  Yango asks the rider for a code at pickup and delivery. Migration
+     *  20260930120000 (live bookings made before it are true). */
+    confirmation_codes: model.boolean().default(false),
     /** Set when the operator clicks Mark Scheduled; null for saved drafts. */
     scheduled_at: model.dateTime().nullable(),
     /**

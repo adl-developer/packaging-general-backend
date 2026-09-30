@@ -210,6 +210,56 @@ describe("buildClaimPayload", () => {
       dropoff_point: 2,
     })
   })
+
+  // Doc audit 2026-09-30 (claims/create reference): email is "mandatory for
+  // source and return points"; Yango builds the return point from the source.
+  it("gives the pickup contact our public email; the customer gets none", () => {
+    const c = buildClaimPayload(WAREHOUSE, dest, DETAILS, bookingItems([]), { id: "o", display: "PG-1" })
+    expect(c.route_points[0].contact.email).toBe("hello@packaginggeneral.com")
+    expect(c.route_points[1].contact).not.toHaveProperty("email")
+  })
+
+  // Every claim carried "The \"Courier Pro\" option is not available" while
+  // the field was unset; the reference scopes it to Express and Courier.
+  it("asks for no Pro courier on courier and express, never on cargo", () => {
+    const ref = { id: "o", display: "PG-1" }
+    for (const delivery_class of ["courier", "express"]) {
+      const c = buildClaimPayload(WAREHOUSE, dest, { ...DETAILS, delivery_class }, bookingItems([]), ref)
+      expect(c.client_requirements).toEqual({ taxi_class: delivery_class, pro_courier: false })
+    }
+    const cargo = buildClaimPayload(
+      WAREHOUSE,
+      dest,
+      { ...DETAILS, delivery_class: "cargo", vehicle_type: "lcv_m" as const, loaders: 1 },
+      bookingItems([]),
+      ref
+    )
+    expect(cargo.client_requirements).toEqual({ taxi_class: "cargo", cargo_type: "lcv_m", cargo_loaders: 1 })
+  })
+
+  // Per-order switch (2026-09-30), default OFF (user): both stops book with
+  // skip_confirmation like Yango's portal, unless the operator turned codes on.
+  it("skips the codes at both stops by default", () => {
+    const ref = { id: "o", display: "PG-1" }
+    for (const details of [DETAILS, { ...DETAILS, confirmation_codes: false }, { ...DETAILS, confirmation_codes: null }]) {
+      const c = buildClaimPayload(WAREHOUSE, dest, details, bookingItems([]), ref)
+      expect(c.route_points.map((p) => [p.type, p.skip_confirmation])).toEqual([
+        ["source", true],
+        ["destination", true],
+      ])
+    }
+  })
+
+  it("asks for codes at both stops only when the order has them switched on", () => {
+    const c = buildClaimPayload(
+      WAREHOUSE,
+      dest,
+      { ...DETAILS, confirmation_codes: true },
+      bookingItems([]),
+      { id: "o", display: "PG-1" }
+    )
+    expect(c.route_points.map((p) => p.skip_confirmation)).toEqual([false, false])
+  })
 })
 
 // First live booking (2026-09-03) was rejected on an EMPTY warehouse phone:

@@ -308,6 +308,7 @@ export async function GET(
       pickup_time: assignment.pickup_time ?? null,
       delivery_time: assignment.delivery_time ?? null,
       driver_note: assignment.driver_note ?? null,
+      confirmation_codes: assignment.confirmation_codes ?? false,
       scheduled_at: assignment.scheduled_at ?? null,
       yango_claim_id: assignment.yango_claim_id ?? null,
       yango_status: assignment.yango_status ?? null,

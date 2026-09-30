@@ -75,6 +75,9 @@ export const deliveryDetailsSchema = z.object({
   driver_note: z.string().max(500, "Driver note is capped at 500 characters")
     .nullable()
     .optional(),
+  /** Rider confirmation codes on or off (default) for this order. Not
+   *  nullable: the column is NOT NULL, and absent means "leave it". */
+  confirmation_codes: z.boolean().optional(),
 })
 
 export type DeliveryDetails = z.infer<typeof deliveryDetailsSchema>
@@ -88,6 +91,7 @@ export const deliveryBodySchema = z.object({
     "cancel_booking",
     "set_pin",
     "refresh_status",
+    "confirmation_code",
     "update_address",
   ]),
   /** Optional for quote/book/cancel_booking/set_pin — they read the STORED
@@ -169,6 +173,7 @@ export function describeDelivery(merged: {
   loaders?: number | null
   pickup_date?: string | null
   pickup_time?: string | null
+  confirmation_codes?: boolean | null
 }, opts: { bookedAt?: Date | null } = {}): string {
   const parts: string[] = []
   if (merged.delivery_class)
@@ -185,5 +190,8 @@ export function describeDelivery(merged: {
         : merged.pickup_time
     parts.push(`pickup ${merged.pickup_date}${time ? ` ${time}` : ""}`)
   }
+  // Only the exception is worth a word on the timeline: codes are OFF by
+  // default (2026-09-30), so a booking that asks for them says so.
+  if (merged.confirmation_codes === true) parts.push("confirmation codes on")
   return parts.join(" · ") || "details saved"
 }

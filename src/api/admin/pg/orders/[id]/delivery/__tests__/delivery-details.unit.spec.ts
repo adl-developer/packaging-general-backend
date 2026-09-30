@@ -164,6 +164,27 @@ describe("describeDelivery", () => {
   })
 })
 
+describe("confirmation codes switch (2026-09-30)", () => {
+  it("accepts on/off and leaves it out when absent", () => {
+    expect(deliveryDetailsSchema.safeParse({ confirmation_codes: false }).success).toBe(true)
+    expect(deliveryDetailsSchema.safeParse({ confirmation_codes: true }).success).toBe(true)
+    const absent = deliveryDetailsSchema.safeParse({})
+    expect(absent.success && "confirmation_codes" in absent.data).toBe(false)
+  })
+
+  it("refuses null and non-booleans (the column is NOT NULL)", () => {
+    expect(deliveryDetailsSchema.safeParse({ confirmation_codes: null }).success).toBe(false)
+    expect(deliveryDetailsSchema.safeParse({ confirmation_codes: "off" }).success).toBe(false)
+  })
+
+  it("names only the exception on the timeline", () => {
+    expect(describeDelivery({ delivery_class: "courier", confirmation_codes: true })).toBe(
+      "Courier · confirmation codes on"
+    )
+    expect(describeDelivery({ delivery_class: "courier", confirmation_codes: false })).toBe("Courier")
+  })
+})
+
 describe("pickup time Now (2026-09-25)", () => {
   it("stores the word now, never ASAP", () => {
     expect(PICKUP_NOW).toBe("now")

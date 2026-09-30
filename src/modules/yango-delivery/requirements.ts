@@ -11,6 +11,8 @@ export type BookingDetails = {
   pickup_date: string
   pickup_time: string
   driver_note?: string | null
+  /** Rider confirmation codes; off unless explicitly true (2026-09-30). */
+  confirmation_codes?: boolean | null
 }
 
 /** Our stored vocabulary → the API's `CargoType` enum. `van_xs` is Accra's

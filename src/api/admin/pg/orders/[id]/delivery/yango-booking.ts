@@ -20,6 +20,7 @@ import {
   readBusinessLocation,
   type BusinessLocation,
 } from "../../../settings/business-location"
+import { supportEmail } from "../../../../../../modules/email/templates/base"
 import { composeDue } from "./compose-due"
 import {
   buildRequirements,
@@ -274,6 +275,11 @@ export function buildClaimPayload(
   callbackUrl: string | null = null
 ): ClaimCreateRequest {
   const due = composeDue(details.pickup_date, details.pickup_time)
+  // Per-order switch (2026-09-30), default OFF (user). Sent explicitly on
+  // both stops either way: true is how Yango's own portal books, false is
+  // Yango's API default (the rider needs the SMS code). Only an explicit
+  // true from the order turns codes on.
+  const skip_confirmation = details.confirmation_codes !== true
   return {
     ...(callbackUrl ? { callback_properties: { callback_url: callbackUrl } } : {}),
     items,
@@ -291,7 +297,12 @@ export function buildClaimPayload(
         contact: {
           name: "Packaging General",
           phone: yangoPhone(warehouse.phone) ?? "",
+          // The claims/create reference marks email "mandatory for source
+          // and return points" (doc audit 2026-09-30); Yango builds the
+          // return point from this one.
+          email: supportEmail(),
         },
+        skip_confirmation,
       },
       {
         point_id: 2,
@@ -306,9 +317,17 @@ export function buildClaimPayload(
         },
         contact: { name: dest.name, phone: yangoPhone(dest.phone) ?? "" },
         external_order_id: orderRef.display,
+        skip_confirmation,
       },
     ],
-    client_requirements: buildRequirements(details),
+    client_requirements: {
+      ...buildRequirements(details),
+      // Every claim carried "The \"Courier Pro\" option is not available"
+      // while this was unset; the reference scopes it to Express and Courier.
+      // Claims only: check-price accepts it but prices identically (probed
+      // 2026-09-30), so the quote and checkout payloads stay as they were.
+      ...(details.delivery_class === "cargo" ? {} : { pro_courier: false }),
+    },
     ...(due ? { due } : {}),
     comment: details.driver_note || `Order ${orderRef.display}`,
     referral_source: orderRef.id,

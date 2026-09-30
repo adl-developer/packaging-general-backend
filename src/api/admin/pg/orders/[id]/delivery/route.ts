@@ -30,6 +30,7 @@ import { loadOrderFulfillmentMethod } from "../../../../../../utils/pickup-optio
 import { resolveActor } from "../../../helpers"
 import { syncMedusaToStage } from "../stage/medusa-sync"
 import { applyClaimUpdate } from "./claim-sync"
+import { confirmationStop } from "./confirmation-code"
 import {
   addressEditBlocker,
   describeAddressChanges,
@@ -84,6 +85,9 @@ import {
  *                    5-minute poller) and apply it through the same
  *                    claim-sync the poller uses: status, courier/ETA
  *                    snapshot, tracking link, forward-only stage moves.
+ *   confirmation_code → read-only: the courier's handover code for the
+ *                    claim's current stop { stop, code, attempts, status };
+ *                    code null when Yango has none (never stored or logged).
  *   cancel_booking → quickstart cancel: cancel-info first; free cancels run;
  *                    paid ones 409 with the fee until the operator resends
  *                    acknowledged_fee {amount, currency} — honoured only for
@@ -230,6 +234,8 @@ export async function POST(
     pickup_time: pick("pickup_time") ?? null,
     delivery_time: pick("delivery_time") ?? null,
     driver_note: pick("driver_note") ?? null,
+    // NOT NULL column, default OFF (user, 2026-09-30).
+    confirmation_codes: pick("confirmation_codes") ?? false,
   }
 
   // ── coordinate repair (step-3 rail) ───────────────────────────────────
@@ -550,6 +556,51 @@ export async function POST(
     return
   }
 
+  // ── the courier's handover code (read-only) ───────────────────────────
+  // Yango asks the courier for a code at each stop and texts it to that
+  // stop's contact; on 2026-09-29 the pickup text never arrived and the
+  // rider could not start. The banner shows the code instead. Read live,
+  // never stored or logged: it is a proof-of-handover secret.
+  if (action === "confirmation_code") {
+    const client = resolveYangoClient(req.scope)
+    const claimId = assignment.yango_claim_id
+    if (!client || !claimId) {
+      res.status(400).json({ message: "There is no courier booking for this order." })
+      return
+    }
+    res.setHeader("Cache-Control", "no-store")
+    // Booked with codes switched off (the form is locked while booked, so
+    // the stored value is what the claim was created with): nothing to fetch.
+    if (assignment.confirmation_codes !== true) {
+      res.json({ stop: null, code: null, codes_off: true })
+      return
+    }
+    try {
+      // The code endpoint answers for the CURRENT stop only; the live status
+      // says which stop that is (the stored one can lag the webhook).
+      const claim = await client.getClaim(claimId)
+      const stop = confirmationStop(claim.status)
+      if (!stop) {
+        res.json({ stop: null, code: null, status: claim.status })
+        return
+      }
+      try {
+        const { code, attempts } = await client.getConfirmationCode(claimId)
+        res.json({ stop, code: code || null, attempts: attempts ?? null, status: claim.status })
+      } catch (e) {
+        // 404 = Yango has no code for this stop (yet, or not via the API).
+        if (e instanceof YangoApiError && e.status === 404) {
+          res.json({ stop, code: null, status: claim.status })
+          return
+        }
+        throw e
+      }
+    } catch (e) {
+      res.status(409).json({ message: yangoMessage(req, e) })
+    }
+    return
+  }
+
   // ── cancel an existing booking ────────────────────────────────────────
   if (action === "cancel_booking") {
     const client = resolveYangoClient(req.scope)
@@ -798,8 +849,12 @@ function yangoMessage(req: AuthenticatedMedusaRequest, e: unknown): string {
     // No trailing periods — callers (the dialog's quote panel) compose these
     // into their own sentences and supply the full stop.
     const KNOWN: Record<string, string> = {
+      // Was "…the corporate account may not be fully activated yet", which
+      // sent the PG team hunting an account problem that doesn't exist (the
+      // account has been live since 2026-09-03). Yango returns this whenever
+      // no driver offers that class (or cargo size) on the route right now.
       "errors.suitable_offer_not_found":
-        "Yango has no courier offer for this route right now; the corporate account may not be fully activated yet",
+        "Yango has no driver available for this delivery class right now",
       "estimating.claim.no_zone_id":
         "Yango does not serve one of these locations; check both map pins",
     }

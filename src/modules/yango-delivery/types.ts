@@ -46,6 +46,9 @@ export interface RoutePoint {
     values: { from: string; to: string }
   }>
   external_order_id?: string
+  /** Skip the rider's SMS confirmation code at this stop (Yango default
+   *  false = code required). */
+  skip_confirmation?: boolean
 }
 
 export interface YangoItem {
@@ -258,6 +261,18 @@ export interface CourierPhoneResponse {
   ext: string
   /** How long this number keeps working. */
   ttl_seconds: number
+}
+
+/** `POST /v2/claims/confirmation_code` — the handover code for the stop the
+ *  courier is at NOW (pickup before the parcel is collected, delivery after).
+ *  ⚠ LIVE-VALIDATED 2026-09-29: unlike the other claim-scoped endpoints,
+ *  `claim_id` goes in the BODY (query-only → 400 "missing required field
+ *  'claim_id'"). 404 = no code for the current stop (or the account may not
+ *  issue codes over the API). */
+export interface ConfirmationCodeResponse {
+  code: string
+  /** Wrong entries the courier has left before Yango locks the code. */
+  attempts?: number
 }
 
 export interface CancelInfoResponse {

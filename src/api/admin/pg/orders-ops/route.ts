@@ -434,6 +434,7 @@ export async function GET(
         pickup_time: a?.pickup_time ?? null,
         delivery_time: a?.delivery_time ?? null,
         driver_note: a?.driver_note ?? null,
+        confirmation_codes: a?.confirmation_codes ?? false,
         scheduled_at: a?.scheduled_at ?? null,
         yango_claim_id: a?.yango_claim_id ?? null,
         yango_status: a?.yango_status ?? null,

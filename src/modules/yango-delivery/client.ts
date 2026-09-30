@@ -8,6 +8,7 @@ import type {
   CheckPriceResponse,
   Claim,
   ClaimCreateRequest,
+  ConfirmationCodeResponse,
   PerformerPositionResponse,
   TariffsResponse,
   TrackingLinksResponse,
@@ -164,6 +165,20 @@ export class YangoClient {
       { version: req.version, cancel_state: req.cancel_state },
       false
     )
+  }
+
+  /**
+   * The confirmation code for the claim's CURRENT stop. We never set
+   * `skip_confirmation`, so Yango asks the courier for a code at pickup and
+   * at delivery and texts it to that stop's contact phone. The texts did not
+   * arrive on the first real delivery (2026-09-29), so the admin shows the
+   * code itself. `claim_id` rides in the BODY here (live-validated). A read:
+   * safe to retry.
+   */
+  async getConfirmationCode(claimId: string): Promise<ConfirmationCodeResponse> {
+    return this.post("/b2b/cargo/integration/v2/claims/confirmation_code", {
+      claim_id: claimId,
+    })
   }
 
   /** Live courier position — only meaningful between `performer_found` and `delivered`. */
