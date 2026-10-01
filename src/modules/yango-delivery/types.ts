@@ -53,7 +53,11 @@ export interface RoutePoint {
 
 export interface YangoItem {
   pickup_point: number
+  /** Accepted live (every booking since 2026-09-03), but not the spelling
+   *  the claims/create reference documents; sent alongside it. */
   dropoff_point: number
+  /** Yango's documented (misspelt) REQUIRED field. claims/info echoes both. */
+  droppof_point: number
   title: string
   quantity: number
   /** Per-unit declared value as a decimal string in MAJOR units of

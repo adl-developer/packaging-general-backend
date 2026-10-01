@@ -211,6 +211,16 @@ describe("buildClaimPayload", () => {
     })
   })
 
+  // The claims/create reference REQUIRES Yango's own spelling `droppof_point`;
+  // our `dropoff_point` was accepted live, so both are sent (2026-10-01).
+  it("names the drop-off stop in both spellings on every item", () => {
+    for (const lines of [[], [{ title: "Box", quantity: 2, unit_price: 5, weight_grams: 300 }]]) {
+      for (const item of bookingItems(lines)) {
+        expect(item).toMatchObject({ pickup_point: 1, dropoff_point: 2, droppof_point: 2 })
+      }
+    }
+  })
+
   // Doc audit 2026-09-30 (claims/create reference): email is "mandatory for
   // source and return points"; Yango builds the return point from the source.
   it("gives the pickup contact our public email; the customer gets none", () => {

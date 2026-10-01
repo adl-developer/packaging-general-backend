@@ -163,14 +163,19 @@ export function unitWeightKg(line: Pick<BookingLine, "weight_grams">): number {
     : UNWEIGHED_UNIT_KG
 }
 
+/** Which stops an item travels between. The drop-off is named in BOTH
+ *  spellings: the claims/create reference requires Yango's `droppof_point`,
+ *  while our `dropoff_point` is what every booking until 2026-10-01 sent and
+ *  Yango accepted. */
+const ITEM_STOPS = { pickup_point: 1, dropoff_point: 2, droppof_point: 2 } as const
+
 /** Items for the claim — real catalogue weights since 2026-09-18 (before
  *  that every unit was sent as 0.5 kg, whatever it weighed). */
 export function bookingItems(lines: BookingLine[]): YangoItem[] {
   if (!lines.length) {
     return [
       {
-        pickup_point: 1,
-        dropoff_point: 2,
+        ...ITEM_STOPS,
         title: "Order",
         quantity: 1,
         cost_value: "0",
@@ -180,8 +185,7 @@ export function bookingItems(lines: BookingLine[]): YangoItem[] {
     ]
   }
   return lines.map((l) => ({
-    pickup_point: 1,
-    dropoff_point: 2,
+    ...ITEM_STOPS,
     title: l.title.slice(0, 100),
     quantity: Math.max(1, Math.floor(l.quantity)),
     cost_value: String(Math.max(0, Math.round(l.unit_price))),
