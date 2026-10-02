@@ -6,6 +6,7 @@ import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { deleteProductsWorkflow } from "@medusajs/medusa/core-flows"
 import { resolveActorRole } from "../../../helpers"
 import { roleAtLeast } from "../../../roles"
+import { inUseVariantIds, VARIANT_IN_USE_MESSAGE } from "../variant-impact"
 
 /**
  * Permanently delete a product.
@@ -21,8 +22,10 @@ import { roleAtLeast } from "../../../roles"
  * rendering exactly as before.
  *
  * Does NOT survive — the variants, their inventory items, and every stocked
- * quantity and staff hold on them. Open carts holding a deleted variant go
- * stale. None of that can be undone from this portal.
+ * quantity and staff hold on them. None of that can be undone from this
+ * portal. ⚠ Since 2026-10-02 a product that has EVER been ordered, or sits in
+ * an open cart, is refused outright (`VARIANT_IN_USE_MESSAGE`), so in practice
+ * only never-sold products reach the delete.
  *
  * The reservation clear below mirrors `import-catalog.ts`'s
  * `deleteProductsClearingReservations`: `deleteProductsWorkflow` REFUSES to
@@ -49,6 +52,20 @@ export async function POST(
   })
   if (!products[0]) {
     res.status(404).json({ message: "That product no longer exists." })
+    return
+  }
+
+  // Client rule 2026-10-02: a product with ANY variant that has ever been
+  // ordered, or sits in an open cart, cannot be deleted. Setting it to Draft
+  // hides it from the storefront instead.
+  const { data: variants } = await query.graph({
+    entity: "product_variant",
+    fields: ["id"],
+    filters: { product_id: req.params.id },
+  })
+  const variantIds = variants.map((v) => v.id).filter((id): id is string => Boolean(id))
+  if ((await inUseVariantIds(req.scope, variantIds)).length) {
+    res.status(409).json({ message: VARIANT_IN_USE_MESSAGE, code: "variant_in_use" })
     return
   }
 

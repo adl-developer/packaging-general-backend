@@ -10,6 +10,11 @@ jest.mock("../../../../../../utils/cart-charges", () => ({
   syncPlatformFeeForCart: (...args: unknown[]) => syncPlatformFeeForCart(...args),
 }))
 
+const refreshCartIfChanged = jest.fn()
+jest.mock("../../../../../../utils/cart-changes", () => ({
+  refreshCartIfChanged: (...args: unknown[]) => refreshCartIfChanged(...args),
+}))
+
 const refetchCart = jest.fn()
 jest.mock("@medusajs/medusa/api/store/carts/helpers", () => ({
   refetchCart: (...args: unknown[]) => refetchCart(...args),
@@ -34,6 +39,7 @@ function makeRes() {
 beforeEach(() => {
   jest.clearAllMocks()
   refetchCart.mockResolvedValue({ id: "cart_1", total: 130 })
+  refreshCartIfChanged.mockResolvedValue({ changed: false })
 })
 
 describe("POST /store/carts/:id/sync", () => {
@@ -58,10 +64,41 @@ describe("POST /store/carts/:id/sync", () => {
       cart: { id: "cart_1", total: 130 },
       sync: {
         changed: true,
+        items_changed: false,
         moq_tiers: { changed: false },
         platform_fee: { percent: 5, fixed: 0, amount: 6.5, changed: true },
       },
     })
+  })
+
+  // 2026-10-02: Medusa keeps a line's add-time price, so the payment step
+  // brings stale lines up to date BEFORE the charges, and says so.
+  it("checks for changed products first and reports items_changed", async () => {
+    refreshCartIfChanged.mockResolvedValue({ changed: true })
+    syncMoqTiersForCart.mockResolvedValue({ changed: false })
+    syncPlatformFeeForCart.mockResolvedValue({ percent: 0, fixed: 0, amount: 0, changed: false })
+    const res = makeRes()
+
+    await POST(makeReq(), res as never)
+
+    expect(refreshCartIfChanged.mock.invocationCallOrder[0]).toBeLessThan(
+      syncMoqTiersForCart.mock.invocationCallOrder[0],
+    )
+    expect(res.json.mock.calls[0][0].sync.items_changed).toBe(true)
+    expect(res.json.mock.calls[0][0].sync.changed).toBe(true)
+  })
+
+  it("still syncs the charges when the change check fails", async () => {
+    jest.spyOn(console, "error").mockImplementation(() => {})
+    refreshCartIfChanged.mockRejectedValue(new Error("lock busy"))
+    syncMoqTiersForCart.mockResolvedValue({ changed: false })
+    syncPlatformFeeForCart.mockResolvedValue({ percent: 0, fixed: 0, amount: 0, changed: false })
+    const res = makeRes()
+
+    await POST(makeReq(), res as never)
+
+    expect(syncPlatformFeeForCart).toHaveBeenCalled()
+    expect(res.json.mock.calls[0][0].sync.items_changed).toBe(false)
   })
 
   it("reports changed=false when neither sync moved a line", async () => {

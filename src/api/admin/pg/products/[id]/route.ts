@@ -25,7 +25,10 @@ import {
 } from "../product-form"
 import { variantComboKeyV2 } from "../attributes"
 import {
+  inUseVariantIds,
   resolveVariantImpact,
+  skuChangedIds,
+  VARIANT_IN_USE_MESSAGE,
   type ImpactReport,
 } from "./variant-impact"
 import { seedStockLevels, setVariantStock } from "../stock-levels"
@@ -97,9 +100,11 @@ export async function GET(
  * snapshot their data so history survives, but nothing else does. Two rules
  * make that safe enough to expose, and both live in `./variant-impact.ts`:
  *
- *   - a variant in a LIVE CART or under an open RESERVATION is refused
- *     outright, whatever the client sends. Those are other people's claims and
- *     are invisible from this form.
+ *   - a variant that has EVER BEEN ORDERED, sits in a LIVE CART, or is under
+ *     an open RESERVATION is refused outright, whatever the client sends
+ *     (client rule 2026-10-02, `VARIANT_IN_USE_MESSAGE`). Changing such a
+ *     variant's SKU is refused the same way; its price, weight and stock
+ *     stay editable.
  *   - a variant merely holding STOCK is allowed, but only when the request
  *     carries `confirm_destructive` — the portal shows the exact unit count
  *     first.
@@ -189,6 +194,22 @@ export async function POST(
       })
       return
     }
+  }
+
+  // ── SKU edits on variants already in use (client rule 2026-10-02) ──────
+  // Removing or re-shaping an ordered/carted variant is refused above; its
+  // SKU is the other structural field. Price, weight and stock stay editable.
+  const storedSkuById: Record<string, string | null | undefined> = {}
+  for (const v of (existing.variants ?? []) as { id?: string; sku?: string | null }[]) {
+    if (v.id) storedSkuById[v.id] = v.sku
+  }
+  const skuEdits = skuChangedIds(match.updates, storedSkuById)
+  if (skuEdits.length && (await inUseVariantIds(req.scope, skuEdits)).length) {
+    res.status(409).json({
+      message: VARIANT_IN_USE_MESSAGE,
+      code: "variant_in_use",
+    })
+    return
   }
 
   let categoryId: string | undefined

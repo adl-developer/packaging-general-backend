@@ -1,4 +1,9 @@
-import { summariseImpact, type VariantImpact } from "../variant-impact"
+import {
+  skuChangedIds,
+  summariseImpact,
+  VARIANT_IN_USE_MESSAGE,
+  type VariantImpact,
+} from "../variant-impact"
 
 const clean = (over: Partial<VariantImpact> = {}): VariantImpact => ({
   label: "24mm / Clear",
@@ -9,7 +14,42 @@ const clean = (over: Partial<VariantImpact> = {}): VariantImpact => ({
   reservation_count: 0,
   cart_line_count: 0,
   cart_quantity: 0,
+  order_line_count: 0,
   ...over,
+})
+
+// Client rule 2026-10-02: a variant that has EVER been ordered, or sits in an
+// open cart, cannot be deleted or structurally edited. One fixed sentence.
+describe("VARIANT_IN_USE_MESSAGE", () => {
+  it("is the client's wording, spelled correctly", () => {
+    expect(VARIANT_IN_USE_MESSAGE).toBe(
+      "This product has been ordered or is currently in a customer's cart. Please create a new one to accommodate your changes."
+    )
+  })
+})
+
+describe("skuChangedIds", () => {
+  const stored = { v1: "PG-ACC-001", v2: "PG-ACC-002" }
+
+  it("lists only matched variants whose SKU actually changed", () => {
+    expect(
+      skuChangedIds(
+        [
+          { id: "v1", sku: "PG-ACC-001" },
+          { id: "v2", sku: "PG-ACC-002-NEW" },
+        ],
+        stored
+      )
+    ).toEqual(["v2"])
+  })
+
+  it("ignores surrounding whitespace, which the form trims anyway", () => {
+    expect(skuChangedIds([{ id: "v1", sku: " PG-ACC-001 " }], stored)).toEqual([])
+  })
+
+  it("treats a variant with no stored SKU as changed when one is set", () => {
+    expect(skuChangedIds([{ id: "v3", sku: "PG-NEW" }], stored)).toEqual(["v3"])
+  })
 })
 
 /**
@@ -63,34 +103,30 @@ describe("summariseImpact", () => {
     })
   })
 
-  describe("live carts — someone else's, so refused", () => {
-    it("blocks, and never merely asks for confirmation", () => {
+  describe("ordered or in a live cart — refused with the client's message", () => {
+    it("blocks a variant in a cart, and never merely asks for confirmation", () => {
       const report = summariseImpact([
-        clean({ cart_line_count: 1, cart_quantity: 2 }),
+        clean({ cart_line_count: 1, cart_quantity: 2, stocked_quantity: 9 }),
       ])
-      expect(report.blockers).toHaveLength(1)
-      expect(report.blockers[0]).toContain("24mm / Clear")
-      expect(report.blockers[0]).toContain("cart")
+      expect(report.blockers).toEqual([VARIANT_IN_USE_MESSAGE])
       // A blocked save must NOT also be offered a confirmation — confirming it
       // would still be refused, which reads as the button not working.
       expect(report.requires_confirmation).toBe(false)
     })
 
-    it("blocks even when there is no stock to write off", () => {
-      const report = summariseImpact([
-        clean({ stocked_quantity: 0, cart_line_count: 3 }),
-      ])
-      expect(report.blockers).toHaveLength(1)
+    it("blocks a variant that has ever been ordered, even with no stock", () => {
+      const report = summariseImpact([clean({ order_line_count: 3 })])
+      expect(report.blockers).toEqual([VARIANT_IN_USE_MESSAGE])
       expect(report.stock_at_risk).toBe(0)
     })
 
-    it("pluralises so the count reads as a count", () => {
-      expect(summariseImpact([clean({ cart_line_count: 1 })]).blockers[0]).toContain(
-        "a customer's cart"
-      )
-      expect(summariseImpact([clean({ cart_line_count: 4 })]).blockers[0]).toContain(
-        "4 customers' carts"
-      )
+    it("says it once, however many variants are in use", () => {
+      const report = summariseImpact([
+        clean({ order_line_count: 1 }),
+        clean({ label: "48mm / Clear", cart_line_count: 2 }),
+        clean({ label: "72mm / Clear", order_line_count: 1, cart_line_count: 1 }),
+      ])
+      expect(report.blockers).toEqual([VARIANT_IN_USE_MESSAGE])
     })
   })
 
@@ -105,11 +141,11 @@ describe("summariseImpact", () => {
       expect(report.blockers[0]).toContain("Reservations screen")
     })
 
-    it("reports carts AND reservations separately on one variant", () => {
+    it("leads with the in-use message when a variant is also in a cart", () => {
       const report = summariseImpact([
         clean({ cart_line_count: 1, reservation_count: 1, reserved_quantity: 5 }),
       ])
-      expect(report.blockers).toHaveLength(2)
+      expect(report.blockers[0]).toBe(VARIANT_IN_USE_MESSAGE)
     })
 
     it("does not block on reserved_quantity alone", () => {

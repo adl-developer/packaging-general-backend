@@ -32,6 +32,28 @@ import type { MedusaContainer } from "@medusajs/framework/types"
  * theirs to confirm.
  */
 
+/**
+ * Client rule 2026-10-02: a variant that has EVER been ordered (any order,
+ * cancelled and delivered included) or sits in an OPEN cart cannot be
+ * deleted or structurally edited (option values, SKU). Price, weight and
+ * stock stay editable: orders snapshot their price, and best-sellers must
+ * still be repriced and restocked. Deleting the whole product follows the
+ * same rule. One fixed sentence, the client's wording.
+ */
+export const VARIANT_IN_USE_MESSAGE =
+  "This product has been ordered or is currently in a customer's cart. Please create a new one to accommodate your changes."
+
+/** Matched variants whose submitted SKU differs from the stored one. A SKU
+ *  change on an ordered or carted variant is a structural edit (rule above). */
+export function skuChangedIds(
+  updates: { id: string; sku: string }[],
+  storedSkuById: Record<string, string | null | undefined>
+): string[] {
+  return updates
+    .filter((u) => (u.sku ?? "").trim() !== (storedSkuById[u.id] ?? "").trim())
+    .map((u) => u.id)
+}
+
 export type VariantImpact = {
   /** "Clear / 24mm" — how the portal labels the row. */
   label: string
@@ -45,6 +67,8 @@ export type VariantImpact = {
   /** Line items in carts that have NOT been completed into an order. */
   cart_line_count: number
   cart_quantity: number
+  /** Order lines (any order, any status) that bought this variant. */
+  order_line_count: number
 }
 
 export type ImpactReport = {
@@ -65,6 +89,16 @@ export type ImpactReport = {
 export function summariseImpact(removed: VariantImpact[]): ImpactReport {
   const blockers: string[] = []
 
+  // Ordered or in an open cart: the client's single sentence, said once and
+  // first, whatever else is also wrong with the save.
+  if (
+    removed.some(
+      (item) => item.variant_id && (item.cart_line_count > 0 || item.order_line_count > 0)
+    )
+  ) {
+    blockers.push(VARIANT_IN_USE_MESSAGE)
+  }
+
   for (const item of removed) {
     // An unresolvable variant is NOT "nothing to delete" — it is a removal we
     // cannot perform safely, because we cannot look up what it holds either.
@@ -73,11 +107,6 @@ export function summariseImpact(removed: VariantImpact[]): ImpactReport {
         `"${item.label}" could not be matched to a stored variant, so what removing it would destroy is unknown. Reload the product and try again.`
       )
       continue
-    }
-    if (item.cart_line_count > 0) {
-      blockers.push(
-        `"${item.label}" is in ${item.cart_line_count === 1 ? "a customer's cart" : `${item.cart_line_count} customers' carts`} right now. Removing it would empty ${item.cart_line_count === 1 ? "that cart" : "those carts"} with no notice to them.`
-      )
     }
     if (item.reservation_count > 0) {
       blockers.push(
@@ -205,52 +234,13 @@ export async function resolveVariantImpact(
     }
   }
 
-  // ── live cart lines, per variant ─────────────────────────────────────────
-  const cartLinesByVariant = new Map<string, { lines: number; qty: number }>()
-  if (variantIds.length) {
-    const cartService = container.resolve(Modules.CART)
-    const lineItems = await cartService.listLineItems(
-      { variant_id: variantIds },
-      { take: 1000 }
-    )
-    const cartIds = [
-      ...new Set(
-        (lineItems as { cart_id?: string }[])
-          .map((l) => l.cart_id)
-          .filter((id): id is string => Boolean(id))
-      ),
-    ]
-    // A COMPLETED cart is an order — its line item is history, not a claim, so
-    // it must not block anything. Only carts still open count.
-    const openCartIds = new Set<string>()
-    if (cartIds.length) {
-      const carts = await cartService.listCarts(
-        { id: cartIds },
-        { take: 1000 }
-      )
-      for (const c of carts as { id?: string; completed_at?: unknown }[]) {
-        if (c.id && !c.completed_at) openCartIds.add(c.id)
-      }
-    }
-    for (const line of lineItems as {
-      cart_id?: string
-      variant_id?: string
-      quantity?: number | string | null
-    }[]) {
-      if (!line.variant_id || !line.cart_id) continue
-      if (!openCartIds.has(line.cart_id)) continue
-      const prev = cartLinesByVariant.get(line.variant_id) ?? { lines: 0, qty: 0 }
-      cartLinesByVariant.set(line.variant_id, {
-        lines: prev.lines + 1,
-        qty: prev.qty + Number(line.quantity ?? 0),
-      })
-    }
-  }
+  // ── open-cart lines and order lines, per variant ─────────────────────────
+  const usage = await variantUsage(container, variantIds)
 
   const impacts: VariantImpact[] = removals.map((removal) => {
     const id = removal.id ?? null
     const inventoryIds = id ? (inventoryIdsByVariant.get(id) ?? []) : []
-    const carts = id ? cartLinesByVariant.get(id) : undefined
+    const carts = id ? usage.get(id) : undefined
     return {
       label: removal.label,
       variant_id: id,
@@ -267,10 +257,89 @@ export async function resolveVariantImpact(
         (sum, itemId) => sum + (reservationCountByItem.get(itemId) ?? 0),
         0
       ),
-      cart_line_count: carts?.lines ?? 0,
-      cart_quantity: carts?.qty ?? 0,
+      cart_line_count: carts?.cartLines ?? 0,
+      cart_quantity: carts?.cartQty ?? 0,
+      order_line_count: carts?.orderLines ?? 0,
     }
   })
 
   return summariseImpact(impacts)
+}
+
+type VariantUsage = { cartLines: number; cartQty: number; orderLines: number }
+
+/**
+ * Per variant: lines in OPEN carts and lines in ANY order (client rule
+ * 2026-10-02: "any order ever", cancelled and delivered included).
+ *
+ * Carts come from the CART module and orders from the ORDER module, not
+ * `query.graph`: there is no graph path from a variant to "who holds it".
+ */
+async function variantUsage(
+  container: MedusaContainer,
+  variantIds: string[]
+): Promise<Map<string, VariantUsage>> {
+  const usage = new Map<string, VariantUsage>()
+  if (!variantIds.length) return usage
+  const bump = (id: string, patch: Partial<VariantUsage>) => {
+    const prev = usage.get(id) ?? { cartLines: 0, cartQty: 0, orderLines: 0 }
+    usage.set(id, {
+      cartLines: prev.cartLines + (patch.cartLines ?? 0),
+      cartQty: prev.cartQty + (patch.cartQty ?? 0),
+      orderLines: prev.orderLines + (patch.orderLines ?? 0),
+    })
+  }
+
+  const cartService = container.resolve(Modules.CART)
+  const orderService = container.resolve(Modules.ORDER)
+  const [cartLines, orderLines] = await Promise.all([
+    cartService.listLineItems({ variant_id: variantIds }, { take: 1000 }),
+    orderService.listOrderLineItems(
+      { variant_id: variantIds },
+      { select: ["id", "variant_id"], take: 1000 }
+    ),
+  ])
+
+  for (const line of orderLines as { variant_id?: string | null }[]) {
+    if (line.variant_id) bump(line.variant_id, { orderLines: 1 })
+  }
+
+  // A COMPLETED cart is an order (counted above), not a live claim. Only
+  // carts still open count as "in a customer's cart".
+  const cartIds = [
+    ...new Set(
+      (cartLines as { cart_id?: string }[])
+        .map((l) => l.cart_id)
+        .filter((id): id is string => Boolean(id))
+    ),
+  ]
+  const openCartIds = new Set<string>()
+  if (cartIds.length) {
+    const carts = await cartService.listCarts({ id: cartIds }, { take: 1000 })
+    for (const c of carts as { id?: string; completed_at?: unknown }[]) {
+      if (c.id && !c.completed_at) openCartIds.add(c.id)
+    }
+  }
+  for (const line of cartLines as {
+    cart_id?: string
+    variant_id?: string
+    quantity?: number | string | null
+  }[]) {
+    if (!line.variant_id || !line.cart_id || !openCartIds.has(line.cart_id)) continue
+    bump(line.variant_id, { cartLines: 1, cartQty: Number(line.quantity ?? 0) })
+  }
+  return usage
+}
+
+/** The subset of `variantIds` that has been ordered (ever) or sits in an open
+ *  cart: these may not be deleted or structurally edited. */
+export async function inUseVariantIds(
+  container: MedusaContainer,
+  variantIds: string[]
+): Promise<string[]> {
+  const usage = await variantUsage(container, variantIds)
+  return variantIds.filter((id) => {
+    const u = usage.get(id)
+    return Boolean(u && (u.cartLines > 0 || u.orderLines > 0))
+  })
 }

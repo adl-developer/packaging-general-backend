@@ -4,6 +4,7 @@ import {
   syncMoqTiersForCart,
   syncPlatformFeeForCart,
 } from "../../../../../utils/cart-charges"
+import { refreshCartIfChanged } from "../../../../../utils/cart-changes"
 
 /**
  * POST /store/carts/:id/sync?fields=… — both server-computed charges in one
@@ -24,6 +25,18 @@ import {
 export async function POST(req: MedusaRequest, res: MedusaResponse) {
   const cartId = req.params.id
 
+  // 2026-10-02: Medusa keeps a cart line's ADD-TIME price, so a product whose
+  // price (or weight) an admin changed is brought up to date here, BEFORE the
+  // tiers and fee, so the Paystack amount fixed after this read is current.
+  // `items_changed` lets the storefront tell the customer. A failed check must
+  // not cost the fee sync below (that is the money guarantee): log and go on.
+  let itemsChanged = false
+  try {
+    itemsChanged = (await refreshCartIfChanged(req.scope, cartId))?.changed ?? false
+  } catch (err) {
+    console.error(`[cart-sync] change check failed for ${cartId}:`, err)
+  }
+
   const moqTiers = await syncMoqTiersForCart(req.scope, cartId)
   if (!moqTiers) {
     return res.status(404).json({ message: "Cart not found." })
@@ -38,7 +51,8 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
   return res.json({
     cart,
     sync: {
-      changed: moqTiers.changed || platformFee.changed,
+      changed: itemsChanged || moqTiers.changed || platformFee.changed,
+      items_changed: itemsChanged,
       moq_tiers: moqTiers,
       platform_fee: platformFee,
     },
