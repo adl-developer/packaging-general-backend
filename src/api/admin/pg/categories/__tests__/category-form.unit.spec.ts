@@ -1,5 +1,6 @@
 import {
   CATEGORY_ICONS,
+  categoryMetadata,
   deleteBlockedReason,
   duplicateNameError,
   orderedCategories,
@@ -201,6 +202,7 @@ describe("toAdminCategory", () => {
       handle: "food-packaging",
       description: "Food-safe boxes.",
       icon: "utensils",
+      image: null,
       visible: true,
       rank: 2,
       productCount: 2,
@@ -233,10 +235,125 @@ describe("toAdminCategory", () => {
       handle: "bare",
       description: "",
       icon: null,
+      image: null,
       visible: false,
       rank: 0,
       productCount: 0,
       publishedCount: 0,
+    })
+  })
+})
+
+describe("category image", () => {
+  const MEDIA = "https://media.packaginggeneral.com"
+  const previous = process.env.R2_PUBLIC_URL
+  beforeEach(() => {
+    process.env.R2_PUBLIC_URL = MEDIA
+  })
+  afterEach(() => {
+    if (previous === undefined) delete process.env.R2_PUBLIC_URL
+    else process.env.R2_PUBLIC_URL = previous
+  })
+
+  describe("validateCategoryForm", () => {
+    it("accepts an image on the store's own media domain", () => {
+      expect(
+        validateCategoryForm({
+          name: "Gift Boxes",
+          image: `${MEDIA}/categories/gift-01J9ZX.webp`,
+        })
+      ).toEqual([])
+    })
+
+    it("accepts null and empty string as 'remove the image'", () => {
+      expect(validateCategoryForm({ name: "Gift Boxes", image: null })).toEqual([])
+      expect(validateCategoryForm({ name: "Gift Boxes", image: "" })).toEqual([])
+    })
+
+    it("rejects an image hosted anywhere else", () => {
+      const errors = validateCategoryForm({
+        name: "Gift Boxes",
+        image: "https://evil.example.com/x.webp",
+      })
+      expect(errors.map((e) => e.field)).toContain("image")
+    })
+
+    it("rejects a non-http(s) URL even when no media domain is configured", () => {
+      delete process.env.R2_PUBLIC_URL
+      for (const image of ["javascript:alert(1)", "data:image/png;base64,AAAA", "not a url"]) {
+        const errors = validateCategoryForm({ name: "Gift Boxes", image })
+        expect(errors.map((e) => e.field)).toContain("image")
+      }
+    })
+
+    it("rejects a URL over 2048 characters", () => {
+      const errors = validateCategoryForm({
+        name: "Gift Boxes",
+        image: `${MEDIA}/${"a".repeat(2050)}.webp`,
+      })
+      expect(errors.map((e) => e.field)).toContain("image")
+    })
+
+    it("rejects a non-string image", () => {
+      const errors = validateCategoryForm({
+        name: "Gift Boxes",
+        image: 42 as unknown as string,
+      })
+      expect(errors.map((e) => e.field)).toContain("image")
+    })
+  })
+
+  describe("categoryMetadata", () => {
+    const stored = { icon: "box", pg_other: "keep me" }
+
+    it("returns undefined when the form touches neither icon nor image", () => {
+      expect(categoryMetadata(stored, { name: "X" })).toBeUndefined()
+    })
+
+    it("merges a new image over stored keys without dropping them", () => {
+      expect(
+        categoryMetadata(stored, { name: "X", image: `${MEDIA}/a.webp` })
+      ).toEqual({ icon: "box", pg_other: "keep me", image: `${MEDIA}/a.webp` })
+    })
+
+    it("clears the image with an empty string (metadata keys can't be deleted by merge)", () => {
+      expect(
+        categoryMetadata({ ...stored, image: `${MEDIA}/a.webp` }, { name: "X", image: null })
+      ).toEqual({ icon: "box", pg_other: "keep me", image: "" })
+    })
+
+    it("leaves a stored image alone when the form omits the field (older portal)", () => {
+      expect(
+        categoryMetadata({ image: `${MEDIA}/a.webp` }, { name: "X", icon: "tag" })
+      ).toEqual({ image: `${MEDIA}/a.webp`, icon: "tag" })
+    })
+
+    it("starts from nothing for a new category", () => {
+      expect(
+        categoryMetadata(null, { name: "X", icon: "tag", image: `${MEDIA}/a.webp` })
+      ).toEqual({ icon: "tag", image: `${MEDIA}/a.webp` })
+    })
+  })
+
+  describe("toAdminCategory", () => {
+    const base = {
+      id: "cat_1",
+      name: "Gift Boxes",
+      handle: "gift-boxes",
+      is_active: true,
+      rank: 0,
+      products: [],
+    }
+
+    it("reads the stored image", () => {
+      expect(
+        toAdminCategory({ ...base, metadata: { image: `${MEDIA}/a.webp` } }).image
+      ).toBe(`${MEDIA}/a.webp`)
+    })
+
+    it("treats a cleared or non-string image as none", () => {
+      expect(toAdminCategory({ ...base, metadata: { image: "" } }).image).toBeNull()
+      expect(toAdminCategory({ ...base, metadata: { image: 7 } }).image).toBeNull()
     })
   })
 })

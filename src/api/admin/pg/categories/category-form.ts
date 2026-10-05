@@ -13,6 +13,8 @@
  *    reshuffle the homepage.
  */
 
+import { isAllowedMediaUrl, mediaOrigin } from "../products/product-form"
+
 export const CATEGORY_ICONS = [
   "package",
   "box",
@@ -43,9 +45,19 @@ export type CategoryFormPayload = {
   description?: string
   /** Key from CATEGORY_ICONS; anything else is a validation error. */
   icon?: string
+  /**
+   * Card photo (2026-10-05) — stored as `metadata.image`, rendered as the
+   * banner on the storefront's browse cards. A URL on the store's own media
+   * domain (the portal uploads it, already compressed to WebP), `null`/""
+   * to remove it, or OMITTED to leave the stored one alone (an older portal
+   * that doesn't send the field must not wipe it).
+   */
+  image?: string | null
   /** Maps to Medusa's `is_active` — false hides the category from the store API. */
   visible?: boolean
 }
+
+const IMAGE_URL_MAX = 2048
 
 export type FieldError = { field: string; message: string }
 
@@ -70,7 +82,58 @@ export function validateCategoryForm(form: CategoryFormPayload): FieldError[] {
   )
     push("icon", "Pick an icon from the list.")
 
+  const imageError = categoryImageError(form.image)
+  if (imageError) push("image", imageError)
+
   return errors
+}
+
+/**
+ * The storefront renders this URL on every browse card (and Next's image
+ * optimizer fetches it), so it must be an http(s) URL on our own media
+ * domain — never a `javascript:`/`data:` URL or someone else's host. Same
+ * origin rule as product images (`isAllowedMediaUrl`), including its
+ * posture when R2_PUBLIC_URL is unset (scheme still checked, origin not).
+ */
+function categoryImageError(image: unknown): string | null {
+  if (image === undefined || image === null || image === "") return null
+  if (typeof image !== "string") return "The category image must be a URL."
+  if (image.length > IMAGE_URL_MAX) return "The category image URL is too long."
+
+  let url: URL
+  try {
+    url = new URL(image)
+  } catch {
+    return "The category image must be a valid URL."
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:")
+    return "The category image must be an http(s) URL."
+
+  const origin = mediaOrigin()
+  if (origin && !isAllowedMediaUrl(image, origin))
+    return "The category image must be uploaded through the portal."
+  return null
+}
+
+/**
+ * The metadata object to write, or undefined when the form changes neither
+ * `icon` nor `image`. Spreads over the STORED metadata (replacing it
+ * wholesale would strip keys this form doesn't own — same rule as the product
+ * update route). A removed image is written as "" because a shallow merge
+ * can't delete a key; every reader treats "" as no image.
+ */
+export function categoryMetadata(
+  stored: Record<string, unknown> | null | undefined,
+  form: CategoryFormPayload
+): Record<string, unknown> | undefined {
+  const touchesIcon = Boolean(form.icon)
+  const touchesImage = form.image !== undefined
+  if (!touchesIcon && !touchesImage) return undefined
+  return {
+    ...(stored ?? {}),
+    ...(touchesIcon ? { icon: form.icon } : {}),
+    ...(touchesImage ? { image: form.image?.trim() || "" } : {}),
+  }
 }
 
 /**
@@ -158,6 +221,8 @@ export type AdminCategory = {
   handle: string
   description: string
   icon: CategoryIcon | null
+  /** Card photo URL, or null when the category has none. */
+  image: string | null
   visible: boolean
   rank: number
   productCount: number
@@ -180,6 +245,7 @@ export function toAdminCategory(raw: RawCategory): AdminCategory {
   const icon = CATEGORY_ICONS.includes(storedIcon as CategoryIcon)
     ? (storedIcon as CategoryIcon)
     : null
+  const storedImage = raw.metadata?.image
   const products = raw.products ?? []
   return {
     id: raw.id,
@@ -187,6 +253,7 @@ export function toAdminCategory(raw: RawCategory): AdminCategory {
     handle: raw.handle,
     description: raw.description ?? "",
     icon,
+    image: typeof storedImage === "string" && storedImage ? storedImage : null,
     visible: raw.is_active ?? false,
     rank: raw.rank ?? 0,
     productCount: products.length,

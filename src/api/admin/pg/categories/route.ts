@@ -8,6 +8,7 @@ import { resolveActorRole } from "../helpers"
 import { roleAtLeast } from "../roles"
 import {
   CATEGORY_ICONS,
+  categoryMetadata,
   duplicateNameError,
   orderedCategories,
   toAdminCategory,
@@ -88,6 +89,7 @@ export async function POST(
   const rank = existing.length
     ? Math.max(...existing.map((c) => c.rank ?? 0)) + 1
     : 0
+  const metadata = categoryMetadata(null, form)
 
   const { result } = await createProductCategoriesWorkflow(req.scope).run({
     input: {
@@ -101,7 +103,7 @@ export async function POST(
           // "why isn't it showing" support round-trip once products arrive.
           is_active: form.visible ?? true,
           rank,
-          ...(form.icon ? { metadata: { icon: form.icon } } : {}),
+          ...(metadata ? { metadata } : {}),
         },
       ],
     },

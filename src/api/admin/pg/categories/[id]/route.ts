@@ -10,6 +10,7 @@ import {
 import { resolveActorRole } from "../../helpers"
 import { roleAtLeast } from "../../roles"
 import {
+  categoryMetadata,
   deleteBlockedReason,
   duplicateNameError,
   validateCategoryForm,
@@ -62,6 +63,11 @@ export async function POST(
     return
   }
 
+  const metadata = categoryMetadata(
+    current.metadata as Record<string, unknown> | null,
+    form
+  )
+
   await updateProductCategoriesWorkflow(req.scope).run({
     input: {
       selector: { id: req.params.id },
@@ -69,12 +75,10 @@ export async function POST(
         name: form.name.trim(),
         description: form.description?.trim() ?? "",
         ...(form.visible !== undefined ? { is_active: form.visible } : {}),
-        // Spread over the stored metadata — same shallow-merge rule as the
-        // product update route: replacing the object wholesale would strip
-        // keys this form doesn't own.
-        ...(form.icon
-          ? { metadata: { ...(current.metadata ?? {}), icon: form.icon } }
-          : {}),
+        // Spread over the stored metadata (icon and/or image) — see
+        // `categoryMetadata`: replacing the object wholesale would strip keys
+        // this form doesn't own, and an omitted `image` keeps the stored one.
+        ...(metadata ? { metadata } : {}),
       },
     },
   })
