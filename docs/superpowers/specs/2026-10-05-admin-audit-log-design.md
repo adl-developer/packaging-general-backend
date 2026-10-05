@@ -128,8 +128,10 @@ backend GETs, which the recorder doesn't see. New route
 `{ action: "orders.export" | "customers.export", metadata: { filters } }` from an
 allow-list and records it with `method = "EVENT"`. The two admin export route handlers
 (`admin/src/app/(portal)/{orders,customers}/export/route.ts`) call it once before
-streaming; a failure to record is logged and does not block the export. The recorder
-skips this route itself so the event isn't double-logged.
+returning the file; a failure to record is logged and does not block the export. The
+route doesn't write its own row: it sets an override (action, `method = "EVENT"`,
+metadata) on the request's audit context and the central recorder writes the single
+entry, so the event is never double-logged.
 
 ## 6. Client IP and user agent
 
