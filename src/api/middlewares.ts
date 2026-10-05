@@ -25,6 +25,7 @@ import {
   staffProviderGuardMiddlewares,
 } from "./utils/auth-provider-guards";
 import { protectCustomerMetadataMiddlewares } from "./utils/protect-customer-metadata";
+import { archivedVariantGuardMiddlewares } from "./utils/archived-variant-guard";
 import { createRateLimiter } from "./utils/rate-limit";
 import { rejectRevokedTokens } from "./utils/token-denylist";
 
@@ -167,6 +168,8 @@ export default defineMiddlewares({
     },
     // Account-security metadata (email_verified …) is server-only.
     ...protectCustomerMetadataMiddlewares,
+    // Archived variants (2026-10-05) can't be added to a cart.
+    ...archivedVariantGuardMiddlewares,
     // Google customers are created only by /store/auth/google/complete, and
     // staff never get a Google login (see auth-provider-guards.ts).
     ...customerSignupGuardMiddlewares,

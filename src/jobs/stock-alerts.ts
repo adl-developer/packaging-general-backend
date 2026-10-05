@@ -7,6 +7,7 @@ import type EmailModuleService from "../modules/email/service"
 import { readThreshold } from "../api/admin/pg/inventory/aggregate"
 import { diffAlerts, type AlertRow } from "../utils/stock-alert-diff"
 import { activeAdminEmails } from "../utils/admin-recipients"
+import { withoutArchivedVariants } from "../utils/archive"
 
 /**
  * Hourly low-stock check.
@@ -47,7 +48,7 @@ export default async function checkStockAlerts(container: MedusaContainer) {
   const query = container.resolve(ContainerRegistrationKeys.QUERY)
   const inventory = container.resolve(Modules.INVENTORY)
 
-  const { data: products } = await query.graph({
+  const { data: allProducts } = await query.graph({
     entity: "product",
     fields: [
       "id",
@@ -55,6 +56,7 @@ export default async function checkStockAlerts(container: MedusaContainer) {
       "variants.id",
       "variants.title",
       "variants.sku",
+      "variants.metadata",
       "variants.inventory.id",
       "variants.inventory.metadata",
       "variants.inventory.location_levels.stocked_quantity",
@@ -62,6 +64,8 @@ export default async function checkStockAlerts(container: MedusaContainer) {
     ],
     filters: { status: "published" },
   })
+  // Archived variants (2026-10-05) are retired: no stock to manage, no alerts.
+  const products = withoutArchivedVariants(allProducts)
 
   const rows: AlertRow[] = []
   for (const product of products as RawProduct[]) {

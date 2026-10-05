@@ -2,6 +2,7 @@ import type { MedusaContainer } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { refreshCartItemsWorkflow } from "@medusajs/medusa/core-flows"
 import { syncMoqTiersForCart, syncPlatformFeeForCart } from "./cart-charges"
+import { CART_ITEMS_REMOVED_KEY } from "./archive"
 import {
   MOQ_TIERED_LINE_FLAG,
   parseMoqTiers,
@@ -110,6 +111,7 @@ export async function refreshCartIfChanged(
     fields: [
       "id",
       "completed_at",
+      "metadata",
       "items.id",
       "items.variant_id",
       "items.product_id",
@@ -120,14 +122,30 @@ export async function refreshCartIfChanged(
     filters: { id: cartId },
   })
   const cart = carts[0] as
-    | { id: string; completed_at?: string | null; items?: ChangeCheckLine[] | null }
+    | {
+        id: string
+        completed_at?: string | null
+        metadata?: Record<string, unknown> | null
+        items?: ChangeCheckLine[] | null
+      }
     | undefined
   if (!cart) return null
   // A completed cart is an order: what it charged is history.
   if (cart.completed_at) return { changed: false }
 
+  // Lines removed because their product/variant was ARCHIVED (2026-10-05,
+  // `utils/archive.ts` sets the flag). Reported once, then cleared, so the
+  // customer sees the "cart has changed" notice a single time — including
+  // when the archive left the cart empty.
+  const itemsRemoved = cart.metadata?.[CART_ITEMS_REMOVED_KEY] === true
+  if (itemsRemoved) {
+    await scope.resolve(Modules.CART).updateCarts(cart.id, {
+      metadata: { ...(cart.metadata ?? {}), [CART_ITEMS_REMOVED_KEY]: false },
+    })
+  }
+
   const items = (cart.items ?? []).filter((i) => i.variant_id && i.product_id)
-  if (!items.length) return { changed: false }
+  if (!items.length) return { changed: itemsRemoved }
 
   const productIds = [...new Set(items.map((i) => i.product_id as string))]
   const variantIds = [...new Set(items.map((i) => i.variant_id as string))]
@@ -199,5 +217,5 @@ export async function refreshCartIfChanged(
     }
   }
 
-  return { changed }
+  return { changed: changed || itemsRemoved }
 }

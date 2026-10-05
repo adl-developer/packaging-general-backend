@@ -684,6 +684,8 @@ export type RawProductVariant = {
   height?: number | null
   options?: { option?: { title?: string | null } | null; value?: string | null }[] | null
   prices?: { currency_code?: string | null; amount?: number | null }[] | null
+  /** Read for the archive flag (`utils/archive.ts`); never written here. */
+  metadata?: Record<string, unknown> | null
   /** The variant's inventory item(s) with their per-location levels — a LIST
    *  even for one item, as `query.graph` returns `variants.inventory`. Absent
    *  when the caller did not select it, or when the variant is not

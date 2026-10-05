@@ -32,6 +32,7 @@ import {
   type ImpactReport,
 } from "./variant-impact"
 import { seedStockLevels, setVariantStock } from "../stock-levels"
+import { ARCHIVED_PRODUCT_EDIT_MESSAGE, isArchived } from "../../../../../utils/archive"
 
 const PRODUCT_FIELDS = [
   "id",
@@ -65,6 +66,9 @@ const PRODUCT_FIELDS = [
   // one item a variant has (module link shape — see `inventory/resolve.ts`).
   "variants.inventory.id",
   "variants.inventory.location_levels.stocked_quantity",
+  // Archive flags (`utils/archive.ts`) — the form shows archived variants as
+  // read-only rows, and refuses to edit an archived product.
+  "variants.metadata",
 ]
 
 /** Load one product in the shape the portal's product form edits. */
@@ -85,7 +89,18 @@ export async function GET(
     return
   }
 
-  res.json(toProductForm(product))
+  // Archive state for the form (2026-10-05): the whole product (opens
+  // read-only), and which variants are archived — by their variant id, which
+  // the form maps through `variantIds` to its combination rows. Archived
+  // variants stay IN `variants` on purpose: a payload that left them out
+  // would be read by the update route as a request to delete them.
+  res.json({
+    ...toProductForm(product),
+    archived: isArchived(product.metadata),
+    archivedVariantIds: (product.variants ?? [])
+      .filter((v) => isArchived(v.metadata))
+      .map((v) => v.id),
+  })
 }
 
 /**
@@ -147,6 +162,12 @@ export async function POST(
   const existing = data[0] as RawProduct | undefined
   if (!existing) {
     res.status(404).json({ message: "That product no longer exists." })
+    return
+  }
+  // Archived products are view-only (client decision 2026-10-05) — enforced
+  // here, not just by the portal's read-only form.
+  if (isArchived(existing.metadata)) {
+    res.status(409).json({ message: ARCHIVED_PRODUCT_EDIT_MESSAGE, code: "product_archived" })
     return
   }
 

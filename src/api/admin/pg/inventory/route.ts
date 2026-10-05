@@ -8,6 +8,7 @@ import {
   orderItemQuantity,
 } from "../../../../utils/order-items"
 import { buildInventoryPayload, type RawProduct } from "./aggregate"
+import { withoutArchivedVariants } from "../../../../utils/archive"
 
 /** Orders scanned for the date-scoped "Ordered in range" column. Same posture
  *  as the dashboard route's REVENUE_SCAN_CAP — fine at launch scale. */
@@ -53,7 +54,7 @@ export async function GET(
   // ── Catalog + inventory + reservations in one graph walk.
   //    `variants.inventory` is the link fieldAlias for the InventoryItem and
   //    resolves to a LIST even though a variant has one item.
-  const { data: products } = await query.graph({
+  const { data: allProducts } = await query.graph({
     entity: "product",
     fields: [
       "id",
@@ -62,6 +63,7 @@ export async function GET(
       "variants.id",
       "variants.title",
       "variants.sku",
+      "variants.metadata",
       "variants.inventory.id",
       "variants.inventory.metadata",
       "variants.inventory.location_levels.location_id",
@@ -74,6 +76,8 @@ export async function GET(
     ],
     filters: { status: "published" },
   })
+  // Archived variants (2026-10-05) are retired: no stock to manage, no alerts.
+  const products = withoutArchivedVariants(allProducts)
 
   // ── Date-scoped ordered units. The ONLY figure the range affects.
   //    start/end now live in the URL (the admin screen moved the range to
