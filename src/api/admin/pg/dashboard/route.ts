@@ -132,6 +132,7 @@ export async function GET(
     fields: [
       "id",
       "display_id",
+      "custom_display_id",
       "total",
       "currency_code",
       "status",
@@ -171,7 +172,7 @@ export async function GET(
   const recentOrders = recent.map((o) => ({
     id: o.id,
     display_id: o.display_id,
-    order_number: formatOrderNumber(o.display_id, o.created_at, o.id),
+    order_number: formatOrderNumber(o),
     created_at: o.created_at,
     total: Number(o.total || 0),
     currency_code: o.currency_code,

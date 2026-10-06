@@ -3,6 +3,7 @@ import type {
   MedusaResponse,
 } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
+import { formatOrderNumber, type OrderNumberSource } from "../../../../utils/order-number"
 import {
   buildItemIndex,
   buildReservationsPayload,
@@ -98,15 +99,16 @@ export async function GET(
   const lineItemIds = new Set(
     scanned.map((r) => r.line_item_id).filter((id): id is string => Boolean(id))
   )
-  const orderNumbers = lineItemIds.size
+  const { numbers: orderNumbers, codes: orderCodes } = lineItemIds.size
     ? await resolveOrderNumbers(query, lineItemIds)
-    : new Map<string, number>()
+    : { numbers: new Map<string, number>(), codes: new Map<string, string>() }
 
   res.json(
     buildReservationsPayload({
       reservations: scanned,
       itemIndex,
       orderNumbers,
+      orderCodes,
       start: rawStart,
       end: rawEnd,
       sampled,
@@ -143,22 +145,24 @@ type GraphQuery = {
 async function resolveOrderNumbers(
   query: GraphQuery,
   lineItemIds: Set<string>
-): Promise<Map<string, number>> {
+): Promise<{ numbers: Map<string, number>; codes: Map<string, string> }> {
   const { data: orders } = await query.graph({
     entity: "order",
-    fields: ["display_id", "items.id"],
+    fields: ["id", "display_id", "custom_display_id", "created_at", "items.id"],
     pagination: { skip: 0, take: ORDER_SCAN_CAP, order: { created_at: "DESC" } },
   })
 
   const numbers = new Map<string, number>()
-  type RawOrder = { display_id?: number | null; items?: { id?: string }[] | null }
+  const codes = new Map<string, string>()
+  type RawOrder = OrderNumberSource & { items?: { id?: string }[] | null }
   for (const order of orders as RawOrder[]) {
     if (typeof order.display_id !== "number") continue
     for (const item of order.items ?? []) {
       if (item?.id && lineItemIds.has(item.id)) {
         numbers.set(item.id, order.display_id)
+        codes.set(item.id, formatOrderNumber(order))
       }
     }
   }
-  return numbers
+  return { numbers, codes }
 }

@@ -54,6 +54,7 @@ import { loadOrderPromoCodes } from "./order-promo-codes"
 export const RECEIPT_ORDER_FIELDS: string[] = [
   "id",
   "display_id",
+  "custom_display_id",
   "created_at",
   "email",
   // storefront_url: links follow the storefront the order came from.
@@ -277,11 +278,7 @@ export async function buildOrderReceipt(
   )
 
   return {
-    order_number: formatOrderNumber(
-      order.display_id,
-      order.created_at,
-      order.id
-    ),
+    order_number: formatOrderNumber(order),
     receipt_date: order.created_at
       ? receiptDateFmt.format(new Date(order.created_at))
       : "",

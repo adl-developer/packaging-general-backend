@@ -206,15 +206,16 @@ export function likePattern(term: string): string {
 }
 
 /**
- * Should the search term also be tried as an order number → `display_id`?
+ * Should the search term also be tried as a Seq No. / legacy order number →
+ * `display_id`? ("12", "#12", "PG-2026-012".)
  *
- * Only when it's plausibly one. `parseOrderNumberToDisplayId` takes the last
+ * Only when it's plausibly one. `parseLegacyOrderNumber` takes the last
  * run of digits from ANY string, so without this guard a product search for
  * "800ml box" would additionally pull in order #800 — a result the operator
  * has no way to explain.
  */
 export function looksLikeOrderNumber(term: string): boolean {
-  return /\d/.test(term) && /^[pg\d\s-]+$/i.test(term)
+  return /\d/.test(term) && /^[pg#\d\s-]+$/i.test(term)
 }
 
 /**

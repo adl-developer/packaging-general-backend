@@ -3,6 +3,7 @@ import type {
   MedusaResponse,
 } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { checkoutDetailsOf, codeInput, ensureCustomerCodes } from "../codes"
 import { ORDER_OPS_MODULE } from "../../../../../modules/order-ops"
 import type { OrderStage } from "../../../../../modules/order-ops/models/order-assignment"
 import type OrderOpsModuleService from "../../../../../modules/order-ops/service"
@@ -94,11 +95,14 @@ export async function GET(
     fields: [
       "id",
       "display_id",
+      "custom_display_id",
       "created_at",
       "status",
       "email",
       "currency_code",
       "total",
+      // Checkout company / contact person, for the Customer ID's letters.
+      "metadata",
       "items.title",
       "items.product_title",
       "items.variant_title",
@@ -139,7 +143,7 @@ export async function GET(
     return {
       id: o.id,
       display_id: o.display_id,
-      order_number: formatOrderNumber(o.display_id, o.created_at, o.id),
+      order_number: formatOrderNumber(o),
       created_at: o.created_at,
       total: num(o.total),
       currency_code: o.currency_code,
@@ -180,9 +184,32 @@ export async function GET(
     customer.email ||
     "Unnamed customer"
 
+  // Admin-only Customer ID (2026-10-06): the one the list already assigned,
+  // or a new one from this record + the earliest order's checkout details.
+  let customerCode: string | null = null
+  if (customer.email) {
+    const checkout = [...orders]
+      .reverse()
+      .map((o) => checkoutDetailsOf(o.metadata))
+      .find((d) => d.company || d.contact_person)
+    const codes = await ensureCustomerCodes(orderOps, [
+      codeInput(
+        {
+          email: customer.email,
+          first_name: customer.first_name,
+          last_name: customer.last_name,
+          company: customer.company_name,
+        },
+        checkout
+      ),
+    ])
+    customerCode = codes.get(customer.email.trim().toLowerCase()) ?? null
+  }
+
   res.json({
     customer: {
       id: customer.id,
+      customer_code: customerCode,
       name,
       first_name: customer.first_name ?? null,
       last_name: customer.last_name ?? null,

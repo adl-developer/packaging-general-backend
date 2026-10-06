@@ -1,4 +1,5 @@
 import { loadEnv, defineConfig } from '@medusajs/framework/utils'
+import { randomInt } from 'crypto'
 
 loadEnv(process.env.NODE_ENV || 'development', process.cwd())
 
@@ -64,12 +65,47 @@ const googleAuthProvider =
       }
     : null
 
+/**
+ * The customer-facing order number "PG-ORD-7K2M9Q" (client, 2026-10-06),
+ * written into the order's own `custom_display_id` column AS THE ROW IS
+ * INSERTED, so every order.placed email and SMS already has it. The format,
+ * alphabet and parsing live in src/utils/order-number.ts; this copy of the
+ * generator stays here so this config keeps importing no project code (it
+ * never has, and `medusa build` compiles it separately from src/).
+ *
+ * ⚠ Called with `this` bound to the order module service — hence `function`,
+ * not an arrow. The column has a unique index, so a clash would fail the
+ * whole order creation AFTER the customer paid; the lookup below makes that
+ * a retry instead (odds of even one retry are ~1 in a million per order at
+ * 1,000 orders).
+ */
+const ORDER_CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+async function generateOrderCode(
+  this: { listOrders: (f: object, c: object, ctx?: unknown) => Promise<unknown[]> },
+  _data: unknown,
+  sharedContext?: unknown
+): Promise<string> {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    let body = ''
+    for (let i = 0; i < 6; i++) {
+      body += ORDER_CODE_ALPHABET[randomInt(ORDER_CODE_ALPHABET.length)]
+    }
+    const code = `PG-ORD-${body}`
+    const taken = await this.listOrders(
+      { custom_display_id: code },
+      { select: ['id'], take: 1 },
+      sharedContext
+    )
+    if (!taken.length) return code
+  }
+  throw new Error('Could not find a free order number after 8 attempts')
+}
+
 module.exports = defineConfig({
-  // Experimental admin "view configurations" — allows customizing the Orders
-  // table columns so the custom_display_id ("PG-YYYY-XXX", stamped by
-  // src/subscribers/order-placed-custom-display-id.ts) can be shown instead of
-  // the serial #N. Requires a db:migrate after enabling. The column must then
-  // be added once by hand in the admin Orders list (adjust columns → Custom
+  // Experimental admin "view configurations": lets Medusa's own admin Orders
+  // table show `custom_display_id` (the "PG-ORD-7K2M9Q" number, see
+  // generateOrderCode above) instead of the serial #N. The column must be
+  // added once by hand in that admin Orders list (adjust columns → Custom
   // Display ID).
   featureFlags: {
     view_configurations: true,
@@ -178,6 +214,14 @@ module.exports = defineConfig({
     // UserModuleService constructor throws "No jwt_secret was provided" and THE
     // BACKEND WILL NOT BOOT. It must stay the same value as
     // projectConfig.http.jwtSecret or existing invite tokens stop verifying.
+    // Order numbers (2026-10-06): see generateOrderCode above. The order
+    // module gets no default options from defineConfig, so nothing else needs
+    // re-supplying here (unlike the user module below).
+    {
+      resolve: "@medusajs/medusa/order",
+      options: { generateCustomDisplayId: generateOrderCode },
+    },
+
     {
       resolve: "@medusajs/medusa/user",
       options: {

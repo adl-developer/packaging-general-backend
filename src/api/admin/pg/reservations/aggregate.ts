@@ -87,8 +87,10 @@ export type ReservationRow = {
   reason: string | null
   /** Display name of the staff member who placed the hold. */
   held_by: string | null
-  /** Human order number, when this reservation belongs to an order line. */
+  /** Seq No. (Medusa display_id), when this reservation belongs to an order line. */
   order_display_id: number | null
+  /** Customer-facing order number ("PG-ORD-7K2M9Q"), same condition. */
+  order_number: string | null
   created_at: string | null
   closed_at: string | null
   closed_by: string | null
@@ -215,8 +217,10 @@ export type AggregateInput = {
   reservations: RawReservation[]
   /** inventory_item_id → catalog identity. */
   itemIndex: Map<string, ItemIndexEntry>
-  /** line_item_id → human order number. */
+  /** line_item_id → Seq No. (display_id). */
   orderNumbers: Map<string, number>
+  /** line_item_id → customer-facing order number. Optional (older callers). */
+  orderCodes?: Map<string, string>
   /** Inclusive `YYYY-MM-DD` window over `created_at`, both optional. */
   start?: string
   end?: string
@@ -274,6 +278,8 @@ export function buildReservationsPayload(
       held_by: readString(r.metadata, HELD_BY_KEY),
       order_display_id:
         lineItemId === null ? null : (input.orderNumbers.get(lineItemId) ?? null),
+      order_number:
+        lineItemId === null ? null : (input.orderCodes?.get(lineItemId) ?? null),
       created_at: createdAt,
       // Prefer OUR stamp over Medusa's `deleted_at`: they agree for a release
       // we performed, but only the stamp exists for a row we closed, and only

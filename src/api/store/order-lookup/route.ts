@@ -70,6 +70,7 @@ export async function GET(
   const fields = [
     "id",
     "display_id",
+    "custom_display_id",
     "email",
     "created_at",
     "status",
@@ -185,7 +186,7 @@ export async function GET(
 
   return res.json({
     order: {
-      number: formatOrderNumber(order.display_id, order.created_at, order.id),
+      number: formatOrderNumber(order),
       display_id: order.display_id,
       placed_on: order.created_at,
       // Signed, PII-free links the storefront can't mint itself — the invoice

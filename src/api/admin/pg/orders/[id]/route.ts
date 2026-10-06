@@ -6,6 +6,11 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { ORDER_OPS_MODULE } from "../../../../../modules/order-ops"
 import type OrderOpsModuleService from "../../../../../modules/order-ops/service"
 import { formatOrderNumber } from "../../../../../utils/order-number"
+import {
+  checkoutDetailsOf,
+  codeInput,
+  ensureCustomerCodes,
+} from "../../customers/codes"
 import { fulfillmentMethodOf } from "../../../../../utils/pickup"
 import {
   listPickupOptionIds,
@@ -58,6 +63,7 @@ export async function GET(
     fields: [
       "id",
       "display_id",
+      "custom_display_id",
       "status",
       "email",
       "currency_code",
@@ -75,6 +81,7 @@ export async function GET(
       "customer.email",
       "customer.phone",
       "customer.has_account",
+      "customer.company_name",
       "shipping_address.*",
       "billing_address.*",
       "shipping_methods.id",
@@ -215,13 +222,29 @@ export async function GET(
   // the "summary.totals" field. `[0]` is the current version's row.
   const summaryTotals = (order as any).summary?.[0]?.totals ?? null
 
+  // Admin-only Customer ID (2026-10-06), assigned on first sight like the
+  // Customers screen does (see ../../customers/codes.ts).
+  const customerEmail = order.customer?.email || order.email || null
+  const customerCode = customerEmail
+    ? (
+        await ensureCustomerCodes(orderOps, [
+          codeInput(
+            {
+              email: customerEmail,
+              first_name: order.customer?.first_name,
+              last_name: order.customer?.last_name,
+              company: (order.customer as { company_name?: string | null } | null)
+                ?.company_name,
+            },
+            checkoutDetailsOf(order.metadata)
+          ),
+        ])
+      ).get(customerEmail.trim().toLowerCase()) ?? null
+    : null
+
   res.json({
     id: order.id,
-    order_number: formatOrderNumber(
-      order.display_id,
-      order.created_at,
-      order.id
-    ),
+    order_number: formatOrderNumber(order),
     display_id: order.display_id,
     native_status: order.status,
     stage: assignment.stage,
@@ -257,6 +280,7 @@ export async function GET(
           email: order.customer.email ?? null,
           phone: order.customer.phone ?? null,
           has_account: Boolean(order.customer.has_account),
+          customer_code: customerCode,
         }
       : null,
     totals: {

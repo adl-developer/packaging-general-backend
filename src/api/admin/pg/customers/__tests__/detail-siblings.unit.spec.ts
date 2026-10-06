@@ -6,7 +6,11 @@
 import { GET } from "../[id]/route"
 
 function makeReqRes(graph: jest.Mock) {
-  const orderOps = { listOrderAssignments: jest.fn().mockResolvedValue([]) }
+  const orderOps = {
+    listOrderAssignments: jest.fn().mockResolvedValue([]),
+    customerCodesByEmail: jest.fn().mockResolvedValue(new Map()),
+    ensureCustomerCode: jest.fn().mockResolvedValue("C-INXX-0000"),
+  }
   const req = {
     params: { id: "cus_reg" },
     scope: {

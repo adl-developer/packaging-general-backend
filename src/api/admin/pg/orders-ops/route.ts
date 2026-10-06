@@ -10,7 +10,8 @@ import { ORDER_STAGES } from "../../../../modules/order-ops/models/order-assignm
 import type OrderOpsModuleService from "../../../../modules/order-ops/service"
 import {
   formatOrderNumber,
-  parseOrderNumberToDisplayId,
+  parseLegacyOrderNumber,
+  parseOrderCode,
 } from "../../../../utils/order-number"
 import {
   ORDER_ITEM_DETAIL_FIELDS,
@@ -280,6 +281,7 @@ export async function GET(
     fields: [
       "id",
       "display_id",
+      "custom_display_id",
       "created_at",
       "total",
       // Before-tax figures for the CSV's charge columns (charge-breakdown.ts).
@@ -402,7 +404,7 @@ export async function GET(
     return {
       id: o.id,
       display_id: o.display_id,
-      order_number: formatOrderNumber(o.display_id, o.created_at, o.id),
+      order_number: formatOrderNumber(o),
       created_at: o.created_at,
       total: Number(o.total || 0),
       // The charge ladder as plain numbers — the CSV export's columns
@@ -485,27 +487,18 @@ function zeroStageCounts(): Record<OrderStage, number> {
 /**
  * `q` → order ids, searched across the whole dataset rather than a window.
  *
- * Four sub-searches, unioned:
- *   1. `custom_display_id` ILIKE — the stored "PG-2026-002" string, so partial
- *      numbers ("PG-2026") work.
- *   2. `display_id` exact — the order number is COMPUTED for orders placed
- *      before `custom_display_id` was stamped, so those can only be found by
- *      parsing the typed number back to a display_id. Guarded by
+ * Sub-searches, unioned:
+ *   1. `custom_display_id` ILIKE: the customer-facing "PG-ORD-7K2M9Q" code
+ *      (every order has one since the 2026-10-06 backfill), so partial codes
+ *      work. Plus an EXACT match on the typed code read through
+ *      `parseOrderCode`, which folds misread O/I/L.
+ *   2. `display_id` exact: the admin-only Seq No. ("12", "#12") and the
+ *      pre-2026-10-06 "PG-2026-012" numbers customers were sent. Guarded by
  *      `looksLikeOrderNumber` so a product search doesn't pull in a
  *      coincidentally-numbered order.
  *   3. `email` ILIKE.
  *   4. line-item title / product title / variant title ILIKE, mapped back to
  *      orders through the `order_item` join.
- *
- * ⚠ KNOWN GAP — a PARTIAL order number only finds orders that carry a stored
- * `custom_display_id`. Sub-search 2 can't help: `parseOrderNumberToDisplayId`
- * takes the LAST run of digits, so "PG-2026" parses to display_id 2026 — the
- * year, not an order — and matches nothing (or, on a store with 2026+ orders,
- * the wrong one). Full numbers ("PG-2026-002") work everywhere because the
- * last digit run really is the display_id. The fix is not more parsing — the
- * year/id ambiguity is genuine — it is to close the gap at the source by
- * running `scripts/backfill-custom-display-id.ts`, after which sub-search 1
- * covers every order and this caveat disappears.
  */
 async function resolveSearchIds(
   orderModule: IOrderModuleService,
@@ -513,12 +506,19 @@ async function resolveSearchIds(
 ): Promise<string[]> {
   const pattern = likePattern(q)
 
+  // A bare number ("9", "#9") is a Seq No. lookup: matching it inside codes
+  // too ("PG-ORD-N9R5Y7", "PG-ORD-E99H60" …) buried the one order asked for.
+  const seqOnly = /^#?\s*\d+$/.test(q.trim())
   const orderPredicates: Record<string, unknown>[] = [
-    { custom_display_id: { $ilike: pattern } },
+    ...(seqOnly ? [] : [{ custom_display_id: { $ilike: pattern } }]),
     { email: { $ilike: pattern } },
   ]
+  const code = parseOrderCode(q)
+  if (code) {
+    orderPredicates.push({ custom_display_id: code })
+  }
   if (looksLikeOrderNumber(q)) {
-    const displayId = parseOrderNumberToDisplayId(q)
+    const displayId = parseLegacyOrderNumber(q)
     if (displayId != null) {
       orderPredicates.push({ display_id: displayId })
     }

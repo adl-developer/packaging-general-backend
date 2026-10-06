@@ -25,6 +25,7 @@ export default async function orderPlacedSmsHandler({
     fields: [
       "id",
       "display_id",
+      "custom_display_id",
       "created_at",
       "total",
       "currency_code",
@@ -53,7 +54,7 @@ export default async function orderPlacedSmsHandler({
     return
   }
 
-  const number = formatOrderNumber(order.display_id, order.created_at, order.id)
+  const number = formatOrderNumber(order)
   const name =
     order.shipping_address?.first_name || order.customer?.first_name || null
 

@@ -1,6 +1,9 @@
 import { MedusaRequest } from "@medusajs/framework/http";
 import { MedusaError } from "@medusajs/framework/utils";
-import { parseOrderNumberToDisplayId } from "../../../utils/order-number";
+import {
+  parseLegacyOrderNumber,
+  parseOrderCode,
+} from "../../../utils/order-number";
 
 /**
  * Shared bits for the guest order-lookup routes (GET lookup + POST email).
@@ -128,9 +131,15 @@ export async function findOrderByDisplayIdForLookup(
 }
 
 /**
- * Find an order by its "PG-…" number, verifying the email matches. Throws the
+ * Find an order by its number, verifying the email matches. Throws the
  * generic NOT_FOUND MedusaError on any miss (bad number, unknown order, wrong
  * email).
+ *
+ * Two number shapes (2026-10-06): the current "PG-ORD-7K2M9Q" code (matched
+ * on `custom_display_id`), and the "PG-2026-019" form every order was sent
+ * under before then (matched on its display_id), so old emails and SMS keep
+ * working. The code is tried FIRST: it contains digits a legacy parse would
+ * misread as a display_id.
  */
 export async function findOrderForLookup(
   scope: MedusaRequest["scope"],
@@ -138,10 +147,11 @@ export async function findOrderForLookup(
   email: string,
   fields: string[]
 ): Promise<LookupOrderRow> {
+  const code = parseOrderCode(orderNumber);
   // "PG-2026-019" → 19 (last digit group; the year group is ignored).
   // Also accepts legacy "PG-19" and bare "19".
-  const displayId = parseOrderNumberToDisplayId(orderNumber);
-  if (displayId == null) {
+  const displayId = code ? null : parseLegacyOrderNumber(orderNumber);
+  if (!code && displayId == null) {
     throw new MedusaError(MedusaError.Types.NOT_FOUND, NOT_FOUND_MESSAGE);
   }
 
@@ -150,7 +160,9 @@ export async function findOrderForLookup(
     entity: "order",
     // display_id is a numeric column; the generated graph type widens it to
     // string, so bridge the type here while passing the number at runtime.
-    filters: { display_id: displayId as unknown as string },
+    filters: code
+      ? { custom_display_id: code }
+      : { display_id: displayId as unknown as string },
     fields,
   });
 

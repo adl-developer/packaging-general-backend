@@ -394,7 +394,7 @@ export async function POST(
       bookingItems(manifestLines(order!.items)),
       {
         id: order!.id,
-        display: formatOrderNumber(order!.display_id, order!.created_at, order!.id),
+        display: formatOrderNumber(order!),
       },
       // Yango pings this on every status change (seconds, not the poller's
       // 5 minutes). Null when the backend has no public https URL.
@@ -740,6 +740,7 @@ async function loadOrder(req: AuthenticatedMedusaRequest) {
     fields: [
       "id",
       "display_id",
+      "custom_display_id",
       "created_at",
       "items.title",
       "items.product_title",

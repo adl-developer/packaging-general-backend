@@ -65,6 +65,7 @@ export default async function orderStatusSmsHandler({
     fields: [
       "id",
       "display_id",
+      "custom_display_id",
       "created_at",
       "metadata",
       "shipping_address.phone",
@@ -106,7 +107,7 @@ export default async function orderStatusSmsHandler({
     return
   }
 
-  const number = formatOrderNumber(order.display_id, order.created_at, order.id)
+  const number = formatOrderNumber(order)
 
   // Same figure as the email twin (cancel-with-refund / Issue Refund).
   const refundAmount = notifiedRefundAmount(

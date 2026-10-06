@@ -40,6 +40,7 @@ export default async function orderPlacedEmailHandler({
       "id",
       "metadata",
       "display_id",
+      "custom_display_id",
       "created_at",
       "email",
       "currency_code",
@@ -135,7 +136,7 @@ export default async function orderPlacedEmailHandler({
   await emailSvc.sendOrderConfirmation({
     customer_email: order.email,
     customer_name: `${firstName} ${lastName}`.trim(),
-    order_number: formatOrderNumber(order.display_id, order.created_at, order.id),
+    order_number: formatOrderNumber(order),
     order_date: order.created_at,
     delivery_method: order.shipping_methods?.[0]?.name || null,
     items,

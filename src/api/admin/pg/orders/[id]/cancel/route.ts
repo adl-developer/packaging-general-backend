@@ -106,6 +106,7 @@ export async function POST(
       "id",
       "status",
       "display_id",
+      "custom_display_id",
       "created_at",
       "currency_code",
       "payment_collections.id",
@@ -143,7 +144,7 @@ export async function POST(
 
   const reference =
     (payment?.data as Record<string, any> | null)?.paystackTxRef ?? null
-  const orderNumber = formatOrderNumber(order.display_id, order.created_at, order.id)
+  const orderNumber = formatOrderNumber(order)
 
   // ── Claim → intent → refund → outcome ──────────────────────────────────
   // Shared with `POST …/refund` (2026-09-17) — see `execute-refund.ts` for

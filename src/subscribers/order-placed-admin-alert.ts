@@ -51,6 +51,7 @@ export default async function orderPlacedAdminAlertHandler({
         "id",
         "metadata",
         "display_id",
+        "custom_display_id",
         "created_at",
         "email",
         "currency_code",
@@ -114,7 +115,7 @@ export default async function orderPlacedAdminAlertHandler({
       order.metadata?.fulfillment_method
     )
 
-    const orderNumber = formatOrderNumber(order.display_id, order.created_at, order.id)
+    const orderNumber = formatOrderNumber(order)
     const result = await emailSvc.sendNewOrderAlert({
       to: recipients,
       order_number: orderNumber,

@@ -3,6 +3,14 @@ import type {
   MedusaResponse,
 } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { ORDER_OPS_MODULE } from "../../../../modules/order-ops"
+import type OrderOpsModuleService from "../../../../modules/order-ops/service"
+import {
+  checkoutDetailsOf,
+  codeInput,
+  ensureCustomerCodes,
+  type CheckoutDetails,
+} from "./codes"
 import { foldCustomersByEmail } from "./fold"
 
 /**
@@ -139,7 +147,7 @@ export async function GET(
   const { data: orders, metadata: orderMeta } = customers.length
     ? await query.graph({
         entity: "order",
-        fields: ["id", "customer_id", "status"],
+        fields: ["id", "customer_id", "status", "metadata"],
         filters: { customer_id: customers.map((c) => c.id) },
         pagination: {
           skip: 0,
@@ -148,7 +156,12 @@ export async function GET(
         },
       })
     : {
-        data: [] as { id: string; customer_id: string | null; status: string }[],
+        data: [] as {
+          id: string
+          customer_id: string | null
+          status: string
+          metadata?: Record<string, unknown> | null
+        }[],
         metadata: undefined,
       }
 
@@ -161,7 +174,17 @@ export async function GET(
   // cancelled orders would otherwise hide a real truncation of the orders
   // that DO count.
   const orderCounts = new Map<string, number>()
+  // The company / contact person typed at checkout on each customer's
+  // EARLIEST order: the scan is newest-first, so the last write wins. Only
+  // read when a customer gets their Customer ID (see ./codes.ts).
+  const checkoutByCustomer = new Map<string, CheckoutDetails>()
   for (const o of orders) {
+    if (o.customer_id) {
+      const details = checkoutDetailsOf(o.metadata)
+      if (details.company || details.contact_person) {
+        checkoutByCustomer.set(o.customer_id, details)
+      }
+    }
     if (!o.customer_id || o.status === "canceled") continue
     orderCounts.set(o.customer_id, (orderCounts.get(o.customer_id) ?? 0) + 1)
   }
@@ -172,7 +195,34 @@ export async function GET(
 
   // Guest placeholder + registered record for one email → one row (see the
   // file header and `fold.ts`).
-  const rows = foldCustomersByEmail(customers, orderCounts)
+  const folded = foldCustomersByEmail(customers, orderCounts)
+
+  // Admin-only Customer IDs ("C-TLRA-1Y8H", 2026-10-06), assigned the first
+  // time a customer appears here. A row without an email gets none.
+  const orderOps = req.scope.resolve<OrderOpsModuleService>(ORDER_OPS_MODULE)
+  const codes = await ensureCustomerCodes(
+    orderOps,
+    folded
+      .filter((row) => row.email)
+      .map((row) => {
+        const named = row.name !== row.email && row.name !== "Unnamed customer"
+        const checkout = row.customer_ids
+          .map((id) => checkoutByCustomer.get(id))
+          .find(Boolean)
+        return codeInput(
+          {
+            email: row.email!,
+            full_name: named ? row.name : null,
+            company: row.company,
+          },
+          checkout
+        )
+      })
+  )
+  const rows = folded.map((row) => ({
+    ...row,
+    customer_code: row.email ? codes.get(row.email.trim().toLowerCase()) ?? null : null,
+  }))
 
   // `total_customers` counts PEOPLE. When the scan saw every record (the
   // common case — CUSTOMER_SCAN_CAP is 1000), the folded row count is exact.

@@ -72,6 +72,7 @@ export default async function orderStatusEmailHandler({
     fields: [
       "id",
       "display_id",
+      "custom_display_id",
       "created_at",
       "email",
       "metadata",
@@ -131,7 +132,7 @@ export default async function orderStatusEmailHandler({
     return
   }
 
-  const number = formatOrderNumber(order.display_id, order.created_at, order.id)
+  const number = formatOrderNumber(order)
 
   const method = fulfillmentMethodOf(
     order.shipping_methods,

@@ -4,6 +4,12 @@ import OrderActivity from "./models/order-activity"
 import OrderCancellation, {
   type CancellationOutcome,
 } from "./models/order-cancellation"
+import CustomerReference from "./models/customer-reference"
+import {
+  customerCodeLetters,
+  generateCustomerCode,
+  type CustomerCodeInput,
+} from "../../utils/customer-code"
 
 /** Postgres unique-violation. MikroORM surfaces the driver code unchanged. */
 const UNIQUE_VIOLATION = "23505"
@@ -17,6 +23,7 @@ class OrderOpsModuleService extends MedusaService({
   OrderAssignment,
   OrderActivity,
   OrderCancellation,
+  CustomerReference,
 }) {
   /**
    * Get-or-create the assignment row for an order. Orders placed before this
@@ -61,6 +68,54 @@ class OrderOpsModuleService extends MedusaService({
       }
       throw err
     }
+  }
+
+  /**
+   * Customer IDs ("C-TLRA-1Y8H") already assigned, keyed by lower-cased
+   * email. Read-only: emails without one are simply absent.
+   */
+  async customerCodesByEmail(emails: string[]): Promise<Map<string, string>> {
+    const keys = [...new Set(emails.map((e) => e.trim().toLowerCase()).filter(Boolean))]
+    const out = new Map<string, string>()
+    if (!keys.length) return out
+    const rows = await this.listCustomerReferences(
+      { email: keys },
+      { select: ["email", "code"], take: keys.length }
+    )
+    for (const row of rows) out.set(row.email, row.code)
+    return out
+  }
+
+  /**
+   * The customer's ID, assigning one on first sight (2026-10-06). The letters
+   * come from `input` ONLY when the email has no ID yet; an existing ID is
+   * returned untouched even if the name or company has since changed.
+   *
+   * Two requests can meet the same new email at once (the customers list and
+   * an order page, say). The email's unique index makes the slower insert
+   * fail; it then reads back the winner's ID. A clash on the random suffix
+   * fails the same way and simply tries another suffix.
+   */
+  async ensureCustomerCode(input: CustomerCodeInput & { email: string }): Promise<string | null> {
+    const email = input.email.trim().toLowerCase()
+    if (!email) return null
+    const existing = await this.customerCodesByEmail([email])
+    if (existing.has(email)) return existing.get(email)!
+    const letters = customerCodeLetters(input)
+    for (let attempt = 0; attempt < 8; attempt++) {
+      try {
+        const row = await this.createCustomerReferences({
+          email,
+          code: generateCustomerCode(letters),
+        })
+        return row.code
+      } catch (err) {
+        if (!isUniqueViolation(err)) throw err
+        const winner = await this.customerCodesByEmail([email])
+        if (winner.has(email)) return winner.get(email)!
+      }
+    }
+    throw new Error(`Could not assign a Customer ID for ${email} after 8 attempts`)
   }
 
   /** Stamp the terminal state onto a held claim. */
