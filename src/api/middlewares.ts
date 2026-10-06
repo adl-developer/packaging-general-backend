@@ -110,16 +110,17 @@ const deliveryRateLimit = createRateLimiter({
 })
 
 /**
- * Cart → order lookup (`GET /store/carts/:id/order`). The storefront calls it
- * a handful of times per checkout at most; keyed on the cart id in the path.
+ * Paystack reference → order lookup (`GET /store/paystack/orders/:reference`).
+ * The storefront calls it a few times per checkout at most. Keyed on the
+ * reference; the per-IP ceiling is what stops someone guessing references.
  */
-const cartOrderRateLimit = createRateLimiter({
-  name: "cart-order",
+const paystackOrderRateLimit = createRateLimiter({
+  name: "paystack-order",
   windowMs: 5 * 60 * 1000,
-  max: 30,
-  maxPerTrusted: 600,
+  max: 10,
+  maxPerTrusted: 300,
   key: (req) => {
-    const m = /\/store\/carts\/([^/]+)\/order/.exec(req.originalUrl ?? req.url ?? "")
+    const m = /\/store\/paystack\/orders\/([^/?]+)/.exec(req.originalUrl ?? req.url ?? "")
     return m?.[1] ?? ""
   },
 })
@@ -127,9 +128,9 @@ const cartOrderRateLimit = createRateLimiter({
 export default defineMiddlewares({
   routes: [
     {
-      matcher: "/store/carts/:id/order",
+      matcher: "/store/paystack/orders/:reference",
       method: "GET",
-      middlewares: [cartOrderRateLimit],
+      middlewares: [paystackOrderRateLimit],
     },
     {
       matcher: "/store/shipping-options",
