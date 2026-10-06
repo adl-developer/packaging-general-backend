@@ -6,8 +6,10 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { createProductsWorkflow } from "@medusajs/medusa/core-flows"
 import { resolveActorRole } from "../helpers"
 import { roleAtLeast } from "../roles"
+import { createClashMessage } from "./create-clash"
 import {
   buildProduct,
+  slugify,
   stockBySku,
   validateProductForm,
   type ProductFormPayload,
@@ -80,6 +82,31 @@ export async function POST(
     res.status(400).json({
       message: `Category "${form.category}" no longer exists. Reload and pick another.`,
     })
+    return
+  }
+
+  // Name / SKU clashes in plain English (2026-10-06), see create-clash.ts.
+  // Medusa's unique indexes stay the real guard; this only words the refusal.
+  const handle = form.handle?.trim() || slugify(form.title)
+  const skus = form.variants.map((v) => v.sku.trim()).filter(Boolean)
+  const [{ data: sameHandle }, { data: sameSku }] = await Promise.all([
+    query.graph({
+      entity: "product",
+      fields: ["id", "title"],
+      filters: { handle },
+    }),
+    query.graph({
+      entity: "product_variant",
+      fields: ["id", "sku"],
+      filters: { sku: skus },
+    }),
+  ])
+  const clash = createClashMessage({
+    handleOwnerTitle: sameHandle[0] ? sameHandle[0].title ?? handle : null,
+    takenSkus: sameSku.map((v) => v.sku ?? "").filter(Boolean),
+  })
+  if (clash) {
+    res.status(400).json({ message: clash })
     return
   }
 

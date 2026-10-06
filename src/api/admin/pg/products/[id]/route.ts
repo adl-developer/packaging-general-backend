@@ -25,14 +25,18 @@ import {
 } from "../product-form"
 import { variantComboKeyV2 } from "../attributes"
 import {
-  inUseVariantIds,
+  orderedVariantIds,
   resolveVariantImpact,
   skuChangedIds,
   VARIANT_IN_USE_MESSAGE,
   type ImpactReport,
 } from "./variant-impact"
 import { seedStockLevels, setVariantStock } from "../stock-levels"
-import { ARCHIVED_PRODUCT_EDIT_MESSAGE, isArchived } from "../../../../../utils/archive"
+import {
+  ARCHIVED_PRODUCT_EDIT_MESSAGE,
+  isArchived,
+  removeFromOpenCarts,
+} from "../../../../../utils/archive"
 
 const PRODUCT_FIELDS = [
   "id",
@@ -217,15 +221,17 @@ export async function POST(
     }
   }
 
-  // ── SKU edits on variants already in use (client rule 2026-10-02) ──────
-  // Removing or re-shaping an ordered/carted variant is refused above; its
-  // SKU is the other structural field. Price, weight and stock stay editable.
+  // ── SKU edits on ORDERED variants (client rule 2026-10-02, narrowed
+  // 2026-10-06) ─ Removing or re-shaping an ordered variant is refused above;
+  // its SKU is the other structural field. A variant that is only in carts
+  // may change SKU: the cart line keeps working (it points at the variant id).
+  // Price, weight and stock stay editable either way.
   const storedSkuById: Record<string, string | null | undefined> = {}
   for (const v of (existing.variants ?? []) as { id?: string; sku?: string | null }[]) {
     if (v.id) storedSkuById[v.id] = v.sku
   }
   const skuEdits = skuChangedIds(match.updates, storedSkuById)
-  if (skuEdits.length && (await inUseVariantIds(req.scope, skuEdits)).length) {
+  if (skuEdits.length && (await orderedVariantIds(req.scope, skuEdits)).length) {
     res.status(409).json({
       message: VARIANT_IN_USE_MESSAGE,
       code: "variant_in_use",
@@ -359,6 +365,15 @@ export async function POST(
     .map((r) => r.id)
     .filter((id): id is string => Boolean(id))
   if (removedIds.length) {
+    // Variants only in customers' carts may go since 2026-10-06 — take them
+    // out of every open cart FIRST (customers get the "cart has changed"
+    // notice), or those carts would break: Medusa refuses to refresh a cart
+    // line whose variant no longer exists. Never throws.
+    await removeFromOpenCarts(
+      req.scope,
+      removedIds,
+      req.scope.resolve(ContainerRegistrationKeys.LOGGER)
+    )
     await deleteProductVariantsWorkflow(req.scope).run({
       input: { ids: removedIds },
     })

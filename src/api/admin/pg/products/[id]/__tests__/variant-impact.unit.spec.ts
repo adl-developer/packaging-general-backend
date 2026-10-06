@@ -18,12 +18,13 @@ const clean = (over: Partial<VariantImpact> = {}): VariantImpact => ({
   ...over,
 })
 
-// Client rule 2026-10-02: a variant that has EVER been ordered, or sits in an
-// open cart, cannot be deleted or structurally edited. One fixed sentence.
+// Client rule 2026-10-02, narrowed 2026-10-06: a variant that has EVER been
+// ORDERED cannot be deleted or structurally edited. Being in an open cart no
+// longer blocks (the save removes it from those carts). One fixed sentence.
 describe("VARIANT_IN_USE_MESSAGE", () => {
-  it("is the client's wording, spelled correctly", () => {
+  it("is the client's wording, without the cart clause", () => {
     expect(VARIANT_IN_USE_MESSAGE).toBe(
-      "This product has been ordered or is currently in a customer's cart. Please create a new one to accommodate your changes."
+      "This product has been ordered by a customer already. Please create a new one to accommodate your changes."
     )
   })
 })
@@ -103,10 +104,19 @@ describe("summariseImpact", () => {
     })
   })
 
-  describe("ordered or in a live cart — refused with the client's message", () => {
-    it("blocks a variant in a cart, and never merely asks for confirmation", () => {
+  describe("ordered — refused with the client's message; carts no longer block", () => {
+    it("does NOT block a variant that is only in carts (2026-10-06)", () => {
       const report = summariseImpact([
         clean({ cart_line_count: 1, cart_quantity: 2, stocked_quantity: 9 }),
+      ])
+      expect(report.blockers).toEqual([])
+      // Its stock is still the operator's to confirm writing off.
+      expect(report.requires_confirmation).toBe(true)
+    })
+
+    it("an ordered variant is blocked and never merely confirmed", () => {
+      const report = summariseImpact([
+        clean({ order_line_count: 1, stocked_quantity: 9 }),
       ])
       expect(report.blockers).toEqual([VARIANT_IN_USE_MESSAGE])
       // A blocked save must NOT also be offered a confirmation — confirming it
@@ -141,9 +151,9 @@ describe("summariseImpact", () => {
       expect(report.blockers[0]).toContain("Reservations screen")
     })
 
-    it("leads with the in-use message when a variant is also in a cart", () => {
+    it("leads with the in-use message when a variant has also been ordered", () => {
       const report = summariseImpact([
-        clean({ cart_line_count: 1, reservation_count: 1, reserved_quantity: 5 }),
+        clean({ order_line_count: 1, reservation_count: 1, reserved_quantity: 5 }),
       ])
       expect(report.blockers[0]).toBe(VARIANT_IN_USE_MESSAGE)
     })

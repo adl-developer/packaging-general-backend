@@ -17,10 +17,11 @@ import type { MedusaContainer } from "@medusajs/framework/types"
  *
  * The split between "refuse" and "make them confirm" is deliberate:
  *
- *   RESERVATIONS and LIVE CART LINES are OTHER PEOPLE'S CLAIMS. A customer
- *   with the variant in their cart and a staff hold against a picked order are
- *   both invisible from the product form, and neither is the operator's to
- *   write off from a screen that never mentions them. Those are blockers.
+ *   RESERVATIONS are OTHER PEOPLE'S CLAIMS: a staff hold against a picked
+ *   order is invisible from the product form and not the operator's to write
+ *   off from a screen that never mentions it. That is a blocker. (Live CART
+ *   LINES were one too until 2026-10-06; the client now lets them go — the
+ *   update route removes them from the carts and the customer is told.)
  *
  *   STOCKED QUANTITY is the operator's own. Retiring a product line means
  *   writing off its remaining stock, and refusing that outright would leave no
@@ -33,15 +34,17 @@ import type { MedusaContainer } from "@medusajs/framework/types"
  */
 
 /**
- * Client rule 2026-10-02: a variant that has EVER been ordered (any order,
- * cancelled and delivered included) or sits in an OPEN cart cannot be
- * deleted or structurally edited (option values, SKU). Price, weight and
- * stock stay editable: orders snapshot their price, and best-sellers must
- * still be repriced and restocked. Deleting the whole product follows the
- * same rule. One fixed sentence, the client's wording.
+ * Client rule 2026-10-02, narrowed 2026-10-06: a variant that has EVER been
+ * ORDERED (any order, cancelled and delivered included) cannot be deleted or
+ * structurally edited (option values, SKU). Being in someone's OPEN cart no
+ * longer blocks: the update route removes it from those carts before
+ * deleting it (customers get the "cart has changed" notice). Price, weight
+ * and stock stay editable: orders snapshot their price, and best-sellers
+ * must still be repriced and restocked. One fixed sentence, the client's
+ * wording minus the old cart clause.
  */
 export const VARIANT_IN_USE_MESSAGE =
-  "This product has been ordered or is currently in a customer's cart. Please create a new one to accommodate your changes."
+  "This product has been ordered by a customer already. Please create a new one to accommodate your changes."
 
 /** Matched variants whose submitted SKU differs from the stored one. A SKU
  *  change on an ordered or carted variant is a structural edit (rule above). */
@@ -89,13 +92,10 @@ export type ImpactReport = {
 export function summariseImpact(removed: VariantImpact[]): ImpactReport {
   const blockers: string[] = []
 
-  // Ordered or in an open cart: the client's single sentence, said once and
-  // first, whatever else is also wrong with the save.
-  if (
-    removed.some(
-      (item) => item.variant_id && (item.cart_line_count > 0 || item.order_line_count > 0)
-    )
-  ) {
+  // Ordered (ever): the client's single sentence, said once and first,
+  // whatever else is also wrong with the save. Cart lines alone no longer
+  // block (2026-10-06) — the update route clears them before deleting.
+  if (removed.some((item) => item.variant_id && item.order_line_count > 0)) {
     blockers.push(VARIANT_IN_USE_MESSAGE)
   }
 
@@ -337,25 +337,13 @@ export const PRODUCT_ORDERED_MESSAGE =
   "This product has been ordered by a customer already, so it can't be deleted. Archive it instead."
 
 /** The subset of `variantIds` that has EVER been ordered (any order status).
- *  Product delete is blocked only by this since 2026-10-06 — being in an open
- *  cart no longer blocks it (the delete route clears those carts). */
+ *  Since 2026-10-06 this alone blocks a product delete and a variant SKU
+ *  change; being in an open cart no longer does (the delete and update
+ *  routes clear those carts instead). */
 export async function orderedVariantIds(
   container: MedusaContainer,
   variantIds: string[]
 ): Promise<string[]> {
   const usage = await variantUsage(container, variantIds)
   return variantIds.filter((id) => (usage.get(id)?.orderLines ?? 0) > 0)
-}
-
-/** The subset of `variantIds` that has been ordered (ever) or sits in an open
- *  cart: these may not be deleted or structurally edited. */
-export async function inUseVariantIds(
-  container: MedusaContainer,
-  variantIds: string[]
-): Promise<string[]> {
-  const usage = await variantUsage(container, variantIds)
-  return variantIds.filter((id) => {
-    const u = usage.get(id)
-    return Boolean(u && (u.cartLines > 0 || u.orderLines > 0))
-  })
 }
