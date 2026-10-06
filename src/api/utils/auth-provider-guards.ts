@@ -7,6 +7,7 @@ import {
 } from "@medusajs/framework/http"
 import type { IAuthModuleService } from "@medusajs/framework/types"
 import { Modules } from "@medusajs/framework/utils"
+import { isStaffOnlyMetadata } from "./staff-only-identity-guard"
 
 /**
  * Guards that keep Google sign-in (2026-09-29) on its one intended path.
@@ -44,6 +45,15 @@ export async function rejectNonPasswordSignup(
     res.status(403).json({
       type: "not_allowed",
       message: "Accounts for this sign-in method are created automatically.",
+    })
+    return
+  }
+  // Admin emails are admin-only (staff-only-identity-guard.ts): a staff
+  // login must never gain a customer account.
+  if (isStaffOnlyMetadata(identity?.app_metadata)) {
+    res.status(403).json({
+      type: "not_allowed",
+      message: "An account can't be created with these details.",
     })
     return
   }

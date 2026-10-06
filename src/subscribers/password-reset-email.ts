@@ -3,7 +3,11 @@ import {
   resolveStorefrontUrl,
 } from "../utils/frontend-url"
 import type { SubscriberArgs, SubscriberConfig } from "@medusajs/framework"
-import type { IUserModuleService } from "@medusajs/framework/types"
+import type {
+  IAuthModuleService,
+  IUserModuleService,
+} from "@medusajs/framework/types"
+import { isStaffOnlyEmail } from "../api/utils/staff-only-identity-guard"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { EMAIL_MODULE } from "../modules/email"
 import EmailModuleService from "../modules/email/service"
@@ -113,6 +117,29 @@ export default async function passwordResetEmailHandler({
     }
 
     await emailSvc.sendStaffPasswordReset({ email, resetUrl, firstName })
+    return
+  }
+
+  // ⚠⚠ The mirror image of the staff check above (2026-10-06): an ADMIN's
+  // address typed into the storefront's forgot-password form must not get a
+  // customer link — its /update would rewrite the shared identity's password,
+  // i.e. their admin password. The route guard
+  // (api/utils/staff-only-identity-guard.ts) normally stops it first; this
+  // fails CLOSED in case it didn't.
+  try {
+    const authModule = container.resolve<IAuthModuleService>(Modules.AUTH)
+    if (await isStaffOnlyEmail(authModule, email)) {
+      logger.warn?.(
+        `[password-reset-email] customer reset requested for ${email}, which is an admin-only login — NOT delivered.`
+      )
+      return
+    }
+  } catch (err) {
+    logger.warn?.(
+      `[password-reset-email] could not confirm ${email} is a customer login (${
+        (err as Error)?.message ?? err
+      }) — reset link NOT delivered.`
+    )
     return
   }
 

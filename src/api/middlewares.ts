@@ -28,6 +28,7 @@ import { protectCustomerMetadataMiddlewares } from "./utils/protect-customer-met
 import { archivedVariantGuardMiddlewares } from "./utils/archived-variant-guard";
 import { createRateLimiter } from "./utils/rate-limit";
 import { rejectRevokedTokens } from "./utils/token-denylist";
+import { staffOnlyIdentityGuardMiddlewares } from "./utils/staff-only-identity-guard";
 
 // Wrap Medusa's default error handler so every unhandled API error is reported
 // to Sentry, then handled exactly as before. captureException is a no-op when
@@ -218,6 +219,10 @@ export default defineMiddlewares({
       method: "POST",
       middlewares: [resetRequestRateLimit],
     },
+    // Admin emails are admin-only: no storefront sign-in or reset for a
+    // staff-only login (see staff-only-identity-guard.ts). After the rate
+    // limits so refused attempts still count.
+    ...staffOnlyIdentityGuardMiddlewares,
   ],
   errorHandler: (
     error: unknown,
