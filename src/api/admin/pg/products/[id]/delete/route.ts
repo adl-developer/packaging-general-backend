@@ -3,10 +3,14 @@ import type {
   MedusaResponse,
 } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
-import { deleteProductsWorkflow } from "@medusajs/medusa/core-flows"
+import {
+  deleteProductsWorkflow,
+  updateProductsWorkflow,
+} from "@medusajs/medusa/core-flows"
 import { resolveActorRole } from "../../../helpers"
 import { roleAtLeast } from "../../../roles"
-import { inUseVariantIds, VARIANT_IN_USE_MESSAGE } from "../variant-impact"
+import { removeFromOpenCarts } from "../../../../../../utils/archive"
+import { orderedVariantIds, PRODUCT_ORDERED_MESSAGE } from "../variant-impact"
 
 /**
  * Permanently delete a product.
@@ -23,9 +27,10 @@ import { inUseVariantIds, VARIANT_IN_USE_MESSAGE } from "../variant-impact"
  *
  * Does NOT survive — the variants, their inventory items, and every stocked
  * quantity and staff hold on them. None of that can be undone from this
- * portal. ⚠ Since 2026-10-02 a product that has EVER been ordered, or sits in
- * an open cart, is refused outright (`VARIANT_IN_USE_MESSAGE`), so in practice
- * only never-sold products reach the delete.
+ * portal. ⚠ A product that has EVER been ordered is refused outright
+ * (`PRODUCT_ORDERED_MESSAGE`; the portal offers Archive instead), so in
+ * practice only never-sold products reach the delete. Since 2026-10-06 being
+ * in someone's open cart no longer blocks it — those lines are removed first.
  *
  * The reservation clear below mirrors `import-catalog.ts`'s
  * `deleteProductsClearingReservations`: `deleteProductsWorkflow` REFUSES to
@@ -55,19 +60,35 @@ export async function POST(
     return
   }
 
-  // Client rule 2026-10-02: a product with ANY variant that has ever been
-  // ordered, or sits in an open cart, cannot be deleted. Setting it to Draft
-  // hides it from the storefront instead.
+  // Client rule 2026-10-02, narrowed 2026-10-06: a product with ANY variant
+  // that has ever been ORDERED cannot be deleted (the portal offers Archive
+  // instead). Being in someone's open cart no longer blocks it. The code stays
+  // `variant_in_use` because the portal keys its archive offer on it.
   const { data: variants } = await query.graph({
     entity: "product_variant",
     fields: ["id"],
     filters: { product_id: req.params.id },
   })
   const variantIds = variants.map((v) => v.id).filter((id): id is string => Boolean(id))
-  if ((await inUseVariantIds(req.scope, variantIds)).length) {
-    res.status(409).json({ message: VARIANT_IN_USE_MESSAGE, code: "variant_in_use" })
+  if ((await orderedVariantIds(req.scope, variantIds)).length) {
+    res.status(409).json({ message: PRODUCT_ORDERED_MESSAGE, code: "variant_in_use" })
     return
   }
+
+  // Only in carts (or nowhere): clear those carts before deleting, or every
+  // cart still holding a line would break — Medusa refuses to refresh a cart
+  // whose line points at a variant that no longer exists. Same order as the
+  // archive (`utils/archive.ts`): unpublish FIRST so nothing is re-added, then
+  // remove the lines (customers get the "cart has changed" notice), then
+  // delete.
+  await updateProductsWorkflow(req.scope).run({
+    input: { selector: { id: req.params.id }, update: { status: "draft" } },
+  })
+  const removed = await removeFromOpenCarts(
+    req.scope,
+    variantIds,
+    req.scope.resolve(ContainerRegistrationKeys.LOGGER)
+  )
 
   await clearReservations(req, req.params.id)
 
@@ -75,7 +96,7 @@ export async function POST(
     input: { ids: [req.params.id] },
   })
 
-  res.json({ id: req.params.id, deleted: true })
+  res.json({ id: req.params.id, deleted: true, removed_from_carts: removed })
 }
 
 /** Drop reservations held against this product's inventory items, so the

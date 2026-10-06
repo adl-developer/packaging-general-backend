@@ -331,6 +331,22 @@ async function variantUsage(
   return usage
 }
 
+/** Why a product delete was refused (2026-10-06). The portal replaces it with
+ *  its "Archive instead?" offer; this is the fallback wording. */
+export const PRODUCT_ORDERED_MESSAGE =
+  "This product has been ordered by a customer already, so it can't be deleted. Archive it instead."
+
+/** The subset of `variantIds` that has EVER been ordered (any order status).
+ *  Product delete is blocked only by this since 2026-10-06 — being in an open
+ *  cart no longer blocks it (the delete route clears those carts). */
+export async function orderedVariantIds(
+  container: MedusaContainer,
+  variantIds: string[]
+): Promise<string[]> {
+  const usage = await variantUsage(container, variantIds)
+  return variantIds.filter((id) => (usage.get(id)?.orderLines ?? 0) > 0)
+}
+
 /** The subset of `variantIds` that has been ordered (ever) or sits in an open
  *  cart: these may not be deleted or structurally edited. */
 export async function inUseVariantIds(
