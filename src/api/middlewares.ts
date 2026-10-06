@@ -108,8 +108,28 @@ const deliveryRateLimit = createRateLimiter({
   },
 })
 
+/**
+ * Cart → order lookup (`GET /store/carts/:id/order`). The storefront calls it
+ * a handful of times per checkout at most; keyed on the cart id in the path.
+ */
+const cartOrderRateLimit = createRateLimiter({
+  name: "cart-order",
+  windowMs: 5 * 60 * 1000,
+  max: 30,
+  maxPerTrusted: 600,
+  key: (req) => {
+    const m = /\/store\/carts\/([^/]+)\/order/.exec(req.originalUrl ?? req.url ?? "")
+    return m?.[1] ?? ""
+  },
+})
+
 export default defineMiddlewares({
   routes: [
+    {
+      matcher: "/store/carts/:id/order",
+      method: "GET",
+      middlewares: [cartOrderRateLimit],
+    },
     {
       matcher: "/store/shipping-options",
       method: "GET",
