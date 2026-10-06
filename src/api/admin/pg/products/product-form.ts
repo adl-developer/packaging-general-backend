@@ -885,8 +885,25 @@ function joinAttributesToOptions(
   optionValues: (title: string) => string[]
 ): AttributeInput[] {
   return attrs.map((attr) => {
-    const labels = optionValues(attr.name?.trim() ?? "")
-    if (!labels.length) return attr
+    const optionLabels = optionValues(attr.name?.trim() ?? "")
+    if (!optionLabels.length) return attr
+
+    // ⚠ ORDER comes from `pg_attributes`, never from the option. `query.graph`
+    // returns option values in no fixed order, and every save writes this
+    // list back as `pg_attributes` — which orders the storefront's choices.
+    // Taking the option's order shuffled a product's sizes a little more on
+    // each save (seen 2026-10-06: 10/12/14/16 → 14/16/11/12/10 in two saves).
+    // Labels with no typed entry keep their option order, after the rest.
+    const rank = (label: string) => {
+      const i = (attr.values ?? []).findIndex(
+        (v) => attributeValueLabel(attr, v) === label
+      )
+      return i === -1 ? Number.MAX_SAFE_INTEGER : i
+    }
+    const labels = optionLabels
+      .map((label, i) => ({ label, i }))
+      .sort((a, b) => rank(a.label) - rank(b.label) || a.i - b.i)
+      .map((x) => x.label)
 
     const values: AttributeValue[] = labels.map((label) => {
       const match = (attr.values ?? []).find(
@@ -1118,6 +1135,124 @@ export function matchVariants(
     removedVariants,
     stockWrites,
   }
+}
+
+/**
+ * Archive-and-replace (2026-10-06, client): a variant customers have ordered
+ * is ARCHIVED rather than deleted when the form drops it, so its option
+ * values must stay on the product — Medusa's option update REPLACES the value
+ * list, and a value missing from it is deleted with the archived variant left
+ * holding nothing (silent corruption; see the route's step-order note).
+ *
+ * Adds back, per attribute, every value a `retained` variant still uses that
+ * the form no longer lists, reusing the STORED typed value (dimensions etc.
+ * derive their label from typed fields, so a bare `{ value }` would label as
+ * "" and be dropped by `buildProduct`).
+ *
+ * `missingAxes`: titles a retained variant uses that the form removed
+ * entirely, or whose value can't be reproduced. Medusa requires every new
+ * variant to carry a value for EVERY product option, so an ordered variant
+ * can't keep an attribute its replacements don't have. The route refuses.
+ */
+export function retainArchivedValues(
+  formAttributes: AttributeInput[],
+  storedAttributes: AttributeInput[],
+  retained: VariantOptions[]
+): { attributes: AttributeInput[]; missingAxes: string[] } {
+  const attributes = formAttributes.map((a) => ({ ...a, values: [...(a.values ?? [])] }))
+  const missing = new Set<string>()
+  const byName = (list: AttributeInput[], name: string) =>
+    list.find((a) => (a.name ?? "").trim() === name)
+
+  for (const options of retained) {
+    for (const [rawTitle, rawValue] of Object.entries(options)) {
+      const title = rawTitle.trim()
+      const label = (rawValue ?? "").trim()
+      if (!title || !label) continue
+      const attr = byName(attributes, title)
+      if (!attr) {
+        missing.add(title)
+        continue
+      }
+      if (attr.values.some((v) => attributeValueLabel(attr, v) === label)) continue
+      const stored = byName(storedAttributes, title)
+      const typed = stored?.values?.find((v) => attributeValueLabel(stored, v) === label)
+      const candidate: AttributeValue = typed ? { ...typed } : { value: label }
+      if (attributeValueLabel(attr, candidate) !== label) {
+        missing.add(title)
+        continue
+      }
+      // Back in its stored place (before the next stored value the form still
+      // lists), so an Unarchive later doesn't move it to the end of the list.
+      const storedLabels = (stored?.values ?? []).map((v) => attributeValueLabel(stored!, v))
+      const after = storedLabels.slice(storedLabels.indexOf(label) + 1)
+      const at = attr.values.findIndex((v) => after.includes(attributeValueLabel(attr, v)))
+      if (at === -1 || storedLabels.indexOf(label) === -1) attr.values.push(candidate)
+      else attr.values.splice(at, 0, candidate)
+    }
+  }
+  return { attributes, missingAxes: [...missing] }
+}
+
+/** New variants whose SKU an ARCHIVED variant already holds. An archived
+ *  variant keeps its SKU (past orders and reports carry it), so the
+ *  replacement needs its own (client, 2026-10-06). Case-insensitive, like the
+ *  form's duplicate check. Returns `[newSku, archivedLabel]` pairs. */
+export function skusHeldByArchived(
+  added: { sku: string }[],
+  archived: { sku?: string | null; label: string }[]
+): [string, string][] {
+  const held = new Map<string, string>()
+  for (const a of archived) {
+    const sku = (a.sku ?? "").trim().toLowerCase()
+    if (sku) held.set(sku, a.label)
+  }
+  return added
+    .map((v) => v.sku.trim())
+    .filter((sku) => held.has(sku.toLowerCase()))
+    .map((sku) => [sku, held.get(sku.toLowerCase())!] as [string, string])
+}
+
+export type ArchivedVariantPlan = {
+  /** Removals that still need the impact check (archive or delete). */
+  removals: { id?: string; label: string }[]
+  /** Already-archived variants the form left out. Kept as they are: leaving
+   *  one out is never a request to delete it. Their values stay on the
+   *  product. */
+  kept: { id: string; label: string; options: VariantOptions }[]
+  /** Archived variants the form submitted. Nothing is written to them
+   *  (price, weight, SKU, stock), whatever the row carried: the portal shows
+   *  them read-only, and restoring one is the variant Unarchive route. */
+  frozenIds: string[]
+}
+
+/**
+ * Sorts a matched save's ARCHIVED variants out of the ordinary flow
+ * (archive-and-replace, 2026-10-06). Pure; the route acts on the result.
+ */
+export function planArchivedVariants(
+  match: Pick<VariantMatch, "updates" | "removedVariants">,
+  stored: { variants: (VariantInput | VariantInputV2)[]; variantIds: Record<string, string> },
+  archivedIds: ReadonlySet<string>
+): ArchivedVariantPlan {
+  const optionsById = new Map<string, VariantOptions>()
+  for (const raw of stored.variants) {
+    const v = normalizeVariant(raw)
+    const id = stored.variantIds[variantComboKeyV2(v.options)]
+    if (id) optionsById.set(id, v.options)
+  }
+
+  const removals: ArchivedVariantPlan["removals"] = []
+  const kept: ArchivedVariantPlan["kept"] = []
+  for (const r of match.removedVariants) {
+    if (r.id && archivedIds.has(r.id)) {
+      kept.push({ id: r.id, label: r.label, options: optionsById.get(r.id) ?? {} })
+    } else {
+      removals.push(r)
+    }
+  }
+  const frozenIds = match.updates.map((u) => u.id).filter((id) => archivedIds.has(id))
+  return { removals, kept, frozenIds }
 }
 
 function pickLabel(

@@ -4,6 +4,9 @@ import {
   comboLabel,
   isReservedHandle,
   matchVariants,
+  planArchivedVariants,
+  retainArchivedValues,
+  skusHeldByArchived,
   slugify,
   stockBySku,
   toProductForm,
@@ -12,7 +15,7 @@ import {
   type RawProduct,
   type VariantInput,
 } from "../product-form"
-import { variantComboKeyV2, type VariantInputV2 } from "../attributes"
+import { variantComboKeyV2, type AttributeInput, type VariantInputV2 } from "../attributes"
 
 // Packaging Tape as it exists in the live catalog: Size (24mm/48mm) ×
 // Material (Brown/Clear), NO `metadata.pg_attributes` yet — the shape every
@@ -1252,5 +1255,155 @@ describe("stockBySku", () => {
     expect(map.get("PG-1")).toBe(40)
     expect(map.get("PG-2")).toBe(0)
     expect(map.get("PG-3")).toBe(0)
+  })
+})
+
+describe("retainArchivedValues", () => {
+  const dims = (name: string, values: AttributeInput["values"]): AttributeInput => ({
+    section: "size",
+    name,
+    kind: "dimensions",
+    metrics: ["mm"],
+    values,
+  })
+  const box26 = { value: "50 × 18 × 26 mm", length: 50, width: 18, height: 26, metric: "mm" }
+  const box30 = { value: "50 × 18 × 30 mm", length: 50, width: 18, height: 30, metric: "mm" }
+
+  it("puts back an archived variant's value, typed, from the stored attribute", () => {
+    const { attributes, missingAxes } = retainArchivedValues(
+      [dims("Dimensions", [box30])],
+      [dims("Dimensions", [box26])],
+      [{ Dimensions: "50 × 18 × 26 mm" }]
+    )
+    expect(missingAxes).toEqual([])
+    expect(attributes[0].values).toEqual([box30, box26])
+  })
+
+  it("leaves a value the form still lists alone (no duplicate)", () => {
+    const { attributes } = retainArchivedValues(
+      [dims("Dimensions", [box26])],
+      [dims("Dimensions", [box26])],
+      [{ Dimensions: "50 × 18 × 26 mm" }]
+    )
+    expect(attributes[0].values).toHaveLength(1)
+  })
+
+  it("reports an attribute the form removed that a retained variant uses", () => {
+    const { missingAxes } = retainArchivedValues(
+      [dims("Dimensions", [box26])],
+      [dims("Dimensions", [box26]), { section: "material", name: "Material", kind: "text_options", values: [{ value: "Brown" }] }],
+      [{ Dimensions: "50 × 18 × 26 mm", Material: "Brown" }]
+    )
+    expect(missingAxes).toEqual(["Material"])
+  })
+
+  it("reports a value it cannot reproduce rather than dropping it", () => {
+    // No stored typed entry → a bare value labels "" for dimensions.
+    const { missingAxes } = retainArchivedValues(
+      [dims("Dimensions", [box30])],
+      [dims("Dimensions", [])],
+      [{ Dimensions: "50 × 18 × 26 mm" }]
+    )
+    expect(missingAxes).toEqual(["Dimensions"])
+  })
+
+  it("keeps text values without a stored entry", () => {
+    const text: AttributeInput = { section: "material", name: "Material", kind: "text_options", values: [{ value: "White" }] }
+    const { attributes, missingAxes } = retainArchivedValues([text], [], [{ Material: "Brown" }])
+    expect(missingAxes).toEqual([])
+    expect(attributes[0].values.map((v) => v.value)).toEqual(["White", "Brown"])
+  })
+
+  it("does not mutate the submitted attributes", () => {
+    const submitted = [dims("Dimensions", [box30])]
+    retainArchivedValues(submitted, [dims("Dimensions", [box26])], [{ Dimensions: "50 × 18 × 26 mm" }])
+    expect(submitted[0].values).toHaveLength(1)
+  })
+})
+
+describe("skusHeldByArchived", () => {
+  it("flags a new variant reusing an archived variant's SKU, case-insensitively", () => {
+    expect(
+      skusHeldByArchived([{ sku: "pg-box-001" }, { sku: "PG-BOX-002" }], [
+        { sku: "PG-BOX-001", label: "50 × 18 × 26 mm" },
+      ])
+    ).toEqual([["pg-box-001", "50 × 18 × 26 mm"]])
+  })
+
+  it("ignores archived variants without a SKU", () => {
+    expect(skusHeldByArchived([{ sku: "X" }], [{ sku: null, label: "A" }])).toEqual([])
+  })
+})
+
+describe("planArchivedVariants", () => {
+  const stored = {
+    variants: [
+      { options: { Size: "24mm" }, sku: "A", price: 1 },
+      { options: { Size: "48mm" }, sku: "B", price: 1 },
+      { options: { Size: "72mm" }, sku: "C", price: 1 },
+    ] as VariantInputV2[],
+    variantIds: {
+      [variantComboKeyV2({ Size: "24mm" })]: "v24",
+      [variantComboKeyV2({ Size: "48mm" })]: "v48",
+      [variantComboKeyV2({ Size: "72mm" })]: "v72",
+    },
+  }
+
+  it("keeps an archived variant the form left out instead of removing it", () => {
+    const submitted = [{ options: { Size: "24mm" }, sku: "A", price: 1 }]
+    const plan = planArchivedVariants(matchVariants(submitted, stored), stored, new Set(["v48"]))
+    expect(plan.kept).toEqual([{ id: "v48", label: "48mm", options: { Size: "48mm" } }])
+    expect(plan.removals).toEqual([{ id: "v72", label: "72mm" }])
+  })
+
+  it("freezes archived variants the form submitted; nothing is written to them", () => {
+    const submitted = [
+      { options: { Size: "24mm" }, sku: "A", price: 9 },
+      { options: { Size: "48mm" }, sku: "B-EDITED", price: 9 },
+      { options: { Size: "72mm" }, sku: "C", price: 9 },
+    ]
+    const plan = planArchivedVariants(matchVariants(submitted, stored), stored, new Set(["v48"]))
+    expect(plan.frozenIds).toEqual(["v48"])
+    expect(plan.removals).toEqual([])
+    expect(plan.kept).toEqual([])
+  })
+
+  it("leaves everything to the impact check when nothing is archived", () => {
+    const submitted = [{ options: { Size: "24mm" }, sku: "A", price: 1 }]
+    const plan = planArchivedVariants(matchVariants(submitted, stored), stored, new Set())
+    expect(plan.removals.map((r) => r.id)).toEqual(["v48", "v72"])
+    expect(plan.frozenIds).toEqual([])
+  })
+})
+
+describe("value order (2026-10-06)", () => {
+  it("orders values by pg_attributes, not by the option's (unordered) values", () => {
+    const form = toProductForm({
+      id: "p",
+      title: "Pizza Box",
+      metadata: {
+        pg_attributes: [
+          { section: "size", name: "Size", kind: "text_options", values: [{ value: "10\"" }, { value: "12\"" }, { value: "14\"" }] },
+        ],
+      },
+      options: [{ id: "o", title: "Size", values: [{ value: "14\"" }, { value: "9\"" }, { value: "10\"" }, { value: "12\"" }] }],
+      variants: [],
+    } as unknown as RawProduct)
+    expect(form.attributes![0].values.map((v) => v.value)).toEqual(["10\"", "12\"", "14\"", "9\""])
+  })
+
+  it("puts a retained value back in its stored position", () => {
+    const text = (values: string[]): AttributeInput => ({
+      section: "size",
+      name: "Size",
+      kind: "text_options",
+      values: values.map((value) => ({ value })),
+    })
+    const { attributes } = retainArchivedValues(
+      [text(["12\"", "14\"", "11\""])],
+      [text(["10\"", "12\"", "14\""])],
+      [{ Size: "10\"" }]
+    )
+    expect(attributes[0].values.map((v) => v.value)).toEqual(["10\"", "12\"", "14\"", "11\""])
   })
 })

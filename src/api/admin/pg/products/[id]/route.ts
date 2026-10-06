@@ -16,15 +16,20 @@ import { resolveActorRole } from "../../helpers"
 import { roleAtLeast } from "../../roles"
 import {
   buildProduct,
+  comboLabel,
   matchVariants,
+  planArchivedVariants,
+  retainArchivedValues,
+  skusHeldByArchived,
   stockBySku,
   toProductForm,
   validateProductForm,
   type ProductFormPayload,
   type RawProduct,
 } from "../product-form"
-import { variantComboKeyV2 } from "../attributes"
+import { variantComboKeyV2, type VariantOptions } from "../attributes"
 import {
+  confirmationMessage,
   orderedVariantIds,
   resolveVariantImpact,
   skuChangedIds,
@@ -33,7 +38,9 @@ import {
 } from "./variant-impact"
 import { seedStockLevels, setVariantStock } from "../stock-levels"
 import {
+  ARCHIVE_ONLY_ACTIVE_VARIANT_MESSAGE,
   ARCHIVED_PRODUCT_EDIT_MESSAGE,
+  archiveMetadata,
   isArchived,
   removeFromOpenCarts,
 } from "../../../../../utils/archive"
@@ -116,17 +123,21 @@ export async function GET(
  *
  * ⚠ Removing is genuinely destructive: `deleteProductVariantsWorkflow` takes
  * the variant's inventory item and its stocked quantity with it. Order lines
- * snapshot their data so history survives, but nothing else does. Two rules
- * make that safe enough to expose, and both live in `./variant-impact.ts`:
+ * snapshot their data so history survives, but nothing else does. The rules
+ * that make that safe enough to expose live in `./variant-impact.ts`:
  *
- *   - a variant that has EVER BEEN ORDERED, sits in a LIVE CART, or is under
- *     an open RESERVATION is refused outright, whatever the client sends
- *     (client rule 2026-10-02, `VARIANT_IN_USE_MESSAGE`). Changing such a
- *     variant's SKU is refused the same way; its price, weight and stock
- *     stay editable.
- *   - a variant merely holding STOCK is allowed, but only when the request
- *     carries `confirm_destructive` — the portal shows the exact unit count
- *     first.
+ *   - ARCHIVE-AND-REPLACE (client, 2026-10-06): a removed variant that has
+ *     EVER BEEN ORDERED is archived, never deleted. It keeps its stock, SKU,
+ *     inventory item and option values, leaves the storefront and open carts,
+ *     and the new variant beside it must carry its own SKU. Changing an
+ *     ordered variant's SKU in place is still refused (`VARIANT_IN_USE_MESSAGE`).
+ *   - a never-ordered variant under an open RESERVATION is refused.
+ *   - otherwise a removal is allowed only when the request carries
+ *     `confirm_destructive` — the portal shows the stock written off and the
+ *     variants archived first.
+ *
+ * Archived variants are never written by a save: see `planArchivedVariants`.
+ * Restoring one is the variant Unarchive route.
  *
  * ⚠ The pre-check runs SERVER-SIDE on every save. Never trust a client-side
  * one: the figures the dialog rendered are already old by the time it posts.
@@ -144,7 +155,7 @@ export async function POST(
   req: AuthenticatedMedusaRequest,
   res: MedusaResponse
 ) {
-  const { role } = await resolveActorRole(req)
+  const { actor, role } = await resolveActorRole(req)
   if (!roleAtLeast(role, "admin")) {
     res.status(403).json({ message: "Only an admin can edit products." })
     return
@@ -199,9 +210,18 @@ export async function POST(
   //
   // Re-read immediately before applying, for the same reason the refund path
   // re-reads captured amounts: the figures the dialog rendered are already old.
+  // Archived variants sit outside the ordinary flow: left out = kept, sent =
+  // frozen (nothing written). Only the other removals get the impact check.
+  const archivedIds = new Set(
+    (existing.variants ?? []).filter((v) => isArchived(v.metadata)).map((v) => v.id)
+  )
+  const plan = planArchivedVariants(match, current, archivedIds)
+  const frozen = new Set(plan.frozenIds)
+  const updates = match.updates.filter((u) => !frozen.has(u.id))
+
   let impact: ImpactReport | null = null
-  if (match.removedVariants.length) {
-    impact = await resolveVariantImpact(req.scope, match.removedVariants)
+  if (plan.removals.length) {
+    impact = await resolveVariantImpact(req.scope, plan.removals)
 
     if (impact.blockers.length) {
       res.status(409).json({
@@ -211,30 +231,96 @@ export async function POST(
       })
       return
     }
-    if (impact.requires_confirmation && form.confirm_destructive !== true) {
+  }
+  const archiving = impact?.archived ?? []
+  const deleting = impact?.deleted ?? []
+
+  // ── Variants that stay on the product without being submitted ──────────
+  // The ones archived by this save plus archived ones the form left out.
+  // Their option values must survive the option rewrite below, or Medusa
+  // deletes the value and the variant is left holding nothing.
+  const optionsById = new Map<string, VariantOptions>()
+  for (const v of current.variants) {
+    const options = "options" in v ? v.options : {}
+    const id = current.variantIds[variantComboKeyV2(options)]
+    if (id) optionsById.set(id, options)
+  }
+  const retained = [
+    ...archiving.map((i) => optionsById.get(i.variant_id as string) ?? {}),
+    ...plan.kept.map((k) => k.options),
+  ]
+  let attributes = form.attributes
+  if (retained.length) {
+    // A payload from an admin build without typed attributes can't say which
+    // values to keep. Refuse rather than guess (deploy skew only).
+    if (!form.attributes) {
+      res.status(409).json({ message: VARIANT_IN_USE_MESSAGE, code: "variant_in_use" })
+      return
+    }
+    const kept = retainArchivedValues(form.attributes, current.attributes ?? [], retained)
+    if (kept.missingAxes.length) {
+      const names = kept.missingAxes.map((n) => `"${n}"`).join(", ")
       res.status(409).json({
-        message: `Removing ${match.removed.length === 1 ? "this option would delete 1 variant" : `these options would delete ${match.removed.length} variants`}, writing off ${impact.stock_at_risk} ${impact.stock_at_risk === 1 ? "unit" : "units"} of stock. Confirm to continue.`,
-        code: "variant_removal_needs_confirmation",
-        impact,
+        message: `${names} can't be removed: customers have ordered variants that use it. Duplicate the product to change its attributes.`,
+        code: "attribute_in_use",
       })
       return
     }
+    attributes = kept.attributes
   }
 
-  // ── SKU edits on ORDERED variants (client rule 2026-10-02, narrowed
-  // 2026-10-06) ─ Removing or re-shaping an ordered variant is refused above;
-  // its SKU is the other structural field. A variant that is only in carts
-  // may change SKU: the cart line keeps working (it points at the variant id).
-  // Price, weight and stock stay editable either way.
+  // An archived variant keeps its SKU (past orders, invoices and reports
+  // carry it), so a replacement needs its own (client, 2026-10-06).
   const storedSkuById: Record<string, string | null | undefined> = {}
   for (const v of (existing.variants ?? []) as { id?: string; sku?: string | null }[]) {
     if (v.id) storedSkuById[v.id] = v.sku
   }
-  const skuEdits = skuChangedIds(match.updates, storedSkuById)
+  const held = skusHeldByArchived(match.addedVariants, [
+    ...archiving.map((i) => ({ sku: i.sku, label: i.label })),
+    ...plan.kept.map((k) => ({ sku: storedSkuById[k.id], label: k.label })),
+    ...plan.frozenIds.map((id) => ({
+      sku: storedSkuById[id],
+      label: comboLabel(optionsById.get(id) ?? {}),
+    })),
+  ])
+  if (held.length) {
+    const [sku, label] = held[0]
+    res.status(409).json({
+      message: `SKU "${sku}" still belongs to the archived variant "${label}". Give the new variant its own SKU.`,
+      code: "sku_held_by_archived",
+    })
+    return
+  }
+
+  // A save that archives or deletes every live variant would leave the
+  // product listed with nothing to buy — same rule as archiving one variant.
+  const activeAfter = updates.length + match.addedVariants.length
+  if (activeAfter === 0) {
+    res.status(409).json({ message: ARCHIVE_ONLY_ACTIVE_VARIANT_MESSAGE, code: "last_active_variant" })
+    return
+  }
+
+  // ── SKU edits on ORDERED variants (client rule 2026-10-02, narrowed
+  // 2026-10-06) ─ An ordered variant that changes shape is archived above;
+  // its SKU is the other structural field, and is refused in place. A
+  // variant that is only in carts may change SKU: the cart line keeps working
+  // (it points at the variant id). Price, weight and stock stay editable.
+  const skuEdits = skuChangedIds(updates, storedSkuById)
   if (skuEdits.length && (await orderedVariantIds(req.scope, skuEdits)).length) {
     res.status(409).json({
       message: VARIANT_IN_USE_MESSAGE,
       code: "variant_in_use",
+    })
+    return
+  }
+
+  // Last, so an operator is never asked to confirm a save that would then be
+  // refused for another reason.
+  if (impact?.requires_confirmation && form.confirm_destructive !== true) {
+    res.status(409).json({
+      message: confirmationMessage(impact),
+      code: "variant_removal_needs_confirmation",
+      impact,
     })
     return
   }
@@ -260,7 +346,9 @@ export async function POST(
   // is written in exactly one place. Spread over the EXISTING metadata so keys
   // this form knows nothing about (cross_sell, unit_label, catalog_version on
   // imported products) survive — a plain replace would quietly strip them.
-  const built = buildProduct(form)
+  // `attributes` carries the retained archived values back in, so the
+  // options, `pg_attributes` and the value labels all still know them.
+  const built = buildProduct({ ...form, attributes })
   const { metadata: rebuilt } = built
 
   // ⚠⚠ THE METADATA MERGE BELOW IS SHALLOW, so any key `rebuilt` contains
@@ -357,12 +445,37 @@ export async function POST(
       .map((o) => [o.title as string, o.id as string])
   )
 
-  // 1 ── Delete variants the form dropped. Pre-checked above; by here we know
-  //      nothing else is holding them and the operator accepted the stock loss.
-  //      `deleteProductVariantsWorkflow` also deletes each variant's inventory
-  //      item, which is why the pre-check had to run before it.
-  const removedIds = match.removedVariants
-    .map((r) => r.id)
+  // 1a ─ Archive ORDERED variants the form dropped (archive-and-replace). Flag
+  //      FIRST, then clear open carts, so nothing is re-added in between — the
+  //      same order as the single-variant archive route. Their values are in
+  //      `desiredOptions` (retained above), so step 2 leaves them intact.
+  const metadataById = new Map(
+    (existing.variants ?? []).map((v) => [v.id, v.metadata as Record<string, unknown> | null])
+  )
+  const archiveIds = archiving.map((i) => i.variant_id as string)
+  if (archiveIds.length) {
+    const now = new Date()
+    await updateProductVariantsWorkflow(req.scope).run({
+      input: {
+        product_variants: archiveIds.map((id) => ({
+          id,
+          metadata: archiveMetadata(metadataById.get(id), actor, now),
+        })),
+      },
+    })
+    await removeFromOpenCarts(
+      req.scope,
+      archiveIds,
+      req.scope.resolve(ContainerRegistrationKeys.LOGGER)
+    )
+  }
+
+  // 1b ─ Delete never-ordered variants the form dropped. Pre-checked above;
+  //      by here nothing else is holding them and the operator accepted the
+  //      stock loss. `deleteProductVariantsWorkflow` also deletes each
+  //      variant's inventory item, which is why the pre-check ran before it.
+  const removedIds = deleting
+    .map((i) => i.variant_id)
     .filter((id): id is string => Boolean(id))
   if (removedIds.length) {
     // Variants only in customers' carts may go since 2026-10-06 — take them
@@ -425,10 +538,11 @@ export async function POST(
   // is a loop of independent transactions, so a failure partway through
   // leaves some variants repriced and others not, with no way to tell which
   // from the error the operator sees.
-  if (match.updates.length) {
+  // Frozen archived rows are already out of `updates`.
+  if (updates.length) {
     await updateProductVariantsWorkflow(req.scope).run({
       input: {
-        product_variants: match.updates.map((u) => ({
+        product_variants: updates.map((u) => ({
           id: u.id,
           sku: u.sku,
           ...(u.weight !== undefined ? { weight: u.weight } : {}),
@@ -476,6 +590,7 @@ export async function POST(
   // Inventory screen made meanwhile. Absolute, not a delta — the operator
   // typed the number they can see on the shelf.
   for (const write of match.stockWrites) {
+    if (frozen.has(write.id)) continue
     await setVariantStock(req.scope, write.id, write.stock)
   }
 
@@ -483,6 +598,7 @@ export async function POST(
     id: req.params.id,
     variants_created: match.addedVariants.length,
     variants_deleted: removedIds.length,
+    variants_archived: archiveIds.length,
     stock_written_off: impact?.stock_at_risk ?? 0,
   })
 }

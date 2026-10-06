@@ -36,7 +36,10 @@ import type { MedusaContainer } from "@medusajs/framework/types"
 /**
  * Client rule 2026-10-02, narrowed 2026-10-06: a variant that has EVER been
  * ORDERED (any order, cancelled and delivered included) cannot be deleted or
- * structurally edited (option values, SKU). Being in someone's OPEN cart no
+ * have its SKU changed. Since the archive-and-replace change (2026-10-06,
+ * later the same day) a structural edit no longer refuses it: the variant is
+ * ARCHIVED and a new one created (see `summariseImpact`). This message now
+ * covers only the SKU rule and old-shaped (pre-attributes) payloads. Being in someone's OPEN cart no
  * longer blocks: the update route removes it from those carts before
  * deleting it (customers get the "cart has changed" notice). Price, weight
  * and stock stay editable: orders snapshot their price, and best-sellers
@@ -76,13 +79,25 @@ export type VariantImpact = {
 
 export type ImpactReport = {
   removed: VariantImpact[]
+  /** Removed variants customers have ORDERED: archived, not deleted
+   *  (2026-10-06, archive-and-replace). They keep their stock, SKU and the
+   *  link from past orders, and leave the storefront and open carts. */
+  archived: VariantImpact[]
+  /** Removed variants nobody ever ordered: deleted with their stock. */
+  deleted: VariantImpact[]
   /** Reasons the save must be refused outright, whatever the operator says. */
   blockers: string[]
-  /** True when nothing blocks it but stock would be destroyed. */
+  /** True when nothing blocks it but stock would be destroyed or a variant
+   *  archived — either way the operator is shown the list first. */
   requires_confirmation: boolean
-  /** Total units of stock that would be written off. */
+  /** Total units of stock that would be written off (deleted variants only;
+   *  an archived variant keeps its stock). */
   stock_at_risk: number
 }
+
+/** Ordered (ever) → archive instead of delete. Unresolved rows never are. */
+export const isArchivable = (item: VariantImpact): boolean =>
+  Boolean(item.variant_id) && item.order_line_count > 0
 
 /**
  * Pure half — decides refuse / confirm / proceed from resolved figures.
@@ -91,15 +106,13 @@ export type ImpactReport = {
  */
 export function summariseImpact(removed: VariantImpact[]): ImpactReport {
   const blockers: string[] = []
+  // Ordered variants are ARCHIVED (2026-10-06), so being ordered no longer
+  // blocks — that was the old "create a new one" refusal. Carts never block
+  // either: the update route takes both kinds out of open carts first.
+  const archived = removed.filter(isArchivable)
+  const deleted = removed.filter((item) => !isArchivable(item))
 
-  // Ordered (ever): the client's single sentence, said once and first,
-  // whatever else is also wrong with the save. Cart lines alone no longer
-  // block (2026-10-06) — the update route clears them before deleting.
-  if (removed.some((item) => item.variant_id && item.order_line_count > 0)) {
-    blockers.push(VARIANT_IN_USE_MESSAGE)
-  }
-
-  for (const item of removed) {
+  for (const item of deleted) {
     // An unresolvable variant is NOT "nothing to delete" — it is a removal we
     // cannot perform safely, because we cannot look up what it holds either.
     if (!item.variant_id) {
@@ -108,6 +121,8 @@ export function summariseImpact(removed: VariantImpact[]): ImpactReport {
       )
       continue
     }
+    // Only a DELETE takes the inventory item (and the holds on it) with it.
+    // An archived variant keeps both, so its reservations stay valid.
     if (item.reservation_count > 0) {
       blockers.push(
         `"${item.label}" has ${item.reservation_count} open ${item.reservation_count === 1 ? "reservation" : "reservations"} holding ${item.reserved_quantity} ${item.reserved_quantity === 1 ? "unit" : "units"}. Release ${item.reservation_count === 1 ? "it" : "them"} on the Reservations screen first.`
@@ -115,19 +130,40 @@ export function summariseImpact(removed: VariantImpact[]): ImpactReport {
     }
   }
 
-  const stockAtRisk = removed.reduce(
+  const stockAtRisk = deleted.reduce(
     (sum, item) => sum + Math.max(0, item.stocked_quantity),
     0
   )
 
   return {
     removed,
+    archived,
+    deleted,
     blockers,
     // Only meaningful when nothing blocks — a blocked save is never offered a
     // confirmation, because confirming it would still be refused.
-    requires_confirmation: blockers.length === 0 && stockAtRisk > 0,
+    requires_confirmation:
+      blockers.length === 0 && (stockAtRisk > 0 || archived.length > 0),
     stock_at_risk: stockAtRisk,
   }
+}
+
+/** The 409 sentence when a save needs the operator's confirmation. */
+export function confirmationMessage(impact: ImpactReport): string {
+  const parts: string[] = []
+  const n = impact.deleted.length
+  if (n) {
+    parts.push(
+      `${n === 1 ? "1 variant" : `${n} variants`} will be deleted, writing off ${impact.stock_at_risk} ${impact.stock_at_risk === 1 ? "unit" : "units"} of stock`
+    )
+  }
+  const a = impact.archived.length
+  if (a) {
+    parts.push(
+      `${a === 1 ? "1 variant customers have ordered" : `${a} variants customers have ordered`} will be archived and kept for order history`
+    )
+  }
+  return `${parts.join("; ")}. Confirm to continue.`
 }
 
 type PendingRemoval = { id?: string; label: string }
