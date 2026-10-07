@@ -1,5 +1,7 @@
 import {
+  COURIER_LIMITS,
   deliveryClassLabel,
+  flatPack,
   nextPickupMorning,
   pickDeliveryClass,
 } from "../delivery-class"
@@ -26,6 +28,61 @@ describe("pickDeliveryClass", () => {
   it("rejects a non-finite or negative weight", () => {
     expect(pickDeliveryClass(NaN, L)).toBeNull()
     expect(pickDeliveryClass(-1, L)).toBeNull()
+  })
+})
+
+describe("flatPack", () => {
+  it("folds a box to (L + W) × (W + H), longest side first, 8 mm thick", () => {
+    expect(flatPack({ length: 600, width: 600, height: 600 })).toEqual({
+      long_mm: 1200,
+      short_mm: 1200,
+      thickness_mm: 8,
+      litres: 11.52,
+    })
+    // Everyday Box 378 × 287 × 272 → 665 × 559
+    const everyday = flatPack({ length: 378, width: 287, height: 272 })
+    expect(everyday).toMatchObject({ long_mm: 665, short_mm: 559 })
+    expect(everyday!.litres).toBeCloseTo(2.97388, 5)
+  })
+
+  it("is null without all three dimensions", () => {
+    expect(flatPack({ length: 300, width: 200, height: null })).toBeNull()
+    expect(flatPack({ length: 0, width: 200, height: 100 })).toBeNull()
+    expect(flatPack(null)).toBeNull()
+  })
+})
+
+describe("pickDeliveryClass — courier load (flat-packed boxes)", () => {
+  const fits = { litres: 150, oversize_units: 0 }
+
+  it("the limits are Yango's courier box and the user's five-unit allowance", () => {
+    expect(COURIER_LIMITS).toEqual({ volume_litres: 200, max_side_mm: 800, oversize_units: 5 })
+  })
+
+  it("a load that fits stays courier", () => {
+    expect(pickDeliveryClass(2_400, L, fits)).toEqual({ taxi_class: "courier" })
+    expect(pickDeliveryClass(2_400, L, { litres: 200, oversize_units: 5 })).toEqual({
+      taxi_class: "courier",
+    })
+  })
+
+  it("more than 200 litres moves to cargo", () => {
+    expect(pickDeliveryClass(2_400, L, { litres: 200.01, oversize_units: 0 })).toEqual({
+      taxi_class: "cargo",
+      cargo_type: "van",
+    })
+  })
+
+  it("more than five units longer than 80 cm moves to cargo", () => {
+    expect(pickDeliveryClass(2_400, L, { litres: 70, oversize_units: 6 })).toEqual({
+      taxi_class: "cargo",
+      cargo_type: "van",
+    })
+  })
+
+  it("the weight ladder still decides above the courier cap", () => {
+    expect(pickDeliveryClass(400_000, L, fits)).toEqual({ taxi_class: "cargo", cargo_type: "lcv_m" })
+    expect(pickDeliveryClass(700_001, L, fits)).toBeNull()
   })
 })
 

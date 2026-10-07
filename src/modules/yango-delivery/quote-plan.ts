@@ -4,6 +4,8 @@ import {
   type DeliveryQuoteConfig,
 } from "../../api/admin/pg/settings/delivery-quote"
 import {
+  COURIER_LIMITS,
+  flatPack,
   nextPickupMorning,
   pickDeliveryClass,
   type DeliveryClass,
@@ -184,6 +186,7 @@ export function planCheckoutQuote(
   if (!lines.length) return { kind: "fallback", reason: "no_items", fee }
 
   let totalGrams = 0
+  const load = { litres: 0, oversize_units: 0 }
   const items: CheckPriceItem[] = []
   for (const l of lines) {
     const quantity = Math.max(1, Math.floor(Number(l.quantity) || 0))
@@ -192,20 +195,35 @@ export function planCheckoutQuote(
       return { kind: "fallback", reason: "unweighed_line", fee }
     }
     totalGrams += grams * quantity
-    const v = l.variant
-    const dims =
-      v?.length && v?.width && v?.height
-        ? { size: { length: round3(v.length / 1000), width: round3(v.width / 1000), height: round3(v.height / 1000) } }
-        : {}
+    // Variant dimensions are the ASSEMBLED box in mm; it travels flat.
+    const flat = flatPack(l.variant)
+    if (flat) {
+      load.litres += flat.litres * quantity
+      if (flat.long_mm > COURIER_LIMITS.max_side_mm) load.oversize_units += quantity
+    }
+    const dims = flat
+      ? {
+          size: {
+            length: round3(flat.long_mm / 1000),
+            width: round3(flat.short_mm / 1000),
+            height: round3(flat.thickness_mm / 1000),
+          },
+        }
+      : {}
     items.push({ quantity, weight: round3(grams / 1000), ...dims })
   }
 
-  const deliveryClass = pickDeliveryClass(totalGrams, config)
+  const deliveryClass = pickDeliveryClass(totalGrams, config, load)
   if (!deliveryClass) return { kind: "fallback", reason: "over_ladder", fee }
 
+  // Cargo is priced WITHOUT a cargo_type: check-price answers every value we
+  // can send (van / lcv_m) with 409 suitable_offer_not_found, which used to
+  // drop every cargo cart to the flat fallback fee (re-probed 2026-10-07).
+  // Without one Yango prices its smallest cargo body — the floor of the real
+  // cost for a Small or Medium load, but the right order of magnitude.
   const requirements = buildRequirements({
     delivery_class: deliveryClass.taxi_class,
-    vehicle_type: deliveryClass.taxi_class === "cargo" ? deliveryClass.cargo_type : null,
+    vehicle_type: null,
     loaders: null,
   })
 

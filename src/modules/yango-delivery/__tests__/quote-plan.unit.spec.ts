@@ -107,7 +107,10 @@ describe("planCheckoutQuote — the quote", () => {
       deliveryClass: { taxi_class: "cargo", cargo_type: "van" },
     })
     if (plan.kind === "quote") {
-      expect(plan.payload.requirements).toEqual({ taxi_class: "cargo", cargo_type: "van" })
+      // No cargo_type: Yango's pricing refuses every size value we can send
+      // (409 suitable_offer_not_found, re-probed 2026-10-07) and prices the
+      // smallest cargo body without one.
+      expect(plan.payload.requirements).toEqual({ taxi_class: "cargo" })
     }
   })
 
@@ -123,8 +126,9 @@ describe("planCheckoutQuote — the quote", () => {
       { id: 1, coordinates: [-0.1812, 5.5712], fullname: "14 Ring Road East, Accra" },
       { id: 2, coordinates: [-0.18701, 5.60371], fullname: "Delivery address" },
     ])
+    // boxes travel FLAT: 300 × 200 × 150 folds to 500 × 350, 8 mm thick
     expect(plan.payload.items).toEqual([
-      { quantity: 10, weight: 0.4, size: { length: 0.3, width: 0.2, height: 0.15 } },
+      { quantity: 10, weight: 0.4, size: { length: 0.5, width: 0.35, height: 0.008 } },
       { quantity: 2, weight: 0.25 },
     ])
     expect(plan.payload.due).toBe("2026-09-09T09:00:00Z")
@@ -161,6 +165,50 @@ describe("planCheckoutQuote — the quote", () => {
 
     expect(key([line(1, 1200)])).toBe("courier|-0.187,5.604|w:1500|d:2026-09-09")
     expect(key([line(50, 500)])).toBe("cargo:van|-0.187,5.604|w:25000|d:2026-09-09")
+  })
+})
+
+describe("planCheckoutQuote — flat-packed volume (2026-10-07)", () => {
+  const box = (quantity: number, length: number, width: number, height: number, grams = 12) =>
+    line(quantity, grams, null, { variant: { weight: grams, length, width, height } })
+  const cls = (items: QuoteContext["items"]) => {
+    const plan = planCheckoutQuote(OPTION_DATA, ctx(items), NOW)
+    if (plan.kind !== "quote") throw new Error(`expected a quote, got ${plan.reason}`)
+    return plan
+  }
+
+  it("200 Mega Boxes (2.4 kg) go by cargo, priced without a cargo_type (PG-ORD-K5XN3V)", () => {
+    const plan = cls([box(200, 600, 600, 600)])
+    expect(plan.deliveryClass).toEqual({ taxi_class: "cargo", cargo_type: "van" })
+    expect(plan.payload.requirements).toEqual({ taxi_class: "cargo" })
+  })
+
+  it("up to five boxes longer than 80 cm flat may still go by courier", () => {
+    expect(cls([box(5, 600, 600, 600)]).deliveryClass).toEqual({ taxi_class: "courier" })
+    expect(cls([box(6, 600, 600, 600)]).deliveryClass).toEqual({ taxi_class: "cargo", cargo_type: "van" })
+  })
+
+  it("the five-unit allowance counts every oversize product together", () => {
+    // 3 Mega (1200 mm) + 3 of a 450 × 450 × 100 box (900 mm) = 6 oversize units
+    expect(cls([box(3, 600, 600, 600), box(3, 450, 450, 100)]).deliveryClass).toEqual({
+      taxi_class: "cargo",
+      cargo_type: "van",
+    })
+    // exactly 80 cm is NOT oversize: 10 Cubes (400³ → 800 × 800) stay courier
+    expect(cls([box(10, 400, 400, 400)]).deliveryClass).toEqual({ taxi_class: "courier" })
+  })
+
+  it("past 200 litres of flat boxes moves to cargo (Everyday Box: 67 fit, 68 do not)", () => {
+    expect(cls([box(67, 378, 287, 272)]).deliveryClass).toEqual({ taxi_class: "courier" })
+    expect(cls([box(68, 378, 287, 272)]).deliveryClass).toEqual({ taxi_class: "cargo", cargo_type: "van" })
+  })
+
+  it("a line without dimensions adds no volume (weight still counts)", () => {
+    expect(cls([line(500, 12)]).deliveryClass).toEqual({ taxi_class: "courier" })
+  })
+
+  it("a volume-cargo order keys the cache as cargo, so it never reuses a courier quote", () => {
+    expect(cls([box(6, 600, 600, 600)]).cacheKey).toBe("cargo:van|-0.187,5.604|w:500|d:2026-09-09")
   })
 })
 
