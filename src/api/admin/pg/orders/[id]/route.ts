@@ -30,6 +30,7 @@ import {
   resolveOrderTotal,
 } from "./order-detail"
 import { describeProgress } from "../../../../../modules/yango-delivery/claim-progress"
+import { readCheckoutDelivery } from "../../../../../modules/yango-delivery/checkout-class"
 import { chargeBreakdownFromTotals } from "../../../../../utils/charge-breakdown"
 import { getConfiguredLevies } from "../../../../../utils/levy-config"
 import { orderPlatformFeeTotal } from "../../../../../utils/platform-fee-config"
@@ -94,6 +95,9 @@ export async function GET(
       "items.is_tax_inclusive",
       // Delivery vs pickup (self-pickup, 2026-09-22) — from the charged option.
       "shipping_methods.shipping_option_id",
+      // The Yango class checkout priced with (checkout-class.ts) — the
+      // Delivery Setup hint.
+      "shipping_methods.data",
       "items.id",
       // Service-line detection (platform fee) — see isServiceLine().
       "items.metadata",
@@ -263,6 +267,9 @@ export async function GET(
     items,
     // Order weight for the scheduler (variant grams × quantity, fee excluded).
     weight: orderWeight(order.items),
+    // Which Yango class checkout priced delivery with; null before
+    // 2026-10-07 (not recorded) and for non-Yango methods.
+    checkout_delivery: readCheckoutDelivery(order.shipping_methods as never),
     shipping_address: order.shipping_address ?? null,
     billing_address: order.billing_address ?? null,
     shipping_methods: (order.shipping_methods ?? []).map((m: any) => ({

@@ -13,6 +13,7 @@ import type {
 } from "@medusajs/types"
 
 import { YangoClient } from "./client"
+import { CHECKOUT_CLASS_KEY, recordCheckoutClass } from "./checkout-class"
 import { applyMarkup, planCheckoutQuote, type QuoteContext } from "./quote-plan"
 
 /**
@@ -143,12 +144,33 @@ class YangoFulfillmentProviderService extends AbstractFulfillmentProviderService
     return data?.service_code === "scheduled" || data?.id === "yango-scheduled"
   }
 
+  /**
+   * Runs when the option is attached to a cart, right after Medusa priced it
+   * (same workflow). Records the class that price came from on the method's
+   * `data` (→ order shipping method) for the admin's Delivery Setup hint.
+   * Always overwrites the key, so a client-supplied value never survives,
+   * and never throws: an attach must not fail over a hint.
+   */
   async validateFulfillmentData(
-    _optionData: Record<string, unknown>,
+    optionData: Record<string, unknown>,
     data: Record<string, unknown>,
-    _context: ValidateFulfillmentDataContext
+    context: ValidateFulfillmentDataContext
   ): Promise<Record<string, unknown>> {
-    return data ?? {}
+    const out: Record<string, unknown> = { ...(data ?? {}) }
+    delete out[CHECKOUT_CLASS_KEY]
+    try {
+      const plan = planCheckoutQuote(optionData, context as unknown as QuoteContext)
+      // calculatePrice caches only a live Yango price, so a fresh entry for
+      // this plan means the attached amount was the quote, not the fallback.
+      const livePriced =
+        plan.kind === "quote" &&
+        !!this.client_ &&
+        (this.quoteCache_.get(plan.cacheKey)?.expiresAt ?? 0) > Date.now()
+      out[CHECKOUT_CLASS_KEY] = recordCheckoutClass(plan, livePriced)
+    } catch (err) {
+      this.logger_?.warn?.(`[yango] could not record the checkout class: ${(err as Error).message}`)
+    }
+    return out
   }
 
   async canCalculate(_data: CreateShippingOptionDTO): Promise<boolean> {

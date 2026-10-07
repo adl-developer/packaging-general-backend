@@ -111,6 +111,51 @@ describe("YangoFulfillmentProviderService.calculatePrice", () => {
   })
 })
 
+describe("YangoFulfillmentProviderService.validateFulfillmentData — checkout class (2026-10-07)", () => {
+  it("records the class the attached price came from", async () => {
+    const checkPrice = jest.fn().mockResolvedValue({ price: "40.80" })
+    const svc = makeService({ oauthToken: "t" }, checkPrice)
+    await svc.calculatePrice(OPTION_DATA, {}, CONTEXT) // Medusa prices before it validates
+    const data = await svc.validateFulfillmentData(OPTION_DATA, {}, CONTEXT)
+    expect(data).toEqual({
+      pg_checkout_class: { delivery_class: "courier", vehicle_type: null, basis: "quote" },
+    })
+  })
+
+  it("records a fallback when the live quote failed (the flat fee was charged)", async () => {
+    const checkPrice = jest.fn().mockRejectedValue(new Error("boom"))
+    const svc = makeService({ oauthToken: "t" }, checkPrice)
+    await svc.calculatePrice(OPTION_DATA, {}, CONTEXT)
+    const data = await svc.validateFulfillmentData(OPTION_DATA, {}, CONTEXT)
+    expect(data).toEqual({
+      pg_checkout_class: { delivery_class: null, vehicle_type: null, basis: "fallback" },
+    })
+  })
+
+  it("overwrites a client-supplied record, keeping other method data", async () => {
+    const svc = makeService({ oauthToken: "t" }, jest.fn().mockResolvedValue({ price: "40.80" }))
+    await svc.calculatePrice(OPTION_DATA, {}, CONTEXT)
+    const spoofed = { note: "x", pg_checkout_class: { delivery_class: "cargo", vehicle_type: "van_xs", basis: "quote" } }
+    expect(await svc.validateFulfillmentData(OPTION_DATA, spoofed, CONTEXT)).toEqual({
+      note: "x",
+      pg_checkout_class: { delivery_class: "courier", vehicle_type: null, basis: "quote" },
+    })
+  })
+
+  it("never throws: a broken context drops the record", async () => {
+    const svc = makeService({ oauthToken: "t" })
+    const spoofed = { pg_checkout_class: { delivery_class: "cargo", vehicle_type: "van_xs", basis: "quote" } }
+    await expect(
+      svc.validateFulfillmentData(OPTION_DATA, spoofed, {
+        shipping_address: { metadata: PIN },
+        get items() {
+          throw new Error("x")
+        },
+      } as never)
+    ).resolves.toEqual({})
+  })
+})
+
 describe("YangoFulfillmentProviderService — quote cache", () => {
   beforeEach(() => {
     jest.useFakeTimers({ now: new Date("2026-09-08T10:00:00Z") })
