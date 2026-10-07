@@ -73,16 +73,26 @@ describe("buildRequirements", () => {
     ).toEqual({ taxi_class: "cargo", cargo_type: "lcv_m", cargo_loaders: 1 })
   })
 
-  // Accra's XS tariff has no API enum value (probed live 2026-08-19: every
-  // XS spelling → 400 parse error) — our stored `van_xs` books as `van`.
-  it("maps our van_xs onto the API's van", () => {
+  // Accra's XS tariff has no API enum value (every XS spelling → 400 parse
+  // error) and `van` → 409 no offer. With NO cargo_type Yango prices and
+  // books XS (live claim 2026-10-07: matched lcv_xs_global, same as the
+  // portal), so our `van_xs` sends none.
+  it("sends our van_xs WITHOUT a cargo_type (Yango books XS)", () => {
     expect(
       buildRequirements({
         ...DETAILS,
         delivery_class: "cargo",
         vehicle_type: "van_xs",
       })
-    ).toEqual({ taxi_class: "cargo", cargo_type: "van" })
+    ).toEqual({ taxi_class: "cargo" })
+    expect(
+      buildRequirements({
+        ...DETAILS,
+        delivery_class: "cargo",
+        vehicle_type: "van_xs",
+        loaders: 1,
+      })
+    ).toEqual({ taxi_class: "cargo", cargo_loaders: 1 })
   })
 
   it("omits zero loaders even for cargo", () => {

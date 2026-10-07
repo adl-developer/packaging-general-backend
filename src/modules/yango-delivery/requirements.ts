@@ -16,14 +16,17 @@ export type BookingDetails = {
 }
 
 /** Our stored vocabulary → the API's `CargoType` enum. `van_xs` is Accra's
- *  XS tariff, which the API has no enum value for (probed live 2026-08-19:
- *  every XS spelling → 400 parse error) — it books as `van`, the smallest
- *  parseable body; the marketplace sizes the actual vehicle from the load. */
+ *  XS tariff, which the API has no enum value for (every XS spelling → 400
+ *  parse error, and `van` → 409 no offer). It sends NO cargo_type: Yango
+ *  then prices and books its XS body (live claim 2026-10-07 matched
+ *  `lcv_xs_global`, the same vehicle the portal books). The other sizes
+ *  keep their values even though Yango refuses them today — omitting them
+ *  would silently book XS for a load the operator sized bigger. */
 export const API_CARGO_TYPE: Record<
   NonNullable<BookingDetails["vehicle_type"]>,
-  "van" | "lcv_m" | "lcv_l" | "lcv_xl"
+  "van" | "lcv_m" | "lcv_l" | "lcv_xl" | null
 > = {
-  van_xs: "van",
+  van_xs: null,
   van: "van",
   lcv_m: "lcv_m",
   lcv_l: "lcv_l",
@@ -44,8 +47,10 @@ export function buildRequirements(
 ): YangoRequirements {
   return {
     taxi_class: details.delivery_class,
-    ...(details.delivery_class === "cargo" && details.vehicle_type
-      ? { cargo_type: API_CARGO_TYPE[details.vehicle_type] }
+    ...(details.delivery_class === "cargo" &&
+    details.vehicle_type &&
+    API_CARGO_TYPE[details.vehicle_type]
+      ? { cargo_type: API_CARGO_TYPE[details.vehicle_type]! }
       : {}),
     ...(details.delivery_class === "cargo" &&
     details.loaders != null &&
