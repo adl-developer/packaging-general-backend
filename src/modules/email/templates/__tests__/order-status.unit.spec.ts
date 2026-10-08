@@ -41,6 +41,24 @@ describe("orderStatusEmail — delivered", () => {
   })
 })
 
+describe("orderStatusEmail — delivery already paid (2026-10-08)", () => {
+  const PAID = "No need to pay for delivery again - it was included in your order total."
+
+  it("tells the customer not to pay the rider on the on-its-way email", () => {
+    const { html, text } = orderStatusEmail({ ...BASE, status: "shipped" })
+    expect(html).toContain(PAID)
+    expect(text).toContain(PAID)
+  })
+
+  it("is only on the on-its-way email", () => {
+    for (const status of ["processing", "delivered", "canceled"] as const) {
+      const { html, text } = orderStatusEmail({ ...BASE, status })
+      expect(html).not.toContain("pay for delivery")
+      expect(text).not.toContain("pay for delivery")
+    }
+  })
+})
+
 describe("pickup orders (self-pickup, 2026-09-22)", () => {
   const pickup = {
     address: "12 Spintex Rd",

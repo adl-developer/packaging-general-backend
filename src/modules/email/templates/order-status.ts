@@ -250,12 +250,15 @@ const CONFIG: Record<OrderStatusEmailStatus, StatusConfig> = {
     cardTitle: "Delivery Details",
     etaRowLabel: "Estimated Arrival",
     statusValue: { label: "Out for Delivery", tone: "lavender" },
+    // "No need to pay" mirrors the on-its-way SMS: riders were asking
+    // customers to pay for delivery on arrival (client, 2026-10-08).
     bodyHtml: () =>
-      "Your packaging is out for delivery and will arrive soon. Please ensure someone is available to receive the order at the delivery address provided during checkout.",
+      "Your packaging is out for delivery and will arrive soon. Please ensure someone is available to receive the order at the delivery address provided during checkout. <strong>No need to pay for delivery again - it was included in your order total.</strong>",
     bodyText: () =>
       "Your packaging is out for delivery and will arrive soon. Please ensure " +
       "someone is available to receive the order at the delivery address " +
-      "provided during checkout.",
+      "provided during checkout. No need to pay for delivery again - it was " +
+      "included in your order total.",
     checklist: {
       title: "What to expect",
       items: [
