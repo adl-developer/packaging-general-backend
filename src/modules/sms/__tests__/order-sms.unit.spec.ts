@@ -42,13 +42,19 @@ describe("orderPlacedSms", () => {
 })
 
 describe("orderStatusSms", () => {
-  it.each(["processing", "shipped", "delivered", "canceled"] as const)(
-    "%s is GSM-7 and fits one segment",
-    (status) => {
-      const body = orderStatusSms(status, { orderNumber: "PG-2026-024", trackUrl: TRACK })
+  it.each([
+    ["processing", 160],
+    // Two segments since the "delivery already paid" line (2026-10-08).
+    ["shipped", 306],
+    ["delivered", 160],
+    ["canceled", 160],
+  ] as const)(
+    "%s is GSM-7 and fits %i characters",
+    (status, budget) => {
+      const body = orderStatusSms(status, { orderNumber: "PG-ORD-K5XN3V", trackUrl: TRACK })
       expect(body).not.toBeNull()
       expect(isGsm7(body!)).toBe(true)
-      expect(body!.length).toBeLessThanOrEqual(160)
+      expect(body!.length).toBeLessThanOrEqual(budget)
       expect(body).not.toContain("—")
     }
   )
@@ -114,7 +120,7 @@ describe("orderStatusSms: courier details (2026-09-24)", () => {
   it("names the courier, vehicle and number on the on-its-way message", () => {
     const body = orderStatusSms("shipped", { orderNumber: "PG-2026-036", trackUrl: TRACK, courier })
     expect(body).toBe(
-      "Your order PG-2026-036 is on its way! Courier: Kwame A., Toyota Corolla, GR 1234-24. Call +233302000000 ext 0163. Track: https://app.packaginggeneral.com/t/24.iG3oqsoDWx - Packaging General"
+      "Your order PG-2026-036 is on its way! No need to pay for delivery again - it was included in your order total. Courier: Kwame A., Toyota Corolla, GR 1234-24. Call +233302000000 ext 0163. Track: https://app.packaginggeneral.com/t/24.iG3oqsoDWx - Packaging General"
     )
     expect(isGsm7(body!)).toBe(true)
     // Budget: two segments (a concatenated GSM-7 SMS carries 153 per part).
@@ -127,24 +133,43 @@ describe("orderStatusSms: courier details (2026-09-24)", () => {
         orderNumber: "PG-1",
         courier: { name: null, vehicle: "Motorcycle", phone: null, ext: null },
       })
-    ).toBe("Your order PG-1 is on its way! Courier: Motorcycle. - Packaging General")
+    ).toBe("Your order PG-1 is on its way! No need to pay for delivery again - it was included in your order total. Courier: Motorcycle. - Packaging General")
     expect(
       orderStatusSms("shipped", {
         orderNumber: "PG-1",
         courier: { name: null, vehicle: null, phone: "+233302000000", ext: null },
       })
-    ).toBe("Your order PG-1 is on its way! Call your courier on +233302000000. - Packaging General")
+    ).toBe("Your order PG-1 is on its way! No need to pay for delivery again - it was included in your order total. Call your courier on +233302000000. - Packaging General")
   })
 
   it("reads exactly as before without a courier (manual Mark In Transit)", () => {
     expect(orderStatusSms("shipped", { orderNumber: "PG-1", courier: null })).toBe(
-      "Your order PG-1 is on its way! - Packaging General"
+      "Your order PG-1 is on its way! No need to pay for delivery again - it was included in your order total. - Packaging General"
     )
   })
 
   it("never adds courier details to any other message", () => {
     expect(orderStatusSms("delivered", { orderNumber: "PG-1", courier })).not.toContain("Kwame")
     expect(orderStatusSms("processing", { orderNumber: "PG-1", courier })).not.toContain("Kwame")
+  })
+})
+
+describe("orderStatusSms: delivery already paid (2026-10-08)", () => {
+  it("tells the customer not to pay the rider, in the client's wording", () => {
+    const body = orderStatusSms("shipped", {
+      orderNumber: "PG-2026-034",
+      trackUrl: "https://app.packaginggeneral.com/t/34.0aYdO8OiHQ",
+    })
+    expect(body).toBe(
+      "Your order PG-2026-034 is on its way! No need to pay for delivery again - it was included in your order total. Track: https://app.packaginggeneral.com/t/34.0aYdO8OiHQ - Packaging General"
+    )
+    expect(isGsm7(body!)).toBe(true)
+  })
+
+  it("is only on the on-its-way message", () => {
+    for (const s of ["processing", "delivered", "canceled"] as const) {
+      expect(orderStatusSms(s, { orderNumber: "PG-1" })).not.toContain("pay for delivery")
+    }
   })
 })
 

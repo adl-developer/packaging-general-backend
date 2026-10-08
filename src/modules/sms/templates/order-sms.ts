@@ -20,6 +20,9 @@ import {
 
 const BRAND = "Packaging General"
 
+const DELIVERY_PAID =
+  "No need to pay for delivery again - it was included in your order total."
+
 /** "GHS 563.12" — the ISO code, not the ₵ sign, so the SMS stays GSM-7. */
 export function formatAmount(amount: number, currencyCode = "ghs"): string {
   const code = (currencyCode || "ghs").toUpperCase()
@@ -117,7 +120,10 @@ export function orderStatusSms(
       break
     }
     case "shipped":
-      body = `Your order ${ctx.orderNumber} is on its way!${courierLine(ctx.courier)}${track} - ${BRAND}`
+      // Riders were asking customers to pay for delivery on arrival (client,
+      // 2026-10-08). The fee is charged at checkout, so say so. Costs the
+      // courier-less message a second segment; accepted.
+      body = `Your order ${ctx.orderNumber} is on its way! ${DELIVERY_PAID}${courierLine(ctx.courier)}${track} - ${BRAND}`
       break
     case "delivered":
       body = pickup
