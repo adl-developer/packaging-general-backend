@@ -38,6 +38,12 @@ import {
   validateDeliveryArea,
   type DeliveryAreaConfig,
 } from "../delivery-area"
+import {
+  FULFILLMENT_METHODS_KEY,
+  readFulfillmentMethods,
+  validateFulfillmentMethods,
+  type FulfillmentMethodsConfig,
+} from "../fulfillment-methods"
 import { syncYangoShippingOptionDataSafely } from "../../../../../utils/yango-option-sync"
 
 const COUNTRY = "gh"
@@ -158,6 +164,10 @@ export async function GET(
     delivery_area: readDeliveryArea(
       (stores[0]?.metadata as Record<string, unknown> | null) ?? null
     ),
+    /** Checkout's pickup / delivery switches (both ON unless saved off). */
+    fulfillment_methods: readFulfillmentMethods(
+      (stores[0]?.metadata as Record<string, unknown> | null) ?? null
+    ),
     shipping_options: shippingOptions.map(
       (o: { id: string; name?: string; price_type?: string }) => ({
         id: o.id,
@@ -191,6 +201,7 @@ export async function POST(
     platform_fee?: Partial<PlatformFee>
     delivery_quote?: Partial<DeliveryQuoteConfig>
     delivery_area?: Partial<DeliveryAreaConfig>
+    fulfillment_methods?: Partial<FulfillmentMethodsConfig>
   }
   const errors = validateLevies(body)
   if (errors.length) {
@@ -249,6 +260,20 @@ export async function POST(
     deliveryArea = { accra_only: body.delivery_area!.accra_only as boolean }
   }
 
+  // And again. Both off is allowed: it pauses checkout (client, 2026-10-12).
+  let fulfillmentMethods: FulfillmentMethodsConfig | null = null
+  if (body.fulfillment_methods !== undefined) {
+    const methodErrors = validateFulfillmentMethods(body.fulfillment_methods)
+    if (methodErrors.length) {
+      res.status(400).json({ message: methodErrors[0].message, errors: methodErrors })
+      return
+    }
+    fulfillmentMethods = {
+      pickup: body.fulfillment_methods!.pickup as boolean,
+      delivery: body.fulfillment_methods!.delivery as boolean,
+    }
+  }
+
   const query = req.scope.resolve(ContainerRegistrationKeys.QUERY)
   const { data: regions } = await query.graph({
     entity: "tax_region",
@@ -287,7 +312,7 @@ export async function POST(
   // between them. Levies first: they are what customers are charged today, and
   // a fee that failed to save leaves the store charging LESS than intended,
   // never more.
-  if (platformFee || deliveryQuote || deliveryArea) {
+  if (platformFee || deliveryQuote || deliveryArea || fulfillmentMethods) {
     const { data: stores } = await query.graph({
       entity: "store",
       fields: ["id", "metadata"],
@@ -311,6 +336,9 @@ export async function POST(
             ...(platformFee ? { [PLATFORM_FEE_KEY]: platformFee } : {}),
             ...(deliveryQuote ? { [DELIVERY_QUOTE_KEY]: deliveryQuote } : {}),
             ...(deliveryArea ? { [DELIVERY_AREA_KEY]: deliveryArea } : {}),
+            ...(fulfillmentMethods
+              ? { [FULFILLMENT_METHODS_KEY]: fulfillmentMethods }
+              : {}),
           },
         },
       },
@@ -333,5 +361,6 @@ export async function POST(
     ...(platformFee ? { platform_fee: platformFee } : {}),
     ...(deliveryQuote ? { delivery_quote: deliveryQuote } : {}),
     ...(deliveryArea ? { delivery_area: deliveryArea } : {}),
+    ...(fulfillmentMethods ? { fulfillment_methods: fulfillmentMethods } : {}),
   })
 }

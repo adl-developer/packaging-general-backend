@@ -53,6 +53,8 @@ function setStore(
     area?: unknown
     /** The address already on the cart. */
     cartAddress?: unknown
+    /** `store.metadata.fulfillment_methods`; absent = never saved (both ON). */
+    methods?: unknown
   } = {}
 ) {
   graph.mockImplementation(async ({ entity }: { entity: string }) => {
@@ -75,6 +77,7 @@ function setStore(
             metadata: {
               business_location: opts.location === undefined ? warehouse : opts.location,
               ...(opts.area === undefined ? {} : { delivery_area: opts.area }),
+              ...(opts.methods === undefined ? {} : { fulfillment_methods: opts.methods }),
             },
           },
         ],
@@ -285,6 +288,56 @@ describe("POST /store/carts/:id/delivery — pickup", () => {
     await POST(makeReq(pickupBody), res as never)
 
     expect(res.status).toHaveBeenCalledWith(409)
+    expect(run.update).not.toHaveBeenCalled()
+  })
+})
+
+describe("POST /store/carts/:id/delivery — pickup / delivery switches", () => {
+  const pickupBody = {
+    method: "pickup",
+    email: "ama@example.com",
+    shipping_address: { first_name: "Ama", last_name: "Mensah", phone: "0551234567" },
+  }
+
+  it("refuses delivery with 409 BEFORE touching the cart while delivery is off", async () => {
+    setStore({ methods: { pickup: true, delivery: false } })
+    const res = makeRes()
+    await POST(makeReq(body), res as never)
+    expect(res.status).toHaveBeenCalledWith(409)
+    expect(res.json).toHaveBeenCalledWith({
+      message: "Delivery is currently unavailable. Please choose pickup or contact us.",
+      code: "delivery_off",
+    })
+    expect(run.update).not.toHaveBeenCalled()
+    expect(run.attach).not.toHaveBeenCalled()
+  })
+
+  it("refuses pickup while pickup is off, and still allows delivery", async () => {
+    setStore({ methods: { pickup: false, delivery: true } })
+    const res = makeRes()
+    await POST(makeReq(pickupBody), res as never)
+    expect(res.status).toHaveBeenCalledWith(409)
+    expect(res.json.mock.calls[0][0].code).toBe("pickup_off")
+    expect(run.update).not.toHaveBeenCalled()
+
+    refetchCart.mockResolvedValue({
+      id: "cart_1",
+      shipping_methods: [{ shipping_option_id: "so_yango", amount: 43.2, name: "Yango Delivery" }],
+    })
+    const ok = makeRes()
+    await POST(makeReq(body), ok as never)
+    expect(ok.status).not.toHaveBeenCalled()
+    expect(run.attach).toHaveBeenCalledTimes(1)
+  })
+
+  it("pauses checkout when both are off", async () => {
+    setStore({ methods: { pickup: false, delivery: false } })
+    for (const b of [body, pickupBody]) {
+      const res = makeRes()
+      await POST(makeReq(b), res as never)
+      expect(res.status).toHaveBeenCalledWith(409)
+      expect(res.json.mock.calls[0][0].code).toBe("checkout_paused")
+    }
     expect(run.update).not.toHaveBeenCalled()
   })
 })

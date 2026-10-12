@@ -26,6 +26,10 @@ import {
 } from "../../../../../utils/pickup-options"
 import { checkDeliveryArea, pinOf } from "../../../../../utils/delivery-area"
 import { readDeliveryArea } from "../../../../admin/pg/settings/delivery-area"
+import {
+  fulfillmentRefusal,
+  readFulfillmentMethods,
+} from "../../../../admin/pg/settings/fulfillment-methods"
 import type { DeliveryBodyType } from "./validators"
 
 /**
@@ -68,6 +72,10 @@ import type { DeliveryBodyType } from "./validators"
  * a DELIVERY whose map pin is missing or outside Greater Accra is refused with
  * 409 BEFORE the cart is touched (`utils/delivery-area.ts`). Pickup is never
  * limited.
+ *
+ * Pickup / delivery switches (2026-10-12): a method switched off in Settings →
+ * Platform is refused with 409 (both off → "not taking orders"), before the
+ * cart is touched. See `admin/pg/settings/fulfillment-methods.ts`.
  *
  * `cart.metadata.fulfillment_method` records the choice for the storefront's
  * own prefill only. Ops and notifications never trust it — they read the
@@ -129,10 +137,19 @@ export async function POST(
       filters: { id: cartId },
       fields: ["id", "metadata", "shipping_address.metadata"],
     }),
-    fulfillment === "delivery"
-      ? query.graph({ entity: "store", fields: ["id", "metadata"] })
-      : Promise.resolve({ data: [] as { metadata?: unknown }[] }),
+    // Both methods read the store now: the pickup/delivery switches apply to
+    // either, the Greater Accra switch to delivery only.
+    query.graph({ entity: "store", fields: ["id", "metadata"] }),
   ])
+  const storeMetadata =
+    (stores.data[0]?.metadata as Record<string, unknown> | null) ?? null
+
+  // Settings → Platform pickup / delivery switches (client, 2026-10-12).
+  // Refused BEFORE the cart is touched, like every other refusal here.
+  const switchedOff = fulfillmentRefusal(readFulfillmentMethods(storeMetadata), fulfillment)
+  if (switchedOff) {
+    return res.status(409).json(switchedOff)
+  }
 
   if (fulfillment === "delivery") {
     // Greater Accra only (client, 2026-09-24). Refused BEFORE the cart is
@@ -140,9 +157,7 @@ export async function POST(
     // saves, or — when it sends no address — the one already on the cart. An
     // address given by id (a string) carries no pin we can see: refused as
     // missing rather than waved through.
-    const { accra_only } = readDeliveryArea(
-      (stores.data[0]?.metadata as Record<string, unknown> | null) ?? null
-    )
+    const { accra_only } = readDeliveryArea(storeMetadata)
     const address =
       body.shipping_address !== undefined
         ? body.shipping_address

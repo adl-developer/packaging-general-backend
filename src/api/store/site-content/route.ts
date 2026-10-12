@@ -6,6 +6,7 @@ import {
 } from "../../admin/pg/settings/site-content"
 import { readAbout } from "../../admin/pg/settings/about"
 import { readDeliveryArea } from "../../admin/pg/settings/delivery-area"
+import { readFulfillmentMethods } from "../../admin/pg/settings/fulfillment-methods"
 import { readDeliveryQuote } from "../../admin/pg/settings/delivery-quote"
 import { getConfiguredLevies } from "../../../utils/levy-config"
 
@@ -54,5 +55,9 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     // Settings → Platform → Delivery quotes → "Live quotes": the storefront
     // shows "Powered by Yango Delivery" only while it is on (user, 2026-09-29).
     yango_delivery: { live_quotes: readDeliveryQuote(metadata).enabled },
+    // Settings → Platform pickup / delivery switches (2026-10-12): the delivery
+    // step greys out a switched-off method, or pauses checkout when both are
+    // off. Advisory: the delivery route enforces it regardless.
+    fulfillment_methods: readFulfillmentMethods(metadata),
   })
 }
