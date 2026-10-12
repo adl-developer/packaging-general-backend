@@ -85,6 +85,7 @@ export const DEFAULT_FEEDBACK_RECIPIENTS: readonly string[] = [
   "stephen@authordigitallabs.com",
   "rachael@authordigitallabs.com",
   "developer@packaginggeneral.com",
+  "hello@packaginggeneral.com",
 ]
 
 export function feedbackRecipients(): string[] {

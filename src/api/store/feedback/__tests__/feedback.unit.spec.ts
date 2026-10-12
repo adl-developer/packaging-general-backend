@@ -63,13 +63,14 @@ describe("feedbackRecipients", () => {
     else process.env.FEEDBACK_RECIPIENTS = prev
   })
 
-  it("defaults to the three team addresses", () => {
+  it("defaults to the four team addresses", () => {
     delete process.env.FEEDBACK_RECIPIENTS
     expect(feedbackRecipients()).toEqual(DEFAULT_FEEDBACK_RECIPIENTS)
     expect(DEFAULT_FEEDBACK_RECIPIENTS).toEqual([
       "stephen@authordigitallabs.com",
       "rachael@authordigitallabs.com",
       "developer@packaginggeneral.com",
+      "hello@packaginggeneral.com",
     ])
   })
 
