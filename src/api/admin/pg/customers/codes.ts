@@ -31,6 +31,18 @@ export function checkoutDetailsOf(metadata: unknown): CheckoutDetails {
   }
 }
 
+/** The phone a customer gave on an order: the checkout contact phone, else
+ *  the delivery address's phone. Fallback for the customer record's own
+ *  `phone`, which a guest checkout never fills (client asked for the phone
+ *  on the Customers table, 2026-10-12). */
+export function orderPhoneOf(order: {
+  metadata?: unknown
+  shipping_address?: { phone?: string | null } | null
+}): string | null {
+  const m = (order.metadata ?? {}) as Record<string, unknown>
+  return text(m.contact_phone) ?? text(order.shipping_address?.phone)
+}
+
 export function codeInput(
   customer: {
     email: string

@@ -9,6 +9,7 @@ import {
   checkoutDetailsOf,
   codeInput,
   ensureCustomerCodes,
+  orderPhoneOf,
   type CheckoutDetails,
 } from "./codes"
 import { foldCustomersByEmail } from "./fold"
@@ -147,7 +148,14 @@ export async function GET(
   const { data: orders, metadata: orderMeta } = customers.length
     ? await query.graph({
         entity: "order",
-        fields: ["id", "customer_id", "status", "metadata"],
+        fields: [
+          "id",
+          "customer_id",
+          "status",
+          "metadata",
+          // Phone fallback for guest records (see ./codes.ts orderPhoneOf).
+          "shipping_address.phone",
+        ],
         filters: { customer_id: customers.map((c) => c.id) },
         pagination: {
           skip: 0,
@@ -178,11 +186,18 @@ export async function GET(
   // EARLIEST order: the scan is newest-first, so the last write wins. Only
   // read when a customer gets their Customer ID (see ./codes.ts).
   const checkoutByCustomer = new Map<string, CheckoutDetails>()
+  // The phone on each customer's NEWEST order that has one (first write wins
+  // on a newest-first scan), for rows whose customer record has no phone.
+  const orderPhoneByCustomer = new Map<string, string>()
   for (const o of orders) {
     if (o.customer_id) {
       const details = checkoutDetailsOf(o.metadata)
       if (details.company || details.contact_person) {
         checkoutByCustomer.set(o.customer_id, details)
+      }
+      const phone = orderPhoneOf(o as Parameters<typeof orderPhoneOf>[0])
+      if (phone && !orderPhoneByCustomer.has(o.customer_id)) {
+        orderPhoneByCustomer.set(o.customer_id, phone)
       }
     }
     if (!o.customer_id || o.status === "canceled") continue
@@ -221,6 +236,10 @@ export async function GET(
   )
   const rows = folded.map((row) => ({
     ...row,
+    phone:
+      row.phone ??
+      row.customer_ids.map((id) => orderPhoneByCustomer.get(id)).find(Boolean) ??
+      null,
     customer_code: row.email ? codes.get(row.email.trim().toLowerCase()) ?? null : null,
   }))
 

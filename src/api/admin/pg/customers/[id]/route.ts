@@ -3,7 +3,12 @@ import type {
   MedusaResponse,
 } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
-import { checkoutDetailsOf, codeInput, ensureCustomerCodes } from "../codes"
+import {
+  checkoutDetailsOf,
+  codeInput,
+  ensureCustomerCodes,
+  orderPhoneOf,
+} from "../codes"
 import { ORDER_OPS_MODULE } from "../../../../../modules/order-ops"
 import type { OrderStage } from "../../../../../modules/order-ops/models/order-assignment"
 import type OrderOpsModuleService from "../../../../../modules/order-ops/service"
@@ -103,6 +108,8 @@ export async function GET(
       "total",
       // Checkout company / contact person, for the Customer ID's letters.
       "metadata",
+      // Phone fallback when the customer record has none (../codes.ts).
+      "shipping_address.phone",
       "items.title",
       "items.product_title",
       "items.variant_title",
@@ -214,7 +221,11 @@ export async function GET(
       first_name: customer.first_name ?? null,
       last_name: customer.last_name ?? null,
       email: customer.email ?? null,
-      phone: customer.phone ?? null,
+      // Same rule as the list: the record's phone, else the newest order's.
+      phone:
+        customer.phone ||
+        orders.map((o) => orderPhoneOf(o as Parameters<typeof orderPhoneOf>[0])).find(Boolean) ||
+        null,
       company: customer.company_name ?? null,
       // The Account column's source of truth: Medusa sets this false for a
       // customer record created by a guest checkout, true once they register.
