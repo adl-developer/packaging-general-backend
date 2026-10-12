@@ -6,8 +6,10 @@ import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import {
   checkoutDetailsOf,
   codeInput,
+  CHECKOUT_CONTACT_FIELDS,
+  checkoutContactOf,
   ensureCustomerCodes,
-  orderPhoneOf,
+  type CheckoutSource,
 } from "../codes"
 import { ORDER_OPS_MODULE } from "../../../../../modules/order-ops"
 import type { OrderStage } from "../../../../../modules/order-ops/models/order-assignment"
@@ -106,10 +108,9 @@ export async function GET(
       "email",
       "currency_code",
       "total",
-      // Checkout company / contact person, for the Customer ID's letters.
-      "metadata",
-      // Phone fallback when the customer record has none (../codes.ts).
-      "shipping_address.phone",
+      // Checkout company / contact person (the Customer ID's letters), and
+      // the name / phone fallback when the record has none (../codes.ts).
+      ...CHECKOUT_CONTACT_FIELDS,
       "items.title",
       "items.product_title",
       "items.variant_title",
@@ -186,10 +187,23 @@ export async function GET(
   const lastOrderAt = counted[0]?.created_at ?? null
   const firstOrderAt = counted[counted.length - 1]?.created_at ?? null
 
-  const name =
-    [customer.first_name, customer.last_name].filter(Boolean).join(" ") ||
-    customer.email ||
-    "Unnamed customer"
+  // Same fallback as the list: a guest record has no name / phone of its own,
+  // so use what they typed at checkout, orders first, then carts (a guest who
+  // never completed an order).
+  const recordName = [customer.first_name, customer.last_name]
+    .filter(Boolean)
+    .join(" ")
+  let contact = checkoutContactOf(orders as CheckoutSource[])
+  if ((!recordName && !contact.name) || (!customer.phone && !contact.phone)) {
+    const { data: carts } = await query.graph({
+      entity: "cart",
+      fields: ["id", ...CHECKOUT_CONTACT_FIELDS],
+      filters: { customer_id: customerIds },
+      pagination: { skip: 0, take: 50, order: { updated_at: "DESC" } },
+    })
+    contact = checkoutContactOf([...(orders as CheckoutSource[]), ...(carts as CheckoutSource[])])
+  }
+  const name = recordName || contact.name || customer.email || "Unnamed customer"
 
   // Admin-only Customer ID (2026-10-06): the one the list already assigned,
   // or a new one from this record + the earliest order's checkout details.
@@ -222,10 +236,7 @@ export async function GET(
       last_name: customer.last_name ?? null,
       email: customer.email ?? null,
       // Same rule as the list: the record's phone, else the newest order's.
-      phone:
-        customer.phone ||
-        orders.map((o) => orderPhoneOf(o as Parameters<typeof orderPhoneOf>[0])).find(Boolean) ||
-        null,
+      phone: customer.phone || contact.phone,
       company: customer.company_name ?? null,
       // The Account column's source of truth: Medusa sets this false for a
       // customer record created by a guest checkout, true once they register.

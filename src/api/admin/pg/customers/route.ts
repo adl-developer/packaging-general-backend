@@ -8,9 +8,11 @@ import type OrderOpsModuleService from "../../../../modules/order-ops/service"
 import {
   checkoutDetailsOf,
   codeInput,
+  CHECKOUT_CONTACT_FIELDS,
+  checkoutContactOf,
   ensureCustomerCodes,
-  orderPhoneOf,
   type CheckoutDetails,
+  type CheckoutSource,
 } from "./codes"
 import { foldCustomersByEmail } from "./fold"
 
@@ -152,9 +154,8 @@ export async function GET(
           "id",
           "customer_id",
           "status",
-          "metadata",
-          // Phone fallback for guest records (see ./codes.ts orderPhoneOf).
-          "shipping_address.phone",
+          // Also the name / phone fallback for guest records (./codes.ts).
+          ...CHECKOUT_CONTACT_FIELDS,
         ],
         filters: { customer_id: customers.map((c) => c.id) },
         pagination: {
@@ -186,19 +187,18 @@ export async function GET(
   // EARLIEST order: the scan is newest-first, so the last write wins. Only
   // read when a customer gets their Customer ID (see ./codes.ts).
   const checkoutByCustomer = new Map<string, CheckoutDetails>()
-  // The phone on each customer's NEWEST order that has one (first write wins
-  // on a newest-first scan), for rows whose customer record has no phone.
-  const orderPhoneByCustomer = new Map<string, string>()
+  // Each customer's orders, newest first: where a guest row's name and phone
+  // come from when the customer record has none.
+  const sourcesByCustomer = new Map<string, CheckoutSource[]>()
   for (const o of orders) {
     if (o.customer_id) {
       const details = checkoutDetailsOf(o.metadata)
       if (details.company || details.contact_person) {
         checkoutByCustomer.set(o.customer_id, details)
       }
-      const phone = orderPhoneOf(o as Parameters<typeof orderPhoneOf>[0])
-      if (phone && !orderPhoneByCustomer.has(o.customer_id)) {
-        orderPhoneByCustomer.set(o.customer_id, phone)
-      }
+      const list = sourcesByCustomer.get(o.customer_id) ?? []
+      list.push(o as CheckoutSource)
+      sourcesByCustomer.set(o.customer_id, list)
     }
     if (!o.customer_id || o.status === "canceled") continue
     orderCounts.set(o.customer_id, (orderCounts.get(o.customer_id) ?? 0) + 1)
@@ -234,14 +234,44 @@ export async function GET(
         )
       })
   )
-  const rows = folded.map((row) => ({
-    ...row,
-    phone:
-      row.phone ??
-      row.customer_ids.map((id) => orderPhoneByCustomer.get(id)).find(Boolean) ??
-      null,
-    customer_code: row.email ? codes.get(row.email.trim().toLowerCase()) ?? null : null,
-  }))
+  // A guest who never placed an order (abandoned checkout) still left a name
+  // and phone on their CART. Read carts only for rows the orders didn't fill.
+  const isUnnamed = (row: (typeof folded)[number]) =>
+    row.name === row.email || row.name === "Unnamed customer"
+  const contactOf = (row: (typeof folded)[number]) =>
+    checkoutContactOf(row.customer_ids.flatMap((id) => sourcesByCustomer.get(id) ?? []))
+  const cartIds = folded
+    .filter((row) => {
+      const c = contactOf(row)
+      return (isUnnamed(row) && !c.name) || (!row.phone && !c.phone)
+    })
+    .flatMap((row) => row.customer_ids)
+  if (cartIds.length) {
+    const { data: carts } = await query.graph({
+      entity: "cart",
+      fields: ["id", "customer_id", ...CHECKOUT_CONTACT_FIELDS],
+      filters: { customer_id: cartIds },
+      pagination: { skip: 0, take: ORDER_SCAN_CAP, order: { updated_at: "DESC" } },
+    })
+    // Appended AFTER the orders: an order is what the customer finally
+    // confirmed, a cart may be a half-filled draft.
+    for (const cart of carts) {
+      if (!cart.customer_id) continue
+      const list = sourcesByCustomer.get(cart.customer_id) ?? []
+      list.push(cart as CheckoutSource)
+      sourcesByCustomer.set(cart.customer_id, list)
+    }
+  }
+
+  const rows = folded.map((row) => {
+    const contact = contactOf(row)
+    return {
+      ...row,
+      name: isUnnamed(row) ? contact.name ?? row.name : row.name,
+      phone: row.phone ?? contact.phone,
+      customer_code: row.email ? codes.get(row.email.trim().toLowerCase()) ?? null : null,
+    }
+  })
 
   // `total_customers` counts PEOPLE. When the scan saw every record (the
   // common case — CUSTOMER_SCAN_CAP is 1000), the folded row count is exact.

@@ -64,6 +64,8 @@ describe("GET /admin/pg/customers/:id — same-email siblings", () => {
           metadata: { count: 2 },
         }
       }
+      // No phone on the record or orders → the cart fallback is read.
+      if (cfg.entity === "cart") return { data: [] }
       throw new Error(`unexpected entity ${cfg.entity}`)
     })
 
