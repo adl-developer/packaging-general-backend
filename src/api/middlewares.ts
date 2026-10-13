@@ -29,9 +29,11 @@ import { archivedVariantGuardMiddlewares } from "./utils/archived-variant-guard"
 import { createRateLimiter } from "./utils/rate-limit";
 import { rejectRevokedTokens } from "./utils/token-denylist";
 import { staffOnlyIdentityGuardMiddlewares } from "./utils/staff-only-identity-guard";
+import { shouldReportToSentry } from "../utils/sentry-filter";
 
-// Wrap Medusa's default error handler so every unhandled API error is reported
-// to Sentry, then handled exactly as before. captureException is a no-op when
+// Wrap Medusa's default error handler so unhandled API errors are reported to
+// Sentry (minus routine client refusals, see utils/sentry-filter.ts), then
+// handled exactly as before. captureException is a no-op when
 // Sentry isn't initialized (no SENTRY_DSN), so this is safe in dev/CI too.
 const originalErrorHandler = errorHandler();
 
@@ -231,7 +233,11 @@ export default defineMiddlewares({
     res: MedusaResponse,
     next: MedusaNextFunction
   ) => {
-    Sentry.captureException(error);
+    // Routine client refusals (wrong password, not found, validation) stay out
+    // of Sentry so real failures stand out — see utils/sentry-filter.ts.
+    if (shouldReportToSentry(error, req.originalUrl ?? req.path)) {
+      Sentry.captureException(error);
+    }
     return originalErrorHandler(error, req, res, next);
   },
 });
