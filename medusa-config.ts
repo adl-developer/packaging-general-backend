@@ -321,6 +321,11 @@ module.exports = defineConfig({
     // Advisory layer only — does not drive Medusa's native order state.
     { resolve: "./src/modules/order-ops" },
 
+    // ── Stock history: one row per change to an inventory level ──────────
+    // Written by our stock routes, the fulfilment subscriber and the hourly
+    // reconcile job; read by the Inventory screen's History dialog.
+    { resolve: "./src/modules/stock-ledger" },
+
     // ── Fulfillment: manual + Yango Delivery ─────────────────────────────
     // Provider ids resolve to `${identifier}_${id}`:
     //   manual_manual  (built-in, kept for Store Pickup / admin overrides)

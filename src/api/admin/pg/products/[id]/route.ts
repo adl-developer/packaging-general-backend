@@ -36,7 +36,8 @@ import {
   VARIANT_IN_USE_MESSAGE,
   type ImpactReport,
 } from "./variant-impact"
-import { seedStockLevels, setVariantStock } from "../stock-levels"
+import { StaleStockError } from "../../../../../utils/stock-ledger"
+import { adjustVariantStock, seedStockLevels } from "../stock-levels"
 import {
   ARCHIVE_ONLY_ACTIVE_VARIANT_MESSAGE,
   ARCHIVED_PRODUCT_EDIT_MESSAGE,
@@ -197,6 +198,19 @@ export async function POST(
     res.status(409).json({
       message:
         "This product changed since the form was opened. Reload and try again.",
+    })
+    return
+  }
+  // A stock change typed against a figure that has since moved (an order was
+  // dispatched while the page was open) is refused BEFORE anything is written,
+  // so prices/SKUs never save half-way. 2026-10-15.
+  if (match.staleStock.length) {
+    const s = match.staleStock[0]
+    const n = new Intl.NumberFormat("en-GH")
+    res.status(409).json({
+      code: "stock_changed",
+      message: `Stock for ${s.label} is now ${n.format(s.current)}, not ${n.format(s.seen)} as this page shows (an order may have been dispatched). Nothing was saved. Reload the page and enter your change again.`,
+      stale: match.staleStock,
     })
     return
   }
@@ -579,19 +593,30 @@ export async function POST(
       await seedStockLevels(
         req.scope,
         createdVariants ?? [],
-        stockBySku(match.addedVariants)
+        stockBySku(match.addedVariants),
+        actor
       )
     }
   }
 
-  // ── Stock on surviving variants ────────────────────────────────────────
-  // Only rows whose figure CHANGED since the form opened (`stockWrites`);
-  // an untouched row writes nothing, so a save cannot undo an adjustment the
-  // Inventory screen made meanwhile. Absolute, not a delta — the operator
-  // typed the number they can see on the shelf.
-  for (const write of match.stockWrites) {
-    if (frozen.has(write.id)) continue
-    await setVariantStock(req.scope, write.id, write.stock)
+  // ── Stock changes on surviving variants (2026-10-15) ───────────────────
+  // RELATIVE only, never a total: typing a total replaced stock that sales
+  // had already reduced. Each change re-checks the figure the page showed at
+  // write time and lands in the stock history with who made it.
+  for (const adj of match.stockAdjustments) {
+    if (frozen.has(adj.id)) continue
+    try {
+      await adjustVariantStock(req.scope, adj.id, adj.delta, adj.seen, actor)
+    } catch (e) {
+      if (e instanceof StaleStockError) {
+        res.status(409).json({
+          code: "stock_changed",
+          message: `Saved, but stock for ${adj.label} was not changed: it became ${new Intl.NumberFormat("en-GH").format(e.current)} while saving. Reload the page and enter the stock change again.`,
+        })
+        return
+      }
+      throw e
+    }
   }
 
   res.json({

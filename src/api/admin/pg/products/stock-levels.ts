@@ -1,25 +1,33 @@
 import type { MedusaContainer } from "@medusajs/framework/types"
-import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { createInventoryLevelsWorkflow } from "@medusajs/medusa/core-flows"
+import {
+  type Actor,
+  adjustStock,
+  recordMovements,
+} from "../../../../utils/stock-ledger"
 import {
   VariantNotStockManagedError,
   resolveVariantInventory,
 } from "../inventory/resolve"
 
 /**
- * Stock writes the product form makes. The form carries an optional `stock`
- * per variant (see `VariantInputV2.stock`); Medusa has no such variant field,
- * so it is written here to the variant's inventory LEVEL at the warehouse —
- * the same `stocked_quantity` the Inventory screen shows and adjusts.
+ * Stock writes the product form makes, both recorded in the stock history.
  *
- * Both helpers are I/O around the inventory module and are exercised against
- * a running backend, not unit-tested; the pure decisions (which rows changed,
- * what a missing value means) live in `product-form.ts` and are.
+ * - CREATE: a new variant gets a level at its OPENING stock (`seedStockLevels`).
+ * - EDIT:   an existing variant's stock only ever changes BY an amount
+ *           (`adjustVariantStock`). Until 2026-10-15 the form SET a total here,
+ *           and opening figures typed in after sales had been deducted erased
+ *           those sales.
+ *
+ * Both are I/O around the inventory module; the pure decisions (which rows,
+ * what a missing value means, stale detection) live in `product-form.ts`.
  */
 
 /**
  * Levels at the Accra warehouse for variants that were JUST CREATED, each at
- * the quantity the form gave it (0 when omitted — see `stockBySku`).
+ * the quantity the form gave it (0 when omitted — see `stockBySku`), recorded
+ * as "opening" in the stock history.
  *
  * Without a level row a variant has no inventory record at all and the
  * Inventory screen simply omits it — indistinguishable from the product
@@ -29,7 +37,8 @@ import {
 export async function seedStockLevels(
   scope: MedusaContainer,
   variants: { id?: string; sku?: string | null }[],
-  stockBySku: Map<string, number>
+  stockBySku: Map<string, number>,
+  actor?: Actor | null
 ): Promise<void> {
   try {
     const query = scope.resolve(ContainerRegistrationKeys.QUERY)
@@ -49,15 +58,28 @@ export async function seedStockLevels(
     })
     if (!items.length) return
 
+    const levels = items.map((i) => ({
+      inventory_item_id: i.id,
+      location_id: location.id,
+      stocked_quantity: stockBySku.get(i.sku ?? "") ?? 0,
+    }))
     await createInventoryLevelsWorkflow(scope).run({
-      input: {
-        inventory_levels: items.map((i) => ({
-          inventory_item_id: i.id,
-          location_id: location.id,
-          stocked_quantity: stockBySku.get(i.sku ?? "") ?? 0,
-        })),
-      },
+      input: { inventory_levels: levels },
     })
+    await recordMovements(
+      scope,
+      levels.map((l, n) => ({
+        inventory_item_id: l.inventory_item_id,
+        location_id: l.location_id,
+        sku: items[n].sku ?? null,
+        kind: "opening" as const,
+        change: l.stocked_quantity,
+        stocked_after: l.stocked_quantity,
+        note: "Opening stock (product form)",
+        actor_id: actor?.id ?? null,
+        actor_name: actor?.name ?? null,
+      }))
+    )
   } catch (e) {
     const logger = scope.resolve(ContainerRegistrationKeys.LOGGER)
     logger.warn(
@@ -69,52 +91,35 @@ export async function seedStockLevels(
 }
 
 /**
- * Set an EXISTING variant's stocked quantity to an absolute figure.
- *
- * ⚠ NOT ATOMIC, same caveat as the Inventory screen's delta route: Medusa
- * exposes no increment, so this reads the level then writes it. The form only
- * asks for this on rows whose value CHANGED since it opened (`stockWrites`),
- * which keeps an untouched row from clobbering an adjustment made on the
- * Inventory screen meanwhile.
+ * Change an EXISTING variant's stock BY `delta` (signed), refusing with
+ * StaleStockError if the level is no longer `seen` - the figure the page
+ * showed. Relative and atomic, floored at zero, recorded in the history.
  *
  * A variant with no inventory item is skipped, not failed: the form never
- * prefilled it (its `stock` came back undefined), so a value for it can only
- * be deploy skew or a stale form.
+ * prefilled it, so a change for it can only be deploy skew or a stale form.
  */
-export async function setVariantStock(
+export async function adjustVariantStock(
   scope: MedusaContainer,
   variantId: string,
-  stock: number
+  delta: number,
+  seen: number,
+  actor?: Actor | null
 ): Promise<void> {
-  let target: { inventoryItemId: string; locationId: string }
+  let target: { inventoryItemId: string; locationId: string; sku: string | null }
   try {
     target = await resolveVariantInventory(scope, variantId)
   } catch (e) {
     if (e instanceof VariantNotStockManagedError) return
     throw e
   }
-  const inventory = scope.resolve(Modules.INVENTORY)
-  const levels = await inventory.listInventoryLevels({
-    inventory_item_id: target.inventoryItemId,
-    location_id: target.locationId,
+  await adjustStock(scope, {
+    inventoryItemId: target.inventoryItemId,
+    locationId: target.locationId,
+    delta,
+    expectedBefore: seen,
+    kind: "adjustment",
+    note: "Product page",
+    actor: actor ?? null,
+    sku: target.sku,
   })
-  const level = levels?.[0]
-  if (!level) {
-    await inventory.createInventoryLevels([
-      {
-        inventory_item_id: target.inventoryItemId,
-        location_id: target.locationId,
-        stocked_quantity: stock,
-      },
-    ])
-    return
-  }
-  await inventory.updateInventoryLevels([
-    {
-      id: level.id,
-      inventory_item_id: target.inventoryItemId,
-      location_id: target.locationId,
-      stocked_quantity: stock,
-    },
-  ])
 }

@@ -41,6 +41,8 @@ type Reservation = {
   location_id: string
   quantity: unknown
   line_item_id?: string | null
+  /** The staff hold's reason, as typed in Reserve. */
+  description?: string | null
   metadata?: Record<string, unknown> | null
   deleted_at?: Date | string | null
 }

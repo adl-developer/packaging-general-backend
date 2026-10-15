@@ -84,6 +84,10 @@ export type VariantInput = {
   weight?: number
   /** Stocked units — see `VariantInputV2.stock`. */
   stock?: number
+  /** Edit only — see `VariantInputV2.stock_adjustment`. */
+  stock_adjustment?: number
+  /** Edit only — see `VariantInputV2.stock_seen`. */
+  stock_seen?: number
 }
 
 /** A tier as the form submits it — `label` and `maxQuantity` may be blank;
@@ -229,6 +233,22 @@ export function validateProductForm(
         "variants",
         `Variant "${v.sku ?? ""}" stock must be a whole number of 0 or more.`
       )
+    }
+    // A stock CHANGE (existing variants, 2026-10-15) is a signed whole number
+    // and must carry the figure the page showed, so a stale page is caught.
+    const adj = v.stock_adjustment
+    if (adj !== undefined) {
+      if (typeof adj !== "number" || !Number.isInteger(adj)) {
+        push(
+          "variants",
+          `Variant "${v.sku ?? ""}" stock change must be a whole number (use - to remove).`
+        )
+      } else if (adj !== 0 && !isValidStockUnits(v.stock_seen)) {
+        push(
+          "variants",
+          `Variant "${v.sku ?? ""}" stock change is missing the stock it was based on. Reload the page and try again.`
+        )
+      }
     }
   }
 
@@ -1030,12 +1050,18 @@ export type VariantMatch = {
    */
   removedVariants: { id?: string; label: string }[]
   /**
-   * Matched rows whose SUBMITTED stock differs from the stored figure, with
-   * the absolute quantity to write. A row that omitted `stock`, or sent the
-   * same number it was prefilled with, is not here — the Inventory screen may
-   * have moved it since the form opened, and a no-op save must not undo that.
+   * Stock CHANGES for matched rows (2026-10-15): a signed delta plus the
+   * figure the page showed. Applied relatively and recorded in the stock
+   * history. An existing variant's stock is never SET to a total any more —
+   * typing a total replaced stock that sales had already reduced.
    */
-  stockWrites: { id: string; stock: number }[]
+  stockAdjustments: { id: string; label: string; delta: number; seen: number }[]
+  /**
+   * Rows where the page's figure no longer matches the stock now: a change
+   * typed against a moved level, or an older page still sending an absolute
+   * `stock` that differs. The route refuses the whole save before writing.
+   */
+  staleStock: { label: string; seen: number; current: number }[]
 }
 
 /**
@@ -1094,7 +1120,8 @@ export function matchVariants(
   const added: string[] = []
   const addedVariants: VariantInputV2[] = []
   const unresolved: string[] = []
-  const stockWrites: { id: string; stock: number }[] = []
+  const stockAdjustments: VariantMatch["stockAdjustments"] = []
+  const staleStock: VariantMatch["staleStock"] = []
 
   for (const raw of submitted) {
     const v = normalizeVariant(raw)
@@ -1116,8 +1143,20 @@ export function matchVariants(
       price: v.price,
       ...(v.weight !== undefined ? { weight: v.weight } : {}),
     })
-    if (v.stock !== undefined && v.stock !== match.stock) {
-      stockWrites.push({ id: match.id, stock: v.stock })
+    // `match.stock` is the level NOW (toProductForm reads it at save time).
+    const current = match.stock
+    if (current !== undefined) {
+      if (v.stock_adjustment !== undefined && v.stock_adjustment !== 0) {
+        const seen = v.stock_seen as number // validated present when non-zero
+        if (seen !== current) {
+          staleStock.push({ label: match.label, seen, current })
+        } else {
+          stockAdjustments.push({ id: match.id, label: match.label, delta: v.stock_adjustment, seen })
+        }
+      } else if (v.stock !== undefined && v.stock !== current) {
+        // An older page sending a total: never written, refused as stale.
+        staleStock.push({ label: match.label, seen: v.stock, current })
+      }
     }
   }
 
@@ -1133,7 +1172,8 @@ export function matchVariants(
     unresolved,
     removed: removedVariants.map((p) => p.label),
     removedVariants,
-    stockWrites,
+    stockAdjustments,
+    staleStock,
   }
 }
 

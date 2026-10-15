@@ -2,69 +2,60 @@ import type {
   AuthenticatedMedusaRequest,
   MedusaResponse,
 } from "@medusajs/framework/http"
-import { Modules } from "@medusajs/framework/utils"
+import { StaleStockError, adjustStock } from "../../../../../../utils/stock-ledger"
+import { resolveActor } from "../../../helpers"
 import { resolveVariantInventory } from "../../resolve"
-import { applyDelta, parseDelta } from "../../stock-delta"
+import { parseDelta, parseExpectedStock, parseStockNote } from "../../stock-delta"
 
 /**
- * Adjust a variant's stock by a signed delta.
+ * Adjust a variant's stock by a signed delta (Inventory -> Add Stock).
  *
- * ⚠ NOT ATOMIC. Medusa's inventory module exposes no increment operation —
- * only an absolute stocked_quantity — so this reads then writes. Two staff
- * adjusting the same variant in the same instant can lose one write. Accepted
- * for a small team; the re-read immediately before the write keeps the window
- * as small as it can be without a lock.
+ * Relative and atomic (Medusa's adjustInventory), floored at zero, and written
+ * to the stock history with who did it and the optional reason. When the page
+ * sends `expected_stock` (the figure it showed), a level that has moved since
+ * is refused with 409 instead of applied on top of a number nobody saw.
  */
 export async function POST(
   req: AuthenticatedMedusaRequest,
   res: MedusaResponse
 ) {
-  const delta = parseDelta((req.body ?? {}) as Record<string, unknown>)
+  const body = (req.body ?? {}) as Record<string, unknown>
+  const delta = parseDelta(body)
   if (delta === undefined) {
-    res.status(400).json({
-      message: "delta must be a non-zero whole number.",
-    })
+    res.status(400).json({ message: "delta must be a non-zero whole number." })
+    return
+  }
+  const expected = parseExpectedStock(body)
+  if (expected === null) {
+    res.status(400).json({ message: "expected_stock must be a whole number of 0 or more." })
     return
   }
 
-  const { inventoryItemId, locationId } = await resolveVariantInventory(
+  const { inventoryItemId, locationId, sku } = await resolveVariantInventory(
     req.scope,
     req.params.variantId
   )
-  const inventory = req.scope.resolve(Modules.INVENTORY)
-
-  const levels = await inventory.listInventoryLevels({
-    inventory_item_id: inventoryItemId,
-    location_id: locationId,
-  })
-  const level = levels?.[0]
-
-  let stockedQuantity: number
-  if (!level) {
-    // No level at this location yet — create one. A negative first adjustment
-    // clamps to 0 via applyDelta.
-    stockedQuantity = applyDelta(0, delta)
-    await inventory.createInventoryLevels([
-      {
-        inventory_item_id: inventoryItemId,
-        location_id: locationId,
-        stocked_quantity: stockedQuantity,
-      },
-    ])
-  } else {
-    stockedQuantity = applyDelta(Number(level.stocked_quantity ?? 0), delta)
-    // inventory_item_id and location_id are REQUIRED on UpdateInventoryLevelInput
-    // (not just id) per the installed @medusajs/types — omitting them fails
-    // to compile.
-    await inventory.updateInventoryLevels([
-      {
-        id: level.id,
-        inventory_item_id: inventoryItemId,
-        location_id: locationId,
-        stocked_quantity: stockedQuantity,
-      },
-    ])
+  try {
+    const { after } = await adjustStock(req.scope, {
+      inventoryItemId,
+      locationId,
+      delta,
+      expectedBefore: expected,
+      kind: "adjustment",
+      note: parseStockNote(body),
+      actor: await resolveActor(req),
+      sku,
+    })
+    res.json({ variant_id: req.params.variantId, stocked_quantity: after })
+  } catch (e) {
+    if (e instanceof StaleStockError) {
+      res.status(409).json({
+        code: "stock_changed",
+        message: `Stock is now ${new Intl.NumberFormat("en-GH").format(e.current)}, not ${new Intl.NumberFormat("en-GH").format(e.seen)} as shown (an order may have been dispatched). Nothing was changed. Close this and try again.`,
+        stocked_quantity: e.current,
+      })
+      return
+    }
+    throw e
   }
-
-  res.json({ variant_id: req.params.variantId, stocked_quantity: stockedQuantity })
 }

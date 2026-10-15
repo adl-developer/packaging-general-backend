@@ -1181,6 +1181,39 @@ describe("validateProductForm — stock", () => {
   })
 })
 
+describe("validateProductForm — stock change (existing variants, 2026-10-15)", () => {
+  const withChange = (extra: Record<string, unknown>) =>
+    base({
+      variants: [
+        { size: "Small", sku: "PG-T-001", price: 12.5, weight: 400, ...extra } as VariantInput,
+      ],
+    })
+
+  it("accepts a signed change with the figure it was based on", () => {
+    expect(validateProductForm(withChange({ stock_adjustment: -20, stock_seen: 1890 }))).toEqual([])
+    expect(validateProductForm(withChange({ stock_adjustment: 15, stock_seen: 0 }))).toEqual([])
+  })
+
+  it("accepts a zero change without a base figure (nothing to apply)", () => {
+    expect(validateProductForm(withChange({ stock_adjustment: 0 }))).toEqual([])
+  })
+
+  it.each([2.5, "5", NaN])("rejects %p as a stock change", (adj) => {
+    expect(validateProductForm(withChange({ stock_adjustment: adj, stock_seen: 10 }))).toContainEqual({
+      field: "variants",
+      message: 'Variant "PG-T-001" stock change must be a whole number (use - to remove).',
+    })
+  })
+
+  it("rejects a change missing the figure the page showed", () => {
+    expect(validateProductForm(withChange({ stock_adjustment: 5 }))).toContainEqual({
+      field: "variants",
+      message:
+        'Variant "PG-T-001" stock change is missing the stock it was based on. Reload the page and try again.',
+    })
+  })
+})
+
 describe("toProductForm — stock", () => {
   it("prefills each variant with its stocked quantity at the warehouse", () => {
     const raw = legacyRawProduct()
@@ -1204,25 +1237,45 @@ describe("matchVariants — stock", () => {
     variantIds: { [key]: "var_1" },
   }
 
-  it("plans a stock write only for a matched row whose stock changed", () => {
+  // 2026-10-15: an existing variant's stock only ever CHANGES BY an amount.
+  // Typing a total replaced stock that sales had already reduced.
+  it("plans a relative adjustment carrying the figure the page showed", () => {
     const match = matchVariants(
+      [{ options: { Size: "24mm" }, sku: "A", price: 8, weight: 100, stock_adjustment: -5, stock_seen: 50 }],
+      stored
+    )
+    expect(match.stockAdjustments).toEqual([{ id: "var_1", label: "24mm", delta: -5, seen: 50 }])
+    expect(match.staleStock).toEqual([])
+  })
+
+  it("flags a stale page: the adjustment was typed against a figure that has since moved", () => {
+    const match = matchVariants(
+      [{ options: { Size: "24mm" }, sku: "A", price: 8, weight: 100, stock_adjustment: 10, stock_seen: 60 }],
+      stored
+    )
+    expect(match.staleStock).toEqual([{ label: "24mm", seen: 60, current: 50 }])
+  })
+
+  it("never turns an absolute `stock` on an existing variant into a write", () => {
+    const changed = matchVariants(
       [{ options: { Size: "24mm" }, sku: "A", price: 8, weight: 100, stock: 75 }],
       stored
     )
-    expect(match.stockWrites).toEqual([{ id: "var_1", stock: 75 }])
+    expect(changed.stockAdjustments).toEqual([])
+    // An older page sending a total that no longer matches is refused as stale,
+    // not applied: this is exactly the overwrite that erased sales.
+    expect(changed.staleStock).toEqual([{ label: "24mm", seen: 75, current: 50 }])
   })
 
-  it("plans nothing when the stock is unchanged or omitted", () => {
-    const same = matchVariants(
-      [{ options: { Size: "24mm" }, sku: "A", price: 8, weight: 100, stock: 50 }],
-      stored
-    )
-    const omitted = matchVariants(
-      [{ options: { Size: "24mm" }, sku: "A", price: 8, weight: 100 }],
-      stored
-    )
-    expect(same.stockWrites).toEqual([])
-    expect(omitted.stockWrites).toEqual([])
+  it("plans nothing when stock is untouched (omitted, zero adjustment, or the same total)", () => {
+    for (const extra of [{}, { stock_adjustment: 0, stock_seen: 50 }, { stock: 50 }]) {
+      const match = matchVariants(
+        [{ options: { Size: "24mm" }, sku: "A", price: 8, weight: 100, ...extra }],
+        stored
+      )
+      expect(match.stockAdjustments).toEqual([])
+      expect(match.staleStock).toEqual([])
+    }
   })
 
   it("keeps `stock` off the variant update itself (it is not a Medusa variant field)", () => {

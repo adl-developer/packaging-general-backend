@@ -71,21 +71,24 @@ export class VariantNotStockManagedError extends MedusaError {
 export async function resolveVariantInventory(
   scope: MedusaContainer,
   variantId: string
-): Promise<{ inventoryItemId: string; locationId: string }> {
+): Promise<{ inventoryItemId: string; locationId: string; sku: string | null }> {
   const query = scope.resolve(ContainerRegistrationKeys.QUERY)
 
   const { data: variants } = await query.graph({
     entity: "product_variant",
     fields: [
       "id",
+      "sku",
       "inventory.id",
       "inventory.location_levels.location_id",
     ],
     filters: { id: variantId },
   })
 
-  const item = (variants?.[0] as { inventory?: { id: string; location_levels?: { location_id: string }[] }[] } | undefined)
-    ?.inventory?.[0]
+  const variant = variants?.[0] as
+    | { sku?: string | null; inventory?: { id: string; location_levels?: { location_id: string }[] }[] }
+    | undefined
+  const item = variant?.inventory?.[0]
   if (!item) {
     throw new VariantNotStockManagedError(variantId)
   }
@@ -112,7 +115,7 @@ export async function resolveVariantInventory(
     )
   }
 
-  return { inventoryItemId: item.id, locationId }
+  return { inventoryItemId: item.id, locationId, sku: variant?.sku ?? null }
 }
 
 export async function resolveProductVariantIds(

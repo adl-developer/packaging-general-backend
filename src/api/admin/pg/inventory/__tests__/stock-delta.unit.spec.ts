@@ -1,4 +1,38 @@
-import { applyDelta, parseDelta } from "../stock-delta"
+import {
+  applyDelta,
+  parseDelta,
+  parseExpectedStock,
+  parseStockNote,
+} from "../stock-delta"
+
+describe("parseExpectedStock", () => {
+  it("is undefined (no stale check) when the page sent none", () => {
+    expect(parseExpectedStock({ delta: 5 })).toBeUndefined()
+  })
+  it("accepts a whole number of 0 or more, number or string", () => {
+    expect(parseExpectedStock({ expected_stock: 1870 })).toBe(1870)
+    expect(parseExpectedStock({ expected_stock: "0" })).toBe(0)
+  })
+  it("is null (invalid) for negatives, fractions and junk", () => {
+    expect(parseExpectedStock({ expected_stock: -1 })).toBeNull()
+    expect(parseExpectedStock({ expected_stock: 2.5 })).toBeNull()
+    expect(parseExpectedStock({ expected_stock: "abc" })).toBeNull()
+  })
+})
+
+describe("parseStockNote", () => {
+  it("trims, and treats blank as no note", () => {
+    expect(parseStockNote({ note: "  Opening count  " })).toBe("Opening count")
+    expect(parseStockNote({ note: "   " })).toBeNull()
+    expect(parseStockNote({})).toBeNull()
+  })
+  it("caps a long note at 200 characters", () => {
+    expect(parseStockNote({ note: "x".repeat(500) })).toHaveLength(200)
+  })
+  it("ignores a non-string note", () => {
+    expect(parseStockNote({ note: 42 })).toBeNull()
+  })
+})
 
 describe("applyDelta", () => {
   it("adds stock", () => {

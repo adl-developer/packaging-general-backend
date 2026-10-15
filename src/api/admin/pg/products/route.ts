@@ -37,7 +37,7 @@ export async function POST(
   req: AuthenticatedMedusaRequest,
   res: MedusaResponse
 ) {
-  const { role } = await resolveActorRole(req)
+  const { actor, role } = await resolveActorRole(req)
   if (!roleAtLeast(role, "admin")) {
     res.status(403).json({ message: "Only an admin can create products." })
     return
@@ -131,7 +131,7 @@ export async function POST(
   // gave none — never the catalog's 1,000,000 placeholder. The storefront
   // hard-blocks add-to-cart at 0, so a product nobody stocked is correctly
   // unbuyable until someone enters a real figure here or on Inventory.
-  await seedStockLevels(req.scope, product?.variants ?? [], stockBySku(form.variants))
+  await seedStockLevels(req.scope, product?.variants ?? [], stockBySku(form.variants), actor)
 
   res.status(201).json({ id: product?.id, handle: product?.handle })
 }

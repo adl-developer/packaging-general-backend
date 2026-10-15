@@ -3,7 +3,8 @@ import type {
   MedusaResponse,
 } from "@medusajs/framework/http"
 import { Modules } from "@medusajs/framework/utils"
-import { applyDelta } from "../../../inventory/stock-delta"
+import { adjustStock } from "../../../../../../utils/stock-ledger"
+import { resolveActor } from "../../../helpers"
 import { closeReservation, guardStaffHold, loadReservation } from "../../close"
 
 /**
@@ -61,21 +62,19 @@ export async function POST(
   // No level at this location means there is no stocked quantity to deduct
   // from — the hold was placed against units that were never stocked (staff
   // holds are allowed to over-commit; see the reserve route). Closing it is
-  // still correct, and clamping at zero is what applyDelta already does.
+  // still correct. adjustStock is relative, floors at zero and records the
+  // deduction in the stock history.
   let stockedQuantity: number | null = null
   if (level && quantity > 0) {
-    stockedQuantity = applyDelta(Number(level.stocked_quantity ?? 0), -quantity)
-    // inventory_item_id and location_id are REQUIRED on
-    // UpdateInventoryLevelInput per the installed @medusajs/types, not just
-    // `id` — omitting them fails to compile.
-    await inventory.updateInventoryLevels([
-      {
-        id: level.id,
-        inventory_item_id: reservation.inventory_item_id,
-        location_id: reservation.location_id,
-        stocked_quantity: stockedQuantity,
-      },
-    ])
+    const { after } = await adjustStock(req.scope, {
+      inventoryItemId: reservation.inventory_item_id,
+      locationId: reservation.location_id,
+      delta: -quantity,
+      kind: "staff_hold_fulfilled",
+      note: reservation.description ?? null,
+      actor: await resolveActor(req),
+    })
+    stockedQuantity = after
   }
 
   await closeReservation(req, reservation, "fulfilled")

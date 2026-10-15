@@ -106,10 +106,16 @@ export type VariantInputV2 = {
    *  Required to save — order weight at checkout is the sum of
    *  `weight × quantity`, and from it the Yango vehicle class. */
   weight?: number;
-  /** Stocked quantity at the store's warehouse, whole units ≥ 0. Optional:
-   *  omitted means "leave stock alone" on an edit and 0 on a create. Not a
-   *  Medusa variant field — the routes write it to the inventory level. */
+  /** OPENING stock, whole units ≥ 0, for a variant being CREATED (0 when
+   *  omitted). On an existing variant it is never written (2026-10-15): typing
+   *  a total there replaced stock that sales had already reduced. */
   stock?: number;
+  /** Existing variants only: signed whole-unit change to apply (+ add,
+   *  − remove). Recorded in the stock history. */
+  stock_adjustment?: number;
+  /** Existing variants only: the stock figure the page SHOWED. The save is
+   *  refused if the level has moved since (a sale was dispatched meanwhile). */
+  stock_seen?: number;
 };
 
 /**
@@ -128,5 +134,7 @@ export function normalizeVariant(v: VariantInput | VariantInputV2): VariantInput
     price: v.price,
     ...(v.weight !== undefined ? { weight: v.weight } : {}),
     ...(v.stock !== undefined ? { stock: v.stock } : {}),
+    ...(v.stock_adjustment !== undefined ? { stock_adjustment: v.stock_adjustment } : {}),
+    ...(v.stock_seen !== undefined ? { stock_seen: v.stock_seen } : {}),
   };
 }
