@@ -1,5 +1,7 @@
 import { primaryFrontendUrl } from "../../../utils/frontend-url"
 import type { ChargeRow } from "../../../utils/charge-breakdown"
+import { businessHoursLines } from "../../../utils/business-hours-lines"
+import { defaultBusinessHours } from "../../../api/admin/pg/settings/site-content"
 /**
  * Branded responsive email layout for Packaging General.
  *
@@ -574,6 +576,34 @@ export function progressTracker(
     </table>`
 }
 
+/* ──────────────────────────── business hours ──────────────────────────── */
+
+/**
+ * The footer's hours are the admin's Settings → Business Hours, swapped in by
+ * `EmailModuleService.send()` (see `../business-hours-source.ts`). The layout
+ * itself prints the defaults between these markers, so anything that renders
+ * an email without sending it still shows sensible hours.
+ */
+const HOURS_START = "<!--pg-business-hours-->"
+const HOURS_END = "<!--/pg-business-hours-->"
+const DEFAULT_HOURS_LINES = businessHoursLines(defaultBusinessHours())
+
+function hoursHtml(lines: string[]): string {
+  return lines.map(escapeHtml).join(" · ")
+}
+
+/** Replace the footer's default hours with `lines`. No-op when the markers
+ *  are absent or there are no lines. */
+export function withBusinessHours(html: string, lines: string[]): string {
+  if (!lines.length) return html
+  const start = html.indexOf(HOURS_START)
+  const end = html.indexOf(HOURS_END, start + HOURS_START.length)
+  if (start < 0 || end < 0) return html
+  return (
+    html.slice(0, start + HOURS_START.length) + hoursHtml(lines) + html.slice(end)
+  )
+}
+
 /* ───────────────────────────── layout shell ───────────────────────────── */
 
 export function renderBrandedEmail(opts: BrandedEmailOptions): string {
@@ -657,7 +687,7 @@ export function renderBrandedEmail(opts: BrandedEmailOptions): string {
               </p>
               <div style="margin-top:28px;height:1px;line-height:1px;font-size:0;background:rgba(196,188,176,0.2);">&nbsp;</div>
               <p style="margin:24px 0 0 0;font-family:${FONT};font-size:11px;line-height:16px;letter-spacing:0.88px;text-transform:uppercase;color:${COLORS.line};">Business Hours</p>
-              <p style="margin:4px 0 0 0;font-family:${FONT};font-size:12px;line-height:20px;color:${COLORS.muted};">Mon – Fri: 8:00 AM – 6:00 PM (GMT) · Sat: 9:00 AM – 2:00 PM (GMT)</p>
+              <p style="margin:4px 0 0 0;font-family:${FONT};font-size:12px;line-height:20px;color:${COLORS.muted};">${HOURS_START}${hoursHtml(DEFAULT_HOURS_LINES)}${HOURS_END}</p>
               <div style="margin-top:24px;height:1px;line-height:1px;font-size:0;background:rgba(196,188,176,0.2);">&nbsp;</div>
               <p style="margin:20px 0 0 0;font-family:${FONT};font-size:11px;line-height:16px;color:${COLORS.muted};">
                 <a href="${escapeAttr(site)}/terms" style="color:${COLORS.muted};text-decoration:none;">Terms &amp; Conditions</a><span style="color:rgba(122,117,117,0.4);">&nbsp;·&nbsp;</span><a href="${escapeAttr(site)}/privacy" style="color:${COLORS.muted};text-decoration:none;">Privacy Policy</a>

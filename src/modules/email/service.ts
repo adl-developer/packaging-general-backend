@@ -2,6 +2,8 @@ import { Logger } from "@medusajs/framework/types"
 import nodemailer, { Transporter, TransportOptions } from "nodemailer"
 
 import type { AlertRow } from "../../utils/stock-alert-diff"
+import { emailBusinessHours } from "./business-hours-source"
+import { withBusinessHours } from "./templates/base"
 import { accountNoticeEmail } from "./templates/account-notice"
 import { accountWelcomeEmail } from "./templates/account-welcome"
 import { orderConfirmationEmail, OrderItemLine, OrderAddress } from "./templates/order-confirmation"
@@ -167,6 +169,9 @@ class EmailModuleService {
     const from =
       process.env.EMAIL_FROM || "Packaging General <info@packaginggeneral.com>"
     const replyTo = input.replyTo || process.env.EMAIL_REPLY_TO
+    // Footer hours come from Settings → Business Hours; null keeps the default.
+    const hoursLines = await emailBusinessHours.lines()
+    const html = hoursLines ? withBusinessHours(input.html, hoursLines) : input.html
 
     try {
       const info = await this.transporter_.sendMail({
@@ -176,7 +181,7 @@ class EmailModuleService {
         bcc: input.bcc,
         replyTo,
         subject: input.subject,
-        html: input.html,
+        html,
         text: input.text,
         // `cid` attachments are embedded in the body (multipart/related);
         // nodemailer sets Content-Disposition: inline automatically.

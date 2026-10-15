@@ -8,6 +8,7 @@ import {
   STOREFRONT_CACHE_TAGS,
   notifyStorefrontRevalidate,
 } from "../../../../../utils/storefront-revalidate"
+import { emailBusinessHours } from "../../../../../modules/email/business-hours-source"
 import { resolveActorRole } from "../../helpers"
 import { roleAtLeast } from "../../roles"
 import {
@@ -150,6 +151,12 @@ export async function POST(
       },
     },
   })
+
+  // Emails read the hours through a 60 s cache — the next one sent should
+  // already show the week the admin just saved.
+  if (body.business_hours !== undefined) {
+    emailBusinessHours.prime(body.business_hours)
+  }
 
   // The storefronts cache this content for an hour — tell them it changed so
   // the edit shows on the next load. Never throws, never blocks the save.
