@@ -27,6 +27,7 @@ import {
 import { protectCustomerMetadataMiddlewares } from "./utils/protect-customer-metadata";
 import { archivedVariantGuardMiddlewares } from "./utils/archived-variant-guard";
 import { paymentProviderGuardMiddlewares } from "./utils/payment-provider-guard";
+import { ordersPausedGuardMiddlewares } from "./utils/orders-paused-guard";
 import { createRateLimiter } from "./utils/rate-limit";
 import { rejectRevokedTokens } from "./utils/token-denylist";
 import { staffOnlyIdentityGuardMiddlewares } from "./utils/staff-only-identity-guard";
@@ -198,6 +199,8 @@ export default defineMiddlewares({
     // Only Paystack may pay for a cart; Medusa's no-payment provider made
     // unpaid orders possible (2026-10-15, see payment-provider-guard.ts).
     ...paymentProviderGuardMiddlewares,
+    // No new payment sessions while orders are paused (2026-10-16).
+    ...ordersPausedGuardMiddlewares,
     // Google customers are created only by /store/auth/google/complete, and
     // staff never get a Google login (see auth-provider-guards.ts).
     ...customerSignupGuardMiddlewares,

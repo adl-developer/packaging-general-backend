@@ -12,6 +12,10 @@ import {
   readBusinessLocation,
 } from "../business-location"
 import { syncYangoShippingOptionDataSafely } from "../../../../../utils/yango-option-sync"
+import {
+  STOREFRONT_CACHE_TAGS,
+  notifyStorefrontRevalidate,
+} from "../../../../../utils/storefront-revalidate"
 
 /** See `../business-location.ts` for what this is and why it exists. */
 
@@ -68,6 +72,10 @@ export async function POST(
   // The checkout provider reads the warehouse pin off the Yango shipping
   // option's data — keep it in step with what was just saved.
   await syncYangoShippingOptionDataSafely(req.scope)
+
+  // The storefront's cached site content carries this phone + address (the
+  // "Orders paused" contact strip). Never throws, never blocks the save.
+  await notifyStorefrontRevalidate([STOREFRONT_CACHE_TAGS.siteContent])
 
   res.json({ location: parsed.data, source: "settings" })
 }
