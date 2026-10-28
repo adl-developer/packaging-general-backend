@@ -6,6 +6,7 @@ import { ContainerRegistrationKeys, MedusaError, Modules } from "@medusajs/frame
 import { refundPaymentWorkflow } from "@medusajs/medusa/core-flows"
 import { z } from "zod"
 import { REFUNDED_EVENT } from "../../../../../../utils/order-status-events"
+import { paystackAvailableBalance } from "../../../../../../utils/paystack-balance"
 import { ORDER_OPS_MODULE } from "../../../../../../modules/order-ops"
 import type OrderOpsModuleService from "../../../../../../modules/order-ops/service"
 import { resolveActorRole } from "../../../helpers"
@@ -123,6 +124,7 @@ export async function POST(
       runRefund: (input) => refundPaymentWorkflow(req.scope).run({ input }),
       describeError: (e) =>
         e instanceof MedusaError ? e.message : "The refund could not be completed.",
+      availableBalance: () => paystackAvailableBalance(),
     },
     {
       orderId: order.id,

@@ -1,6 +1,7 @@
 import {
   CLAIM_CONFLICT_MESSAGE,
   executeRefund,
+  INSUFFICIENT_BALANCE_MESSAGE,
   type RefundOps,
 } from "../execute-refund"
 
@@ -131,5 +132,72 @@ describe("executeRefund", () => {
     // The intent row is NEVER deleted — it is the trail a timed-out refund
     // is reconciled against.
     expect(orderOps.createOrderActivities).toHaveBeenCalledTimes(2)
+  })
+
+  // 2026-10-28, PG-ORD-P32FZH: Paystack pays refunds from the account
+  // balance; at GH₵0.00 every attempt failed with only the generic message.
+  it("says the account lacks funds when the Paystack balance is below the refund", async () => {
+    const orderOps = ops()
+    const runRefund = jest.fn(async () => {
+      // Medusa's runner can rethrow a plain object, not an Error.
+      throw { message: "Failed to refund payment" }
+    })
+
+    const result = await executeRefund(
+      {
+        orderOps,
+        runRefund,
+        describeError: () => "The refund could not be completed.",
+        availableBalance: async () => 0,
+      },
+      base
+    )
+
+    expect(result).toEqual({
+      ok: false,
+      status: 400,
+      message: INSUFFICIENT_BALANCE_MESSAGE,
+    })
+    expect(orderOps.calls).toEqual([
+      "claim",
+      "activity:refund_initiated",
+      "activity:refund_failed",
+      "release",
+    ])
+    const failed = (orderOps.createOrderActivities as jest.Mock).mock.calls[1][0]
+    expect(failed.detail).toContain("0.00 available, 60.00 needed")
+    expect(failed.detail).toContain("Failed to refund payment")
+  })
+
+  it("keeps the described error when the balance covers the refund or can't be read", async () => {
+    for (const balance of [500, null]) {
+      const orderOps = ops()
+      const result = await executeRefund(
+        {
+          orderOps,
+          runRefund: jest.fn(async () => {
+            throw new Error("Transaction has been fully reversed")
+          }),
+          describeError: (e) => (e instanceof Error ? e.message : "?"),
+          availableBalance: async () => balance,
+        },
+        base
+      )
+      expect(result).toEqual({
+        ok: false,
+        status: 400,
+        message: "Transaction has been fully reversed",
+      })
+    }
+  })
+
+  it("never checks the balance when the refund succeeds", async () => {
+    const availableBalance = jest.fn(async () => 0)
+    const result = await executeRefund(
+      { orderOps: ops(), runRefund: jest.fn(async () => ({})), availableBalance },
+      base
+    )
+    expect(result.ok).toBe(true)
+    expect(availableBalance).not.toHaveBeenCalled()
   })
 })

@@ -73,12 +73,32 @@ export type ExecuteRefundResult =
 export const CLAIM_CONFLICT_MESSAGE =
   "This order is already being cancelled or refunded, or has been already. Reload the order to see where it got to."
 
+export const INSUFFICIENT_BALANCE_MESSAGE =
+  "The refund could not be completed because you have insufficient funds in your account. Fund your account and try again."
+
+/**
+ * The message off a thrown workflow error. Medusa's workflow runner does not
+ * always rethrow an `Error` instance, so `instanceof Error` alone logged
+ * "Unknown refund error" for every Paystack refusal.
+ */
+function errorText(e: unknown): string {
+  if (e instanceof Error) return e.message
+  const message = (e as { message?: unknown } | null)?.message
+  return typeof message === "string" && message ? message : "Unknown refund error"
+}
+
 export async function executeRefund(
   deps: {
     orderOps: RefundOps
     runRefund: RefundWorkflowRunner
     /** Turns a thrown workflow error into the operator-facing message. */
     describeError?: (e: unknown) => string
+    /**
+     * Paystack's available balance in major units, or null if unknown. Read
+     * only after a refund fails: Paystack pays refunds from this balance, so
+     * one smaller than the refund is the reason the operator needs to see.
+     */
+    availableBalance?: () => Promise<number | null>
   },
   input: ExecuteRefundInput
 ): Promise<ExecuteRefundResult> {
@@ -137,12 +157,19 @@ export async function executeRefund(
       note,
     })
   } catch (e) {
+    const balance = deps.availableBalance
+      ? await deps.availableBalance().catch(() => null)
+      : null
+    const insufficient = balance !== null && balance < amount
+
     await orderOps.createOrderActivities({
       order_id: orderId,
       type: "refund_failed",
       actor_id: actor.id,
       actor_name: actor.name,
-      detail: e instanceof Error ? e.message : "Unknown refund error",
+      detail: insufficient
+        ? `Insufficient Paystack balance (${balance.toFixed(2)} available, ${amount.toFixed(2)} needed): ${errorText(e)}`
+        : errorText(e),
     })
     // No money moved (Paystack refused), so a corrected retry must not be
     // locked out. See the header for the one case this cannot distinguish.
@@ -150,9 +177,11 @@ export async function executeRefund(
     return {
       ok: false,
       status: 400,
-      message: deps.describeError
-        ? deps.describeError(e)
-        : "The refund could not be completed.",
+      message: insufficient
+        ? INSUFFICIENT_BALANCE_MESSAGE
+        : deps.describeError
+          ? deps.describeError(e)
+          : "The refund could not be completed.",
     }
   }
 

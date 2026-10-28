@@ -10,6 +10,7 @@ import type EmailModuleService from "../../../../../../modules/email/service"
 import { ORDER_OPS_MODULE } from "../../../../../../modules/order-ops"
 import type OrderOpsModuleService from "../../../../../../modules/order-ops/service"
 import { formatOrderNumber } from "../../../../../../utils/order-number"
+import { paystackAvailableBalance } from "../../../../../../utils/paystack-balance"
 import { resolveActor } from "../../../helpers"
 import { parseSuperAdminEmails, resolveRole, roleAtLeast } from "../../../roles"
 import { syncMedusaToStage } from "../stage/medusa-sync"
@@ -158,6 +159,8 @@ export async function POST(
       runRefund: (input) => refundPaymentWorkflow(req.scope).run({ input }),
       describeError: (e) =>
         e instanceof MedusaError ? e.message : "The refund could not be completed.",
+      availableBalance: () =>
+        paystackAvailableBalance(order.currency_code ?? "GHS"),
     },
     {
       orderId: order.id,
