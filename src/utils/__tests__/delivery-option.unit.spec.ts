@@ -41,3 +41,40 @@ describe("flatFallbackFor", () => {
     expect(flatFallbackFor(yango, 0, [yango])).toBeNull()
   })
 })
+
+describe("flatFallbackFor — a zero the admin configured (2026-10-28)", () => {
+  // Prod 2026-10-28: live quotes off + fallback fee 0 → the provider priced
+  // GHS 0 and the guard swapped in Standard Delivery at GH₵30.
+  const pgQuote = (fallback_fee: unknown, enabled = false) => ({
+    ...yango,
+    data: { id: "yango-scheduled", pg_quote: { enabled, fallback_fee, markup_percent: 15 } },
+  })
+
+  it("keeps the zero-priced Yango method when the fallback fee is set to 0", () => {
+    expect(flatFallbackFor(pgQuote(0), 0, [flat, pgQuote(0)])).toBeNull()
+    expect(flatFallbackFor(pgQuote(0), "0", [flat, pgQuote(0)])).toBeNull()
+  })
+
+  it("keeps it with live quotes on too (Yango could not price → the 0 fee)", () => {
+    expect(flatFallbackFor(pgQuote(0, true), 0, [flat])).toBeNull()
+  })
+
+  it("still falls back when the method has no amount at all", () => {
+    expect(flatFallbackFor(pgQuote(0), null, [flat])?.id).toBe("so_flat")
+    expect(flatFallbackFor(pgQuote(0), undefined, [flat])?.id).toBe("so_flat")
+  })
+
+  it("still falls back when the configured fee is not 0", () => {
+    expect(flatFallbackFor(pgQuote(30), 0, [flat])?.id).toBe("so_flat")
+  })
+
+  it("still falls back when the option carries no synced config", () => {
+    expect(flatFallbackFor({ ...yango, data: null }, 0, [flat])?.id).toBe("so_flat")
+    expect(flatFallbackFor({ ...yango, data: { id: "yango-scheduled" } }, 0, [flat])?.id).toBe("so_flat")
+  })
+
+  it("treats a malformed fee as not configured (the provider used its GH₵30 default)", () => {
+    expect(flatFallbackFor(pgQuote("0"), 0, [flat])?.id).toBe("so_flat")
+    expect(flatFallbackFor(pgQuote(null), 0, [flat])?.id).toBe("so_flat")
+  })
+})

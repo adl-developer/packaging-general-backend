@@ -55,7 +55,9 @@ import type { DeliveryBodyType } from "./validators"
  *    calculated option first, else the flat "Standard Delivery";
  *  - a calculated method that priced at ZERO is never left on the cart — the
  *    flat option is attached in its place (`fell_back: true`), the fail-open
- *    guard the storefront has always had;
+ *    guard the storefront has always had — UNLESS the option's synced config
+ *    sets the fallback fee to 0, where zero is the admin's price (2026-10-28,
+ *    see `utils/delivery-option.ts`);
  *  - no options at all → 409 with the storefront's message, nothing attached.
  *
  * Customer self-pickup (2026-09-22), `method: "pickup"`:

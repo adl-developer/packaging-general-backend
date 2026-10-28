@@ -188,6 +188,27 @@ describe("POST /store/carts/:id/delivery", () => {
     })
   })
 
+  it("keeps free Yango delivery when Settings set the fallback fee to 0 (prod 2026-10-28)", async () => {
+    const yangoFree = {
+      ...yango,
+      data: { id: "yango-scheduled", pg_quote: { enabled: false, fallback_fee: 0, markup_percent: 15 } },
+    }
+    run.list.mockResolvedValue({ result: [flat, yangoFree] })
+    refetchCart.mockResolvedValue({
+      id: "cart_1",
+      shipping_methods: [{ shipping_option_id: "so_yango", amount: 0, name: "Yango Delivery" }],
+    })
+    const res = makeRes()
+
+    await POST(makeReq(body), res as never)
+
+    expect(run.attach).toHaveBeenCalledTimes(1)
+    expect(res.json).toHaveBeenCalledWith({
+      cart: expect.objectContaining({ id: "cart_1" }),
+      delivery: { method: "delivery", option_id: "so_yango", name: "Yango Delivery", price_type: "calculated", amount: 0, fell_back: false },
+    })
+  })
+
   it("answers 409 and attaches nothing when the cart has no delivery options", async () => {
     run.list.mockResolvedValue({ result: [] })
     const res = makeRes()
