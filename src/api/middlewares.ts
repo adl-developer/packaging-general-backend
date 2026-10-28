@@ -129,12 +129,34 @@ const paystackOrderRateLimit = createRateLimiter({
   },
 })
 
+/**
+ * Promotion-code kind lookup (`GET /store/promo-code-kind?code=`). Checkout
+ * calls it only when a code it applied was dropped, so a real customer makes
+ * one or two calls. Keyed on the code; the per-IP ceiling is what stops
+ * someone sweeping codes through it.
+ */
+const promoCodeKindRateLimit = createRateLimiter({
+  name: "promo-code-kind",
+  windowMs: 5 * 60 * 1000,
+  max: 20,
+  maxPerTrusted: 300,
+  key: (req) => {
+    const value = req.query?.code
+    return typeof value === "string" ? value.trim().toUpperCase() : ""
+  },
+})
+
 export default defineMiddlewares({
   routes: [
     {
       matcher: "/store/paystack/orders/:reference",
       method: "GET",
       middlewares: [paystackOrderRateLimit],
+    },
+    {
+      matcher: "/store/promo-code-kind",
+      method: "GET",
+      middlewares: [promoCodeKindRateLimit],
     },
     {
       matcher: "/store/shipping-options",

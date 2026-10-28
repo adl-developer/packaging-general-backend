@@ -9,6 +9,7 @@ import {
   PLATFORM_FEE_ITEM_FLAG,
   PLATFORM_FEE_TITLE,
   computePlatformFee,
+  goodsDiscountTotal,
   isPlatformFeeLine,
   platformFeeBase,
   type PlatformFee,
@@ -81,6 +82,7 @@ export async function syncPlatformFeeForCart(
         "id",
         "completed_at",
         "discount_total",
+        "shipping_discount_total",
         "items.id",
         "items.unit_price",
         "items.quantity",
@@ -95,6 +97,7 @@ export async function syncPlatformFeeForCart(
         id: string
         completed_at?: string | null
         discount_total?: number | null
+        shipping_discount_total?: number | null
         items?: FeeCartLine[] | null
       }
     | undefined
@@ -114,7 +117,10 @@ export async function syncPlatformFeeForCart(
     }
   }
 
-  const base = platformFeeBase(items, Number(cart.discount_total) || 0)
+  const base = platformFeeBase(
+    items,
+    goodsDiscountTotal(cart.discount_total, cart.shipping_discount_total)
+  )
   const amount = computePlatformFee(base, fee)
 
   if (amount <= 0) {

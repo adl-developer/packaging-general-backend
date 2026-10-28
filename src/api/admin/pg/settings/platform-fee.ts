@@ -194,6 +194,22 @@ export function platformFeeBase(
 }
 
 /**
+ * The part of a cart's discount that came off the GOODS — what
+ * `platformFeeBase` subtracts. Medusa's `discount_total` also counts discounts
+ * on the shipping methods (a "Free shipping" promotion), and delivery is not in
+ * the base, so taking its discount off the goods would shrink the fee by the
+ * delivery price (2026-10-28).
+ */
+export function goodsDiscountTotal(
+  discountTotal: number | string | null | undefined,
+  shippingDiscountTotal: number | string | null | undefined = 0
+): number {
+  const all = Number(discountTotal) || 0
+  const shipping = Number(shippingDiscountTotal) || 0
+  return Math.max(0, round2(all - shipping))
+}
+
+/**
  * The fee to charge on a given base. Returns 0 when there is nothing to charge
  * a fee on — an empty cart, or a cart discounted to nothing. That guard is
  * what stops a FIXED fee standing alone as the only line on an otherwise empty

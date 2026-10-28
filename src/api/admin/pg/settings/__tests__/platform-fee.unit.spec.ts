@@ -5,6 +5,7 @@ import {
   computePlatformFee,
   isPlatformFeeConfigured,
   isPlatformFeeLine,
+  goodsDiscountTotal,
   platformFeeBase,
   readPlatformFee,
   validatePlatformFee,
@@ -128,6 +129,27 @@ describe("isPlatformFeeLine", () => {
     expect(isPlatformFeeLine({ metadata: { notes: "handle with care" } })).toBe(
       false
     )
+  })
+})
+
+describe("goodsDiscountTotal", () => {
+  it("is the whole discount when nothing came off delivery", () => {
+    expect(goodsDiscountTotal(50)).toBe(50)
+    expect(goodsDiscountTotal(50, 0)).toBe(50)
+    expect(goodsDiscountTotal("50", null)).toBe(50)
+  })
+
+  // A free-shipping code takes delivery to 0. Delivery is not in the fee
+  // base, so its discount must not come off the goods either (2026-10-28).
+  it("leaves out the part that came off delivery", () => {
+    expect(goodsDiscountTotal(23, 23)).toBe(0)
+    expect(goodsDiscountTotal(73.4, 23.4)).toBe(50)
+  })
+
+  it("is 0 for a cart with no discount, never negative", () => {
+    expect(goodsDiscountTotal(null, null)).toBe(0)
+    expect(goodsDiscountTotal(undefined)).toBe(0)
+    expect(goodsDiscountTotal(10, 12)).toBe(0)
   })
 })
 
