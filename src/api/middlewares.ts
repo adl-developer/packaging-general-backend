@@ -28,6 +28,7 @@ import { protectCustomerMetadataMiddlewares } from "./utils/protect-customer-met
 import { archivedVariantGuardMiddlewares } from "./utils/archived-variant-guard";
 import { paymentProviderGuardMiddlewares } from "./utils/payment-provider-guard";
 import { ordersPausedGuardMiddlewares } from "./utils/orders-paused-guard";
+import { minimumQuantityGuardMiddlewares } from "./utils/minimum-quantity-guard";
 import { createRateLimiter } from "./utils/rate-limit";
 import { rejectRevokedTokens } from "./utils/token-denylist";
 import { staffOnlyIdentityGuardMiddlewares } from "./utils/staff-only-identity-guard";
@@ -223,6 +224,8 @@ export default defineMiddlewares({
     ...paymentProviderGuardMiddlewares,
     // No new payment sessions while orders are paused (2026-10-16).
     ...ordersPausedGuardMiddlewares,
+    // No payment while a line is below its product's minimum (2026-11-13).
+    ...minimumQuantityGuardMiddlewares,
     // Google customers are created only by /store/auth/google/complete, and
     // staff never get a Google login (see auth-provider-guards.ts).
     ...customerSignupGuardMiddlewares,

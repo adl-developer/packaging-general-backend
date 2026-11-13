@@ -2,6 +2,7 @@ import { MedusaRequest, MedusaResponse } from "@medusajs/framework/http";
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils";
 import { EMAIL_MODULE } from "../../../modules/email";
 import type EmailModuleService from "../../../modules/email/service";
+import { adminAndSuperAdminEmails } from "../../../utils/admin-recipients";
 import { OrderCompletionFailedSchema } from "./middlewares";
 
 /**
@@ -36,7 +37,22 @@ export async function POST(
 
   try {
     const emailSvc = req.scope.resolve<EmailModuleService>(EMAIL_MODULE);
+    // Every Admin + Super Admin as well as EMAIL_ADMIN_RECIPIENT (2026-10-08).
+    // A failed lookup still sends to EMAIL_ADMIN_RECIPIENT.
+    let admins: string[] = [];
+    try {
+      admins = await adminAndSuperAdminEmails(
+        req.scope.resolve(ContainerRegistrationKeys.QUERY)
+      );
+    } catch (err) {
+      logger?.warn?.(
+        `[order-completion-failed] admin lookup failed, alerting EMAIL_ADMIN_RECIPIENT only: ${
+          err instanceof Error ? err.message : err
+        }`
+      );
+    }
     const result = await emailSvc.sendOrderCompletionFailedAlert({
+      also_to: admins,
       reference: body.reference,
       cart_id: body.cart_id,
       customer_email: body.customer_email ?? null,

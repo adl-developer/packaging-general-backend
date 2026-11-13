@@ -11,6 +11,7 @@ import { ORDER_OPS_MODULE } from "../../../../../../modules/order-ops"
 import type OrderOpsModuleService from "../../../../../../modules/order-ops/service"
 import { formatOrderNumber } from "../../../../../../utils/order-number"
 import { paystackAvailableBalance } from "../../../../../../utils/paystack-balance"
+import { adminAndSuperAdminEmails } from "../../../../../../utils/admin-recipients"
 import { resolveActor } from "../../../helpers"
 import { parseSuperAdminEmails, resolveRole, roleAtLeast } from "../../../roles"
 import { syncMedusaToStage } from "../stage/medusa-sync"
@@ -231,7 +232,13 @@ export async function POST(
     if (plan.amount !== null) {
       try {
         const emailSvc = req.scope.resolve<EmailModuleService>(EMAIL_MODULE)
+        // Every Admin + Super Admin as well as EMAIL_ADMIN_RECIPIENT
+        // (2026-10-08). A failed lookup still sends to EMAIL_ADMIN_RECIPIENT.
+        const admins = await adminAndSuperAdminEmails(query).catch(
+          () => [] as string[]
+        )
         await emailSvc.sendCancelFailedAfterRefundAlert({
+          also_to: admins,
           order_id: order.id,
           order_number: orderNumber,
           refunded_amount: plan.amount,

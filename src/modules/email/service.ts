@@ -459,23 +459,25 @@ class EmailModuleService {
    * Staff alert for the "Paystack succeeded but cart.complete() failed" gap
    * (see templates/order-completion-failed.ts) — money taken, no order
    * created, a human must refund or fulfil manually. Sent to
-   * EMAIL_ADMIN_RECIPIENT rather than a caller-supplied `to`: unlike
-   * sendStockAlert (whose job resolves every admin user via query.graph),
-   * the store route that triggers this has no query handle worth wiring in
-   * for a single fixed ops address. Missing/unset recipient just drops the
-   * alert (logged) — never throws, matching this module's contract.
+   * EMAIL_ADMIN_RECIPIENT plus `also_to`: the caller passes every Admin and
+   * Super Admin (user, 2026-10-08: "set that to the admins too"), so the PG
+   * team hears about a charged customer with no order, not only the
+   * developer. No recipients at all just drops the alert (logged) — never
+   * throws, matching this module's contract.
    */
   async sendOrderCompletionFailedAlert(opts: {
+    /** Extra recipients (the portal's Admins); merged + de-duplicated. */
+    also_to?: string[]
     reference: string
     cart_id: string
     customer_email?: string | null
     short_items?: ShortLineItem[] | null
     reason?: string | null
   }) {
-    const to = this.adminRecipients_()
+    const to = this.adminRecipients_(opts.also_to)
     if (!to.length) {
       this.logger_?.warn?.(
-        "[email] EMAIL_ADMIN_RECIPIENT not set — order-completion-failed alert " +
+        "[email] no admin recipients — order-completion-failed alert " +
           `dropped (reference=${opts.reference}, cart=${opts.cart_id})`
       )
       return { sent: false, skipped: true, error: "no admin recipient configured" }
@@ -490,15 +492,18 @@ class EmailModuleService {
    * failed (see templates/cancel-failed-after-refund.ts) — a live order now
    * sits under a refunded payment and nothing else will notice on its own.
    * Same contract as sendOrderCompletionFailedAlert: EMAIL_ADMIN_RECIPIENT
-   * only, never throws, missing recipient just drops the alert (logged).
+   * plus `also_to` (the portal's Admins), never throws, no recipients just
+   * drops the alert (logged).
    * The route additionally wraps this call in its own try/catch, so a mail
    * failure here can never mask the original cancellation error.
    */
-  async sendCancelFailedAfterRefundAlert(opts: CancelFailedAfterRefundOptions) {
-    const to = this.adminRecipients_()
+  async sendCancelFailedAfterRefundAlert(
+    opts: CancelFailedAfterRefundOptions & { also_to?: string[] }
+  ) {
+    const to = this.adminRecipients_(opts.also_to)
     if (!to.length) {
       this.logger_?.warn?.(
-        "[email] EMAIL_ADMIN_RECIPIENT not set — cancel-failed-after-refund " +
+        "[email] no admin recipients — cancel-failed-after-refund " +
           `alert dropped (order=${opts.order_id}, refunded=${opts.refunded_amount})`
       )
       return { sent: false, skipped: true, error: "no admin recipient configured" }
@@ -507,14 +512,19 @@ class EmailModuleService {
     return this.send({ to, subject, html, text, tag: "cancel-failed-after-refund" })
   }
 
-  /** EMAIL_ADMIN_RECIPIENT, comma/semicolon separated, trimmed, empties dropped. */
-  private adminRecipients_(): string[] {
-    const raw = process.env.EMAIL_ADMIN_RECIPIENT
-    if (!raw) return []
-    return raw
-      .split(/[,;]/)
-      .map((s) => s.trim())
-      .filter(Boolean)
+  /** EMAIL_ADMIN_RECIPIENT (comma/semicolon separated) plus `extra`,
+   *  trimmed, empties dropped, de-duplicated case-insensitively. */
+  private adminRecipients_(extra: string[] = []): string[] {
+    const fromEnv = (process.env.EMAIL_ADMIN_RECIPIENT ?? "").split(/[,;]/)
+    const seen = new Set<string>()
+    const out: string[] = []
+    for (const raw of [...fromEnv, ...extra]) {
+      const email = raw.trim()
+      if (!email || seen.has(email.toLowerCase())) continue
+      seen.add(email.toLowerCase())
+      out.push(email)
+    }
+    return out
   }
 }
 
